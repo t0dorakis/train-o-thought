@@ -13,6 +13,8 @@ allow = [
     "Zlib",
 ]
 
+exceptions = [{ allow = ["CC0-1.0"], crate = "tiny-keccak@2.0.2" }]
+
 [licenses.private]
 ignore = true
 
@@ -20,3 +22,16 @@ ignore = true
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-git = ["https://github.com/anomalyco/rune"]
+
+[advisories]
+# Revisit when harper-core moves off zip 8.x.
+ignore = [
+    { id = "RUSTSEC-2026-0367", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0368", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0369", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0429", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0545", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0546", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0547", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+    { id = "RUSTSEC-2026-0548", reason = "zip is pulled in by harper-core for Weirpack archives; Train of Thought only uses the Markdown/curated lint APIs and never opens archives" },
+]

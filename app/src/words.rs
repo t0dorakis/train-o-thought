@@ -35,6 +35,7 @@ struct Menu {
     metaphors: Vec<String>,
     selected: usize,
     fake_at: Option<f64>,
+    message: Option<String>,
 }
 impl Menu {
     fn items(&self) -> impl Iterator<Item = (&str, &str)> {
@@ -57,6 +58,10 @@ impl Menu {
         );
     }
 }
+fn choice_label(value: &str) -> &str {
+    if value.is_empty() { "remove" } else { value }
+}
+
 fn percent(p: f64) -> String {
     if p < 0. {
         String::new() // the engine has no probability for this entry
@@ -95,6 +100,9 @@ pub struct Words {
     menu: Option<Menu>,
     hover: Option<Rect>,
     pointer_inside: bool,
+    // Rune's textbox moves the caret on down, and resolves its link index on up.
+    // Keep the prior line's link table stable through that click.
+    press_focus: Option<usize>,
     alts: Latest<Option<Alternatives>>,
     metaphors: Latest<Option<Metaphors>>,
     surprise: bool,
@@ -108,8 +116,41 @@ impl State {
         self.words.metaphors.set_waker(w.clone());
         self.words.reply.set_waker(w);
     }
+    pub fn toggle_grammar(&mut self, tx: &mut Tx) {
+        self.close_words();
+        self.grammar.toggle(tx.clock());
+        if self.grammar.enabled {
+            self.request_models(None);
+        }
+        tx.instant();
+    }
+    pub fn record_grammar_press(&mut self) {
+        self.words.press_focus = self.grammar.enabled.then_some(self.edit.focus);
+    }
+    pub fn grammar_selection(&self, focus: usize) -> bool {
+        self.words.press_focus.is_some_and(|old| {
+            let line = self.edit.line_of_byte(old);
+            self.edit.line_of_byte(focus) != line
+                && self
+                    .grammar
+                    .marks
+                    .iter()
+                    .any(|m| m.range.contains(&focus) || m.range.end == focus)
+        })
+    }
+    pub fn close_grammar_menu(&mut self) {
+        if self
+            .words
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.message.is_some())
+        {
+            self.close_words();
+        }
+    }
     fn close_words(&mut self) {
         self.words.menu = None;
+        self.words.press_focus = None;
         self.words.hover = None;
         self.words.alts.cancel();
         self.words.metaphors.cancel();
@@ -126,6 +167,9 @@ impl State {
             .is_some_and(|[a, b, w, h]| x >= a && x < a + w && y >= b && y < b + h)
     }
     fn open_word(&mut self, id: &str, tx: &mut Tx) {
+        let (grammar, id) = id
+            .strip_prefix("grammar:")
+            .map_or((false, id), |id| (true, id));
         let Some((a, b)) = id
             .split_once(':')
             .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
@@ -136,6 +180,21 @@ impl State {
         if self.edit.anchor != self.edit.focus {
             return;
         }
+        let t = &self.edit.text;
+        let quiet_focus = self.words.press_focus.unwrap_or(self.edit.focus);
+        let quiet = self.edit.line_range(self.edit.line_of_byte(quiet_focus));
+        let (a, b, grammar) = if grammar && grammar::overlaps(&quiet, &(a..b)) {
+            // An invisible mark must not intercept normal word choice on the caret line.
+            let Some(r) = ranges(&t[quiet.clone()]).into_iter().find(|r| {
+                let focus = self.edit.focus.saturating_sub(quiet.start);
+                r.start <= focus && focus <= r.end
+            }) else {
+                return;
+            };
+            (quiet.start + r.start, quiet.start + r.end, false)
+        } else {
+            (a, b, grammar)
+        };
         self.finish_word_press(Outcome::Superseded);
         self.clear(Outcome::Superseded, Some(tx.clock()));
         self.close_words();
@@ -148,8 +207,18 @@ impl State {
             metaphors: vec![],
             selected: 0,
             fake_at: None,
+            message: None,
         };
-        if self.fake.is_some() {
+        if grammar {
+            let Some(mark) = self.grammar.marks.iter().find(|m| m.range == (a..b)) else {
+                return;
+            };
+            m.message = Some(mark.message.clone());
+            m.choices
+                .extend(mark.fixes.iter().cloned().map(|fix| (fix, String::new())));
+            m.selected = m.choices.len(); // open on the unchanged original
+            m.choices.push((word.into(), String::new()));
+        } else if self.fake.is_some() {
             m.install(
                 word,
                 Alternatives {
@@ -193,11 +262,14 @@ impl State {
     }
     pub fn word_key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         self.words.hover = None;
+        self.words.press_focus = None;
         if let Some(m) = &mut self.words.menu {
             match k.key {
                 Key::Down | Key::Up => {
                     if !m.choices.is_empty() {
-                        m.selected = if k.key == Key::Down {
+                        m.selected = if m.message.is_some() && k.key == Key::Down {
+                            (m.selected + 1) % m.choices.len()
+                        } else if k.key == Key::Down {
                             (m.selected + 1).min(m.items().count() - 1)
                         } else {
                             m.selected.saturating_sub(1)
@@ -217,6 +289,10 @@ impl State {
                 }
                 _ => self.close_words(),
             }
+        }
+        if k.is_command('g') && !k.mods.shift && !k.mods.alt && !k.mods.ctrl {
+            self.toggle_grammar(tx);
+            return true;
         }
         if k.is_command('p') && !k.mods.shift && !k.mods.alt {
             self.words.surprise = !self.words.surprise;
@@ -294,7 +370,7 @@ impl State {
     }
     pub fn preview(&self) -> Option<TextEdit> {
         let m = self.words.menu.as_ref()?;
-        if m.selected == 0 {
+        if m.value()? == &self.edit.text[m.range.clone()] {
             return None;
         }
         let mut e = self.edit.clone();
@@ -303,18 +379,40 @@ impl State {
         Some(e)
     }
     pub fn word_field(&self, mut field: El) -> El {
-        if self.words.menu.is_none() {
+        if self.words.menu.is_none() && !self.edit.is_composing() {
             // Keep the debug panel's controls independent of the field's link focus.
             if !self.debug || self.words.pointer_inside {
+                // Keep link indices stable when the caret moves on pointer-down.
+                // open_word distinguishes the visible marks from the caret line.
+                for mark in &self.grammar.marks {
+                    let r = &mark.range;
+                    field = field.link(rune::Link::new(
+                        r.clone(),
+                        format!("grammar:{}:{}", r.start, r.end),
+                    ));
+                }
                 for r in ranges(&self.edit.text) {
                     let id = format!("{}:{}", r.start, r.end);
                     field = field.link(rune::Link::new(r, id))
                 }
             }
+            // Per-glyph geometry keeps multiword marks exact across soft wraps.
+            for mark in &self.grammar.marks {
+                for (offset, c) in self.edit.text[mark.range.clone()].char_indices() {
+                    let i = mark.range.start + offset;
+                    field = field.text_highlight(
+                        rune::TextHighlight::new(i..i + c.len_utf8(), Color::TRANSPARENT)
+                            .key(format!("lint-glyph-{i}"))
+                            .pad(0.)
+                            .vpad(0.),
+                    );
+                }
+            }
             field = field
                 .on_link(State::open_word)
-                .on_link_hover(|s: &mut State, _, rect, tx| {
-                    s.words.hover = if tx.pressing() { None } else { rect };
+                .on_link_hover(|s: &mut State, id, rect, tx| {
+                    let grammar = id.is_some_and(|id| id.starts_with("grammar:"));
+                    s.words.hover = if grammar || tx.pressing() { None } else { rect };
                     tx.instant()
                 });
             for w in &self.words.scores {
@@ -351,33 +449,87 @@ impl State {
                 .color(grey)
         };
         let m = self.words.menu.as_ref();
+        let baseline =
+            rune::text::primary_extents(FONT).map_or(6., |(a, d)| (a - d.abs()) * 17. / 2.);
+        if m.is_none() && !self.edit.is_composing() {
+            let quiet = self
+                .edit
+                .line_range(self.edit.line_of_byte(self.edit.focus));
+            for mark in &self.grammar.marks {
+                if grammar::overlaps(&quiet, &mark.range) {
+                    continue;
+                }
+                let mut rows: Vec<Rect> = vec![];
+                for (off, _) in self.edit.text[mark.range.clone()].char_indices() {
+                    let Some(rect) =
+                        cx.window_layout(&format!("lint-glyph-{}", mark.range.start + off))
+                    else {
+                        continue;
+                    };
+                    if let Some(last) = rows.last_mut()
+                        && last[1] == rect[1]
+                    {
+                        last[2] = rect[0] + rect[2] - last[0];
+                    } else {
+                        rows.push(rect);
+                    }
+                }
+                for (line, [x, y, width, h]) in rows.into_iter().enumerate() {
+                    let mut dots = el()
+                        .key(format!(
+                            "grammar-mark-{}-{}-{line}",
+                            mark.range.start, mark.range.end
+                        ))
+                        .absolute(x, y + h / 2. + baseline + 3.)
+                        .size(width, 1.);
+                    for dx in (0..width as usize).step_by(3) {
+                        dots = dots.child(el().absolute(dx as f32, 0.).size(1., 1.).fill(grey));
+                    }
+                    root = root.child(dots);
+                }
+            }
+        }
         let anchor = m.map(|m| cx.window_layout("word-anchor").unwrap_or(m.rect));
         if let Some([x, y, w, h]) = m
             .filter(|m| m.choices.is_empty())
             .and(anchor)
             .or(self.words.hover.filter(|_| m.is_none()))
         {
-            let baseline_from_center =
-                rune::text::primary_extents(FONT).map_or(6., |(a, d)| (a - d.abs()) * 17. / 2.);
             root = root.child(
                 el().key("word-underline")
-                    .absolute(x, y + h / 2. + baseline_from_center + 3.)
+                    .absolute(x, y + h / 2. + baseline + 3.)
                     .size(w, 1.)
                     .fill(grey),
             );
         }
         if let Some(m) = m.filter(|m| !m.choices.is_empty()) {
             let [x, y, _, h] = anchor.unwrap_or(m.rect);
+            let small = TextStyle::new(12., 400.).mono().lh(20.);
+            let available = (cx.layout_size("ground").map_or(1080., |r| r[0]) - x).max(CELL);
+            let heading_width = m
+                .message
+                .as_ref()
+                .map_or(0., |msg| rune::text::advance(msg, small).min(available));
             let width = m
                 .items()
-                .map(|(w, p)| rune::text::advance(w, FONT) + 6. * p.len() as f32 + 2.)
-                .fold(0., f32::max);
+                .map(|(w, p)| rune::text::advance(choice_label(w), FONT) + 6. * p.len() as f32 + 2.)
+                .fold(heading_width, f32::max);
             let mut list = col()
                 .key("word-list")
                 .w(width)
                 .absolute(x, y + (h + LINE) / 2.)
                 .fill(Color::BLACK)
                 .preserve_focus_on_press(true);
+            if let Some(msg) = &m.message {
+                list = list.child(
+                    text(msg.clone())
+                        .key("grammar-message")
+                        .font(small)
+                        .color(grey)
+                        .wrap()
+                        .w_full(),
+                );
+            }
             for (i, (w, p)) in m.items().enumerate() {
                 if i == m.choices.len() {
                     list = list.child(el().h(LINE))
@@ -394,7 +546,7 @@ impl State {
                             }
                         })
                         .child(
-                            text(w.to_owned())
+                            text(choice_label(w).to_owned())
                                 .font(FONT)
                                 .color(if i == m.selected {
                                     ink("#E6E6E6")

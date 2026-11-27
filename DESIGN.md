@@ -82,6 +82,8 @@ Grammar checking marks mistakes and never rewrites. It is off by default.
 - **Spelling:** Harper's spelling lints count too, but names and words from the active voice samples are not flagged.
 - Grammar marks and the Cmd+P surprise view can be on at the same time.
 
+**Implementation decision:** Harper parses the full Markdown source off the UI thread. Marks are tied to the current text revision; the display hides marks that touch the caret's source line, including any wrapped parts of that line. The spelling dictionary uses only the active voice, from the same samples directory as the engine. Without an active voice it uses Harper's built-in words and names.
+
 ## Debug panel
 
 A developer tool, hidden by default. Cmd+D shows and hides it. It is the only place where the app draws its own text.

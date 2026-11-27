@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod engine;
+mod grammar;
 mod markdown;
 mod storage;
 mod words;
@@ -47,6 +48,7 @@ enum Phase {
 }
 struct State {
     words: words::Words,
+    grammar: grammar::Grammar,
     edit: TextEdit,
     saver: storage::Saver,
     engine: Option<Engine>,
@@ -80,6 +82,7 @@ impl State {
         let engine = fake.is_none().then(Engine::new).flatten();
         Self {
             words: Default::default(),
+            grammar: Default::default(),
             edit: TextEdit::new(draft),
             saver: storage::Saver::new(path),
             events: engine::Events::new(engine.clone(), fake.is_some()),
@@ -152,6 +155,7 @@ impl State {
     fn changed(&mut self, tx: &mut Tx) {
         self.finish_word_press(Outcome::Deviated);
         self.words_changed(tx.clock());
+        self.grammar.invalidate(tx.clock());
         let e = &self.edit;
         let (a, p) = self.selection;
         // Rune calls change before selection. Only extend a ghost for a pure
@@ -317,6 +321,13 @@ impl State {
             }
             changed = true;
         }
+        if let Some(voice) = self.models.as_ref().and_then(|m| m.voice.as_deref())
+            && self.grammar.set_voice(voice, now)
+        {
+            self.close_grammar_menu();
+            changed = true;
+        }
+        changed |= self.grammar.poll(now, &self.edit, tx);
         let age = (now - self.active_at).max(0.);
         let alpha = if matches!(self.phase, Phase::Waiting("slow")) {
             // Keep the existing pulse rate (radians per second).
@@ -380,13 +391,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     s.finish_word_press(Outcome::Deviated);
                 }
                 s.clear(Outcome::Deviated, Some(tx.clock()));
-                s.follow_caret = true;
+                s.follow_caret = !s.grammar_selection(pos.1);
                 s.selection = pos;
                 s.active_at = tx.clock();
                 tx.instant();
             }
         })
         .on_focus_lost(|s: &mut State, tx| {
+            s.close_grammar_menu();
             s.finish_word_press(Outcome::Deviated);
             s.clear(Outcome::Superseded, Some(tx.clock()));
             tx.instant();
@@ -404,6 +416,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.word_press =
                 button == rune::PointerButton::Primary && s.over_word(p.window_x, p.window_y);
             s.outside(p.window_x, p.window_y, list, tx);
+            s.record_grammar_press();
         })
         .key("ground")
         .on_layout_tx(|s: &mut State, _, tx| {
@@ -499,12 +512,28 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .font(TextStyle::new(12., 400.).mono().lh(20.))
                 .color(ink(if selected { "#E6E6E6" } else { "#5C5C5C" }))
         };
+        let grammar_row = || {
+            let mut row = rune::row().gap(12.).h(20.).child(label("grammar", false));
+            for (i, value) in ["off", "on"].into_iter().enumerate() {
+                row = row.child(
+                    label(value, s.grammar.enabled == (i == 1))
+                        .key(format!("grammar-{i}"))
+                        .on_press_tx(move |s: &mut State, tx| {
+                            if s.grammar.enabled != (i == 1) {
+                                s.toggle_grammar(tx);
+                            }
+                            tx.focus("editor", false);
+                        }),
+                );
+            }
+            row
+        };
         if let Some(m) = &s.models {
             let mut rows = vec![("fast", &m.fast, &m.models), ("slow", &m.slow, &m.models)];
             if let (Some(current), Some(names)) = (&m.voice, &m.voices) {
                 rows.push(("voice", current, names));
             }
-            let top = h - 32. - 20. * (rows.len() + 1) as f32;
+            let top = h - 32. - 20. * (rows.len() + 2) as f32;
             let mut panel = col().key("debug").absolute(left, top);
             for (field, current, choices) in rows {
                 let mut row = rune::row().gap(12.).h(20.).child(label(field, false));
@@ -523,7 +552,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 panel = panel.child(row);
             }
             root = root.child(
-                panel.child(
+                panel.child(grammar_row()).child(
                     rune::row()
                         .gap(12.)
                         .h(20.)
@@ -531,8 +560,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .child(label(&s.last, false).key("last-response")),
                 ),
             );
-        } else if !s.model_busy {
-            root = root.child(label("engine offline", false).absolute(left, h - 52.));
+        } else {
+            root = root.child(grammar_row().absolute(left, h - 72.));
+            if !s.model_busy {
+                root = root.child(label("engine offline", false).absolute(left, h - 52.));
+            }
         }
     }
     root.child(
@@ -571,6 +603,10 @@ fn main() {
         fonts: FONTS,
         families: ("Geist Mono", "Geist Mono"),
         setup: Some(|s: &mut State, w| {
+            s.grammar.setup(
+                w.clone(),
+                s.models.as_ref().and_then(|m| m.voice.as_deref()),
+            );
             s.setup_words(w.clone());
             s.model_reply.set_waker(w.clone());
             s.latest.set_waker(w);

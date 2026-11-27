@@ -1,0 +1,8 @@
+{"events":[
+  {"t":0.2,"type":"type","text":"This is an test. Their is a problem with the the car.","every":0.035},
+  {"t":2.3,"type":"key","name":"Enter"},
+  {"t":2.6,"type":"key","name":"g","cmd":true},
+  {"t":4.8,"type":"click","x":272,"y":126},
+  {"t":6.1,"type":"key","name":"Down"},
+  {"t":7.4,"type":"key","name":"Enter"}
+]}
