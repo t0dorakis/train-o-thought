@@ -1,6 +1,8 @@
 mod config;
+mod events;
 pub mod fast;
 pub mod prompt;
+pub mod stats;
 mod suggest;
 mod words;
 
@@ -24,16 +26,19 @@ struct Engine {
     config: Config,
     fast: fast::FastWorker,
     words: Option<words::WordsWorker>,
+    events: events::EventLog,
 }
 
 impl State {
     pub fn new(mut config: Config) -> Result<Self, Box<dyn std::error::Error>> {
         let fast = fast::FastWorker::new(&config.fast_url)?;
         let words = config.words.take().map(words::WordsWorker::new);
+        let events = events::EventLog::new(config.event_log.clone());
         Ok(Self(Arc::new(Engine {
             config,
             fast,
             words,
+            events,
         })))
     }
 
@@ -47,6 +52,8 @@ impl State {
 pub fn router(state: State) -> Router {
     Router::new()
         .route("/suggest", post(suggest::suggest))
+        .route("/displayed", post(events::displayed))
+        .route("/feedback", post(events::feedback))
         .route("/health", get(health))
         .route("/alternatives", post(words::alternatives))
         .route("/surprise", post(words::surprise))

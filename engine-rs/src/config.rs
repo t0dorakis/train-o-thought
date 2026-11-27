@@ -1,4 +1,8 @@
-use std::{env, io, net::SocketAddrV4, path::Path};
+use std::{
+    env, io,
+    net::SocketAddrV4,
+    path::{Path, PathBuf},
+};
 use url::{Host, Url};
 
 /// Startup settings only. Requests never supply a worker URL or model path.
@@ -8,6 +12,7 @@ pub struct Config {
     pub fast_model: String,
     pub fast_model_dir: Option<String>,
     pub words: Option<crate::words::WordsConfig>,
+    pub event_log: PathBuf,
 }
 
 impl Config {
@@ -39,8 +44,19 @@ impl Config {
             fast_model,
             fast_model_dir,
             words: crate::words::WordsConfig::from_env()?,
+            event_log: event_log_path()?,
         })
     }
+}
+
+pub(crate) fn event_log_path() -> io::Result<PathBuf> {
+    let home = match env::var_os("TOT_HOME") {
+        Some(path) => PathBuf::from(path),
+        None => env::home_dir()
+            .ok_or_else(|| io::Error::other("cannot determine home directory; set TOT_HOME"))?
+            .join("Documents/Train of Thought"),
+    };
+    Ok(home.join(".train-o-thought/events.jsonl"))
 }
 
 fn var(name: &str, default: &str) -> Result<String, env::VarError> {

@@ -8,10 +8,12 @@ use axum::{
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::{
+    fs,
     net::{Ipv4Addr, SocketAddrV4},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tokio::{net::TcpListener, task::JoinHandle};
+use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tot_engine::{
     Config, State,
     fast::{FastWorker, GenerationRequest},
@@ -24,6 +26,7 @@ const BLANK: &str = include_str!("fixtures/mlx-blank.json");
 struct Server {
     port: u16,
     task: JoinHandle<()>,
+    home: Option<tempfile::TempDir>,
 }
 
 impl Server {
@@ -31,7 +34,29 @@ impl Server {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-        Self { port, task }
+        Self {
+            port,
+            task,
+            home: None,
+        }
+    }
+}
+
+impl Server {
+    fn event_log(&self) -> PathBuf {
+        self.home
+            .as_ref()
+            .unwrap()
+            .path()
+            .join(".train-o-thought/events.jsonl")
+    }
+
+    fn events(&self) -> Vec<Value> {
+        fs::read_to_string(self.event_log())
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
     }
 }
 
@@ -66,17 +91,21 @@ fn worker_url(port: u16) -> Url {
 }
 
 async fn engine(port: u16) -> Server {
-    Server::start(router(
+    let home = tempfile::tempdir().unwrap();
+    let mut server = Server::start(router(
         State::new(Config {
             listen: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
             fast_url: worker_url(port),
             fast_model: "gemma-fixture".into(),
             fast_model_dir: None,
             words: None,
+            event_log: home.path().join(".train-o-thought/events.jsonl"),
         })
         .unwrap(),
     ))
-    .await
+    .await;
+    server.home = Some(home);
+    server
 }
 
 fn client() -> Client {
@@ -84,8 +113,12 @@ fn client() -> Client {
 }
 
 async fn suggest(engine: &Server, doc: Value) -> Value {
+    suggest_on(engine.port, doc).await
+}
+
+async fn suggest_on(port: u16, doc: Value) -> Value {
     let r = client()
-        .post(format!("http://127.0.0.1:{}/suggest", engine.port))
+        .post(format!("http://127.0.0.1:{port}/suggest"))
         .json(&doc)
         .send()
         .await
@@ -100,6 +133,104 @@ async fn suggest(engine: &Server, doc: Value) -> Value {
         4
     );
     offer
+}
+
+async fn record(engine: &Server, route: &str, body: Value) {
+    let reply = client()
+        .post(format!("http://127.0.0.1:{}/{route}", engine.port))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn overlapping_suggest_requests_keep_confidence_and_lifecycle_separate() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let worker = Server::start(Router::new().route("/v1/completions", post({
+        let started = Arc::clone(&started);
+        let release = Arc::clone(&release);
+        move |Json(body): Json<Value>| async move {
+            if body["prompt"] == "Café!" {
+                started.notify_one();
+                release.notified().await;
+                return GOOD;
+            }
+            r#"{"choices":[{"text":" grünt","finish_reason":"stop"}],"usage":{"completion_tokens":2}}"#
+        }
+    }))).await;
+    let engine = engine(worker.port).await;
+    let first = tokio::spawn(suggest_on(engine.port, json!({"text": "Café!"})));
+    tokio::time::timeout(std::time::Duration::from_secs(3), started.notified())
+        .await
+        .unwrap();
+    let blank = suggest(&engine, json!({"text": "\n"})).await;
+    let busy = suggest(&engine, json!({"text": "Another"})).await;
+    assert_fallback(&busy);
+    release.notify_one();
+    let first = first.await.unwrap();
+    let second = suggest(&engine, json!({"text": "Café\n"})).await;
+    assert_eq!(second["suggestion"], "grünt");
+    let unseen = suggest(&engine, json!({"text": "Nicht gezeigt"})).await;
+    assert!(!unseen["suggestion"].as_str().unwrap().is_empty());
+
+    for (offer, outcome, accepted) in [(&first, "tab", true), (&second, "escape", false)] {
+        record(&engine, "displayed", json!({"id": offer["id"]})).await;
+        record(
+            &engine,
+            "feedback",
+            json!({"id": offer["id"], "outcome": outcome,
+            "accepted": accepted, "visible_ms": 120, "suggestion": offer["suggestion"],
+            "tier": "fast", "model": offer["model"], "extra": "not logged"}),
+        )
+        .await;
+    }
+
+    let rows = engine.events();
+    assert_eq!(rows.len(), 9);
+    assert!(rows.iter().all(|row| row["ts"].as_f64().unwrap() > 0.0));
+    let generated = rows.iter().find(|row| row["id"] == first["id"]).unwrap();
+    for (key, value) in json!({"kind": "generated", "lp_first": -0.25, "lp_min": -0.25,
+        "lp_mean": -0.25, "tokens": 1, "margin_first": 1.0, "tier": "fast", "voice": "none",
+        "doc_chars": 5, "after_punct": true, "after_space": false, "after_newline": false,
+        "suggestion": first["suggestion"], "model": first["model"], "ms": first["ms"]
+    })
+    .as_object()
+    .unwrap()
+    {
+        assert_eq!(&generated[key], value, "{key}");
+    }
+    assert!(generated.get("text").is_none());
+    let unseen_rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["id"] == unseen["id"])
+        .collect();
+    assert_eq!(unseen_rows.len(), 1);
+    assert_eq!(unseen_rows[0]["kind"], "generated");
+    assert!(unseen_rows[0].get("tokens").is_none());
+    let blank_row = rows.iter().find(|row| row["id"] == blank["id"]).unwrap();
+    assert_eq!(blank_row["after_newline"], true);
+    assert!(blank_row.get("tokens").is_none());
+    assert!(rows.iter().any(|row| row["kind"] == "error"));
+    for (offer, outcome, accepted) in [(&first, "tab", true), (&second, "escape", false)] {
+        let lifecycle: Vec<_> = rows.iter().filter(|row| row["id"] == offer["id"]).collect();
+        assert_eq!(
+            lifecycle
+                .iter()
+                .map(|row| row["kind"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["generated", "displayed", "feedback"]
+        );
+        assert_eq!(lifecycle[2]["outcome"], outcome);
+        assert_eq!(lifecycle[2]["accepted"], accepted);
+        assert_eq!(lifecycle[2]["visible_ms"], 120);
+        assert!(lifecycle[2].get("extra").is_none());
+        if !accepted {
+            assert!(lifecycle[0].get("lp_first").is_none());
+        }
+    }
 }
 
 async fn health(engine: &Server, status: StatusCode) {
@@ -129,6 +260,10 @@ async fn fast_offer_preserves_spaces_and_has_unique_id() {
     let expected = json!({"prompt": "Dann ging es", "max_tokens": 12, "temperature": 0.0,
         "stop": ["\n"], "stream": false, "logprobs": true, "top_logprobs": 2});
     assert_eq!(*calls.lock().unwrap(), [expected.clone(), expected]);
+    let events = engine.events();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["id"], first["id"]);
+    assert_eq!(events[1]["after_space"], true);
 }
 
 #[tokio::test]
@@ -157,6 +292,10 @@ async fn blank_completion_keeps_the_model_id() {
     assert_eq!(blank["suggestion"], "");
     assert_eq!(blank["model"], "gemma-fixture");
     assert_eq!(calls.lock().unwrap().len(), 1);
+    let events = engine.events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["id"], blank["id"]);
+    assert!(events[0].get("lp_first").is_none());
 }
 
 fn assert_fallback(offer: &Value) {

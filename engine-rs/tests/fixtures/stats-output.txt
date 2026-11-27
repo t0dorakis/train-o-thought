@@ -1,0 +1,3 @@
+displayed 6  accepted chars 8  per 1000 written ≈ 320
+fast  base                   voice=élan     n=   2  accept   50%  esc   50%  deviated    0%  superseded    0%  open    0%
+slow  large                  voice=none     n=   4  accept   25%  esc    0%  deviated   25%  superseded   25%  open   25%

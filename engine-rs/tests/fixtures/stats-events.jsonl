@@ -1,0 +1,26 @@
+{"ts":1,"kind":"generated","id":"old","tier":"fast","model":"base","voice":"none","suggestion":"too old","doc_chars":10000}
+{"ts":10,"kind":"displayed","id":"old"}
+{"ts":10,"kind":"generated","suggestion":"pre-id legacy offer"}
+{"ts":10,"kind":"feedback","accepted":true}
+{"ts":10,"kind":"generated","id":"t","tier":"fast","model":"base","voice":"élan","suggestion":" tôt🌱","doc_chars":6}
+{"ts":10,"kind":"displayed","id":"t"}
+{"ts":10,"kind":"displayed","id":"t"}
+{"ts":10,"kind":"feedback","id":"t","outcome":"tab","accepted":true,"suggestion":"not counted"}
+{"ts":10,"kind":"generated","id":"e","tier":"fast","model":"base","voice":"élan","suggestion":" later","doc_chars":7}
+{"ts":10,"kind":"displayed","id":"e"}
+{"ts":10,"kind":"feedback","id":"e","outcome":"escape","accepted":false}
+{"ts":10,"kind":"generated","id":"u","tier":"fast","model":"base","voice":"élan","suggestion":" ignored","doc_chars":31}
+{"ts":10,"kind":"feedback","id":"u","outcome":"tab","accepted":true}
+{"ts":10,"kind":"feedback","id":"p","outcome":"typed","accepted":true}
+{"ts":10,"kind":"displayed","id":"p"}
+{"ts":10,"kind":"generated","id":"p","tier":"slow","model":"large","voice":"none","suggestion":" ja","doc_chars":9}
+{"ts":10,"kind":"generated","id":"o","tier":"slow","model":"large","voice":"none","suggestion":" open","doc_chars":10}
+{"ts":10,"kind":"displayed","id":"o"}
+{"ts":1,"kind":"feedback","id":"o","outcome":"escape","accepted":false}
+{"ts":10,"kind":"generated","id":"d","tier":"slow","model":"large","voice":"none","suggestion":" different","doc_chars":12}
+{"ts":10,"kind":"displayed","id":"d"}
+{"ts":10,"kind":"feedback","id":"d","outcome":"deviated","accepted":false}
+{"ts":10,"kind":"generated","id":"s","tier":"slow","model":"large","voice":"none","suggestion":" replaced","doc_chars":12}
+{"ts":10,"kind":"displayed","id":"s"}
+{"ts":10,"kind":"feedback","id":"s","outcome":"superseded","accepted":false}
+{"ts":10,"kind":"displayed","id":"orphan"}

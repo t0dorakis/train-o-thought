@@ -1,5 +1,6 @@
 use crate::{
     State,
+    events::{Confidence, Event},
     fast::GenerationRequest,
     prompt::{base_prompt, is_space, shape},
 };
@@ -43,6 +44,7 @@ pub(crate) async fn suggest(
     }
     let cfg = &state.0.config;
     let prompt = base_prompt("", &body.text);
+    let mut confidence = None;
     if !prompt.trim_matches(is_space).is_empty() {
         let Ok(generated) = state
             .0
@@ -55,8 +57,20 @@ pub(crate) async fn suggest(
             })
             .await
         else {
+            state
+                .0
+                .events
+                .append(Event::Error {
+                    tier: "fast",
+                    error: "base generation failed",
+                })
+                .await;
             return Json(offer);
         };
+        confidence = generated
+            .logprobs
+            .as_deref()
+            .and_then(Confidence::from_logprobs);
         offer.suggestion = shape(
             &generated.text,
             &body.text,
@@ -66,5 +80,12 @@ pub(crate) async fn suggest(
     }
     offer.model.clone_from(&cfg.fast_model);
     offer.ms = (start.elapsed().as_secs_f64() * 1000.0).round() as u64;
+    state
+        .0
+        .events
+        .append(Event::generated(
+            &offer, "fast", "none", &body.text, confidence,
+        ))
+        .await;
     Json(offer)
 }

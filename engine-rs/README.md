@@ -27,6 +27,20 @@ fields; failures return empty suggestion/model and zero ms with a new ID. Blank
 successful generations keep the configured model ID. A slow request gives no
 offer. See below for the word routes.
 
+## Measurement
+
+The engine appends generation, display, and feedback events to
+`$TOT_HOME/.train-o-thought/events.jsonl` (`TOT_HOME` defaults to
+`~/Documents/Train of Thought`). Rows share the suggestion ID; the editor, not the
+engine, decides when a suggestion was displayed. Generated rows contain the
+suggestion and context flags, not the prompt or document text. Confidence fields
+are present only when token log probabilities are available.
+
+From `engine-rs/`, run `cargo run --release --locked -- stats --since 24` to
+summarize the last 24 hours (default: 8,760 hours). The denominator for “per 1000
+written ≈” is an **estimate**: the range of generated document lengths in the
+window, with a minimum of one character. It is not a count of edits.
+
 ## Wiring for B–F
 
 - `Config::from_env()` reads typed settings at startup. `TOT_ENGINE_PORT` defaults to
