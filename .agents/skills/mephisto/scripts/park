@@ -1,0 +1,30 @@
+#!/usr/bin/env bun
+import { Console, Effect } from "effect"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { parseArgs } from "node:util"
+import { emit, input, invalid, locked, main, readJson, save, stateRoot, type Worker } from "./common.ts"
+
+await main(Effect.gen(function* () {
+  const { values, positionals } = yield* Effect.try({
+    try: () => parseArgs({ allowPositionals: true, options: { help: { type: "boolean" }, off: { type: "boolean" } } }),
+    catch: (error) => invalid(`${error}\nusage: park <name> [--off]`),
+  })
+  if (values.help) {
+    yield* Console.log("Usage: park <name> [--off]\nMarks a dispatched worker parked so the watch raises no idle alarm for it; --off unparks it.\nReports still reach the watch. Exit: 0 success, 2 invalid input or busy lock, 1 tool failure.")
+    return
+  }
+  const [name] = positionals
+  yield* input(positionals.length === 1 && name !== undefined && /^[\w-]+$/.test(name), "usage: park <name> [--off]")
+  const root = yield* stateRoot()
+  const record = join(root, `${name}.json`)
+  yield* input(existsSync(record), "no dispatch record; refusing to park an unowned worker")
+  yield* locked(join(root, "lifecycle.lock"), Effect.gen(function* () {
+    yield* input(existsSync(record), "dispatch record disappeared; the worker was closed")
+    const worker = yield* readJson<Worker>(record)
+    if (values.off) delete worker.parked
+    else worker.parked = true
+    yield* save(record, worker)
+    yield* emit({ name, parked: worker.parked === true })
+  }))
+}))

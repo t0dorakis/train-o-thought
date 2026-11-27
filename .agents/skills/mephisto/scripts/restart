@@ -1,0 +1,50 @@
+#!/usr/bin/env bun
+import { Console, Effect } from "effect"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
+import { argsFor, emit, hostFor, input, invalid, locked, main, readJson, save, stateRoot, worktree, kindOf, type Worker } from "./common.ts"
+
+type MissionSelection = { host?: unknown; space?: unknown; workspace?: unknown; provider: string; model?: string; thinking: string }
+
+await main(Effect.gen(function* () {
+  const args = yield* argsFor("restart")
+  if (!args) return
+  const extra = args.positionals[1] ?? ""
+  yield* input(!extra.includes("\n"), "extra must be one line")
+  const root = yield* stateRoot()
+  const stateFile = join(root, `${args.name}.json`)
+  const restart = Effect.gen(function* () {
+    yield* input(existsSync(stateFile), "no dispatch record; refusing to touch an unowned worker")
+    const state = yield* readJson<Worker>(stateFile)
+    yield* input(state.name === args.name && state.path && state.tab, "incomplete dispatch record; inspect the worker")
+    yield* input(kindOf(state) === "pi", "restart supports Pi workers only; close and redispatch this worker")
+    if (!state.mission || !state.brief) return yield* invalid("dispatch record lacks mission or brief; restart requires a worker dispatched by the current helper")
+    yield* input((yield* worktree(args.name)) === state.path, "worker worktree changed; restore its recorded branch before restarting")
+    const host = yield* hostFor(state)
+    const mission = yield* readJson<MissionSelection>(state.mission)
+    const selection = { provider: mission.provider, model: mission.model ?? "gpt-6.2-sol", thinking: mission.thinking }
+    const selected = yield* hostFor(mission)
+    yield* input(selected.target.host === host.target.host && selected.scope === host.scope, "mission host or scope differs from worker record")
+    for (const key of ["provider", "model", "thinking"] as const)
+      yield* input(typeof selection[key] === "string" && selection[key].trim(), `mission requires ${key}`)
+    yield* input(["off", "minimal", "low", "medium", "high", "xhigh"].includes(mission.thinking), "invalid mission.thinking")
+    const agent = yield* host.get(state)
+    yield* input(agent.kind === "pi" && agent.live && agent.ready && ["idle", "done"].includes(agent.status), "worker is not idle/done; interrupt the turn and wait before restarting")
+    yield* input(args.fresh || (agent.session && existsSync(agent.session) && (!state.session || agent.session === state.session)), "current Pi session path is unavailable; inspect the worker or use --fresh")
+    const brief = `${state.brief}${extra ? `\n${extra}` : ""}`
+    if (args.dryRun) {
+      yield* emit({ dry_run: true, ...host.target, name: args.name, path: state.path, tab: state.tab, session: agent.session, fresh: args.fresh, ...selection })
+      return
+    }
+    let step = "replace Pi"
+    yield* Effect.gen(function* () {
+      const started = yield* host.restart(state, selection, stateFile, args.fresh, agent)
+      state.provider = selection.provider
+      yield* save(stateFile, state)
+      step = "submit brief and confirm working"
+      yield* host.prompt(state, brief, started)
+      yield* emit({ restarted: true, ...host.target, name: args.name, path: state.path, tab: state.tab, pane: started.pane, session: state.session ?? started.session, fresh: args.fresh, ...selection })
+    }).pipe(Effect.onError(() => Console.error(`Restart failed at step: ${step}. Record retained. Inspect the terminal before sending input; Pi or the brief may already be running.`)))
+  })
+  yield* (args.dryRun ? restart : locked(join(root, "lifecycle.lock"), restart))
+}))

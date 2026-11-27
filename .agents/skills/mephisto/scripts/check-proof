@@ -1,0 +1,176 @@
+#!/usr/bin/env -S bun --no-env-file
+import { Console, Effect, Schema } from "effect"
+import { command, invalid, main } from "./common.ts"
+
+const usage = "Usage: check-proof [--repo <owner/name>] <pr-number> <reported-head-sha> [hosted-run-id ...]"
+const positiveId = /^[1-9][0-9]*$/
+
+const snapshotQuery = `
+  query($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr) {
+        headRefOid mergeStateStatus isDraft changedFiles baseRefName
+        repository { nameWithOwner }
+        baseRef { branchProtectionRule { requiredStatusCheckContexts } }
+        closingIssuesReferences(first: 10) { totalCount nodes { url } }
+        reviews(author: "helix-dolly[bot]", last: 100) {
+          pageInfo { hasPreviousPage }
+          nodes { url body state submittedAt commit { oid } comments(first: 100) { pageInfo { hasNextPage } nodes { path line originalLine body } } }
+        }
+        commits(last: 1) { nodes { commit {
+          oid
+          statusCheckRollup { contexts(first: 100) {
+            pageInfo { hasNextPage }
+            nodes {
+              ... on CheckRun { name status conclusion detailsUrl isRequired(pullRequestNumber: $pr) }
+              ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $pr) }
+            }
+          } }
+        } } }
+      }
+    }
+  }`
+
+// jq owns the JSON projection. Effect owns lookup order, failures and the head check.
+const receiptFilter = `
+  def check_status:
+    if IN("SUCCESS", "NEUTRAL", "SKIPPED") then "passed"
+    elif IN("QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "PENDING", "EXPECTED") then "pending"
+    else "failed" end;
+  def changes_needed: "Changes needed; no GitHub approval was posted.";
+  def brain_reply($head; $comments):
+    ($comments | map(select(.body | startswith("/helix:brain Ask Brain Dolly for a full review of this PR at head \\($head) with issue #")) | .html_url)) as $requests
+    | [$comments[]
+      | select(.user.login == "spark-helix-agent[bot]")
+      | select(.body | test("<!-- brain-reply:github:[^\\n]+ -->$"))
+      | select(.body | split("\\n") | any(startswith("Requested by ") and endswith(").") and
+          ((split(" (") | last | rtrimstr(").")) as $url | $requests | index($url) != null)))
+      | select(([.body | split("\\n\\nRequested by ")[0]
+          | scan("(?i)\\\\b(?:at(?: head)?|(?:reviewed )?head:) +\`([a-f0-9]{40})\`")[0]] | unique) == [$head])
+      | . + {heading: ([.body | split("\\n") | (.[0] | select(startswith("**\\(changes_needed)**")) | changes_needed),
+          (.[] | capture("^(?:#+ +)?[ *]*(?:[Vv]erdict:[ *]*)?(?<verdict>[✅🟡❌](?: |:).*)$").verdict | "## \\(.)")] | first),
+          outcome: ([.body | split("\\n")[0]
+            | capture("(?i)^[ *#]*Brain Dolly[’']s (?:fresh )?verdict: +(?<outcome>incomplete|blocked)\\\\b").outcome | ascii_downcase] | first)}
+      | select(.heading != null or .outcome != null)
+      | .heading //= (.body | split("\\n")[0])] | sort_by(.created_at) | last;
+  .[1] as $comments | .[0]
+  | .headRefOid as $head
+  | .commits.nodes[-1].commit as $commit
+  | if $commit.oid != $head then error("Check snapshot does not match the PR head; read it again") else . end
+  | [$commit.statusCheckRollup.contexts.nodes[]? | select(.isRequired) |
+      (.conclusion // .state // .status) as $result |
+      {name: (.name // .context), result: $result, status: ($result | check_status), url: (.detailsUrl // .targetUrl)}] as $checks
+  | ([.baseRef.branchProtectionRule.requiredStatusCheckContexts[]?] + $rules | unique) as $expected
+  | ([.reviews.nodes[] | select(.commit.oid == $head)] | last) as $review
+  | (brain_reply($head; $comments) | select(.created_at >= $review.submittedAt) // null) as $reply
+  | {
+      head: $head, reported_head: $reported, head_matches: ($head == $reported),
+      base: .baseRefName, merge: .mergeStateStatus, draft: .isDraft,
+      closing: [.closingIssuesReferences.nodes[].url], closing_count: .closingIssuesReferences.totalCount,
+      files: .changedFiles, tracked_proof: $tracked,
+      review: (if $review == null and $reply == null then
+        {status: "missing", previous: (.reviews.nodes | last | if . then {head: .commit.oid, url} else null end),
+         history_truncated: .reviews.pageInfo.hasPreviousPage}
+      else ($reply.heading // ($review.body | split("\\n")[0]) // "") as $heading
+        | {status: (if $reply.outcome == "incomplete" then "missing"
+                    elif $reply.outcome == "blocked" or ($reply and ($heading | . == changes_needed or startswith("## ❌"))) then "failed"
+                    elif $reply and ($heading | startswith("## 🟡")) then "human decision"
+                    elif $review.state | IN("DISMISSED", "PENDING") then "missing"
+                    elif $review.state == "APPROVED" and .repository.nameWithOwner == "example-org/upstream-agents" then "passed"
+                    elif $reply then "missing"
+                    elif $heading | startswith("## ✅ ") then "passed"
+                    elif $heading | startswith("## 🟡 ") then "human decision"
+                    elif $heading | startswith("## ❌ ") then "failed"
+                    else "missing" end), heading: $heading, state: $review.state, url: ($reply.html_url // $review.url),
+           architecture: ([($reply.body // $review.body // "") | split("\\n")[] | capture("^(?:<details><summary>)?Architecture: [*]*(?<verdict>[A-Za-z]+)") | .verdict] | first // null),
+           findings_truncated: (if $reply then false else $review.comments.pageInfo.hasNextPage // false end),
+           findings: [select($reply == null) | $review.comments.nodes[]? | {at: "\\(.path):\\(.line // .originalLine)",
+             summary: (.body | gsub("\\\\s+"; " ") | (capture("^(?<first>.{1,240}?[.!?])(?: |$)").first // .[0:240]))}]}
+        + (if $reply then {body: $reply.body} + (if $review.state == "APPROVED" then {approval_url: $review.url} else {} end) else {} end)
+      end),
+      required_checks: ($checks + [($expected - [$checks[].name])[] | {name: ., status: "missing"}]),
+      checks_truncated: ($commit.statusCheckRollup.contexts.pageInfo.hasNextPage // false),
+      hosted_runs: [$hosted[] | {name, head: .headSha, url, result: (if .status == "completed" then .conclusion else .status end),
+        status: (if .headSha != $head then "missing"
+                 elif .status != "completed" then "pending"
+                 elif .conclusion == "success" then "passed"
+                 else "failed" end)}]
+    }`
+
+class ProofLookupError extends Schema.TaggedError<ProofLookupError>()("ProofLookupError", {
+  message: Schema.optionalKey(Schema.String),
+}) {}
+
+const lookup = Effect.fn("Mephisto.proofLookup")(function* (argv: string[], stdin?: string) {
+  const { output, exitCode } = yield* command(argv, { stdin }).pipe(
+    Effect.mapError(({ message }) => new ProofLookupError({ message })),
+  )
+  // gh and jq write their own diagnostics to inherited stderr.
+  if (exitCode !== 0) return yield* new ProofLookupError({})
+  return output.replace(/\n+$/, "")
+})
+
+const check = Effect.fn("Mephisto.checkProof")(function* (pr: string, reported: string, runs: string[]) {
+  const rawSnapshot = yield* lookup(["gh", "api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", `pr=${pr}`, "-f", `query=${snapshotQuery}`])
+  const snapshot = yield* lookup(["jq", "-ce", '.data.repository.pullRequest // error("PR not found")'], rawSnapshot)
+  const head = yield* lookup(["jq", "-er", ".headRefOid | strings"], snapshot)
+  const base = yield* lookup(["jq", "-er", ".baseRefName | @uri"], snapshot)
+  const rawRules = yield* lookup(["gh", "api", "--paginate", "--slurp", `repos/{owner}/{repo}/rules/branches/${base}`])
+  const rules = yield* lookup(["jq", "-ce", '[.[][] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context]'], rawRules)
+  const rawFiles = yield* lookup(["gh", "api", "--paginate", "--slurp", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`])
+  const tracked = yield* lookup(["jq", "-ce", '[.[][] | select(.status != "removed") | .filename | select(test("(^|/)\\\\.mephisto-proof(/|$)"))]'], rawFiles)
+
+  // Brain receives ordinary PR conversation comments only in upstream-agents.
+  const repo = yield* lookup(["jq", "-er", ".repository.nameWithOwner"], snapshot)
+  const comments = repo === "example-org/upstream-agents"
+    ? yield* lookup(["gh", "api", "--paginate", "--slurp", `repos/{owner}/{repo}/issues/${pr}/comments?per_page=100`]).pipe(
+        Effect.flatMap((pages) => lookup(["jq", "-ce", "add // []"], pages)),
+      )
+    : "[]"
+
+  // A successful Actions run proves only that run, not that it covers the issue.
+  const runReceipts = yield* Effect.forEach(runs, (run) => lookup(["gh", "run", "view", run, "--json", "headSha,status,conclusion,url,name"]))
+  const hosted = yield* lookup(["jq", "-cs", "."], runReceipts.join("\n"))
+
+  const currentHead = yield* lookup(["gh", "pr", "view", pr, "--json", "headRefOid", "--jq", ".headRefOid"]).pipe(
+    Effect.catchTag("ProofLookupError", ({ message }) =>
+      message ? Console.error(message).pipe(Effect.as("")) : Effect.succeed("")),
+  )
+  if (currentHead !== head)
+    return yield* new ProofLookupError({ message: "Could not confirm the PR head stayed fixed. Read it again before deciding." })
+
+  const receipt = yield* lookup(["jq", "-ces", "--arg", "reported", reported, "--argjson", "rules", rules, "--argjson", "tracked", tracked, "--argjson", "hosted", hosted, receiptFilter], `${snapshot}\n${comments}`)
+  yield* Console.log(receipt)
+  return tracked === "[]" ? 0 : 1
+})
+
+await main(Effect.gen(function* () {
+  const argv = process.argv.slice(2)
+  const repoFlag = argv.indexOf("--repo")
+  if (repoFlag !== -1) {
+    const [, repo] = argv.splice(repoFlag, 2)
+    if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) return yield* invalid(usage)
+    process.env.GH_REPO = repo
+  }
+  const [pr, reported, ...runs] = argv
+  if (pr === "--help" || pr === "-h") {
+    yield* Console.log([
+      usage,
+      "Read-only JSON receipt for the existing Mephisto merge gate. Run from the PR repository, or name it with --repo.",
+      "review: the exact-head Dolly verdict, using the Brain reply when available, with architecture and inline findings (path:line, first sentence).",
+      "Use the full SHA from DONE or PROOF. Supply Actions run IDs named in the issue or PR proof.",
+      "Uses gh login, not token environment variables. Needs jq.",
+      "Exit: 0 receipt (not a merge decision); 1 committed proof; 2 invalid input; 3 lookup failed or head moved.",
+    ].join("\n"))
+    return 0
+  }
+  if (!pr || !reported || !positiveId.test(pr) || !/^[0-9a-f]{40}$/.test(reported))
+    return yield* invalid(usage)
+  for (const run of runs) {
+    if (!positiveId.test(run)) return yield* invalid(`Expected a numeric Actions run ID: ${run}`)
+  }
+  return yield* check(pr, reported, runs)
+}).pipe(Effect.catchTags({
+  InputError: ({ message }) => Console.error(message).pipe(Effect.as(2)),
+  ProofLookupError: ({ message }) => message ? Console.error(message).pipe(Effect.as(3)) : Effect.succeed(3),
+})))

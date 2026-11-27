@@ -1,0 +1,112 @@
+#!/usr/bin/env bun
+import { Console, Effect } from "effect"
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, unlinkSync } from "node:fs"
+import { isAbsolute, join, relative, resolve } from "node:path"
+import { argsFor, emit, hostFor, input, io, locked, main, readJson, run, stateRoot, trust, worktrees, type InputError, type ToolError, type Worker } from "./common.ts"
+import { localProcesses, stopLocalProcesses } from "./processes.ts"
+
+const proofSymlinks = Effect.fn("Mephisto.proofSymlinks")(function* (root: string) {
+  const symlinks: string[] = []
+  const visit = (entry: string): Effect.Effect<void, InputError | ToolError> => Effect.gen(function* () {
+    const stat = yield* io(() => lstatSync(entry))
+    if (stat.isSymbolicLink()) { symlinks.push(entry); return }
+    yield* input(stat.isDirectory() || stat.isFile(), "proof must contain only regular files, directories or removable symlinks")
+    if (stat.isDirectory()) {
+      for (const name of yield* io(() => readdirSync(entry))) yield* visit(join(entry, name))
+    }
+  })
+  yield* visit(root)
+  return symlinks
+})
+
+const isDescendant = (parent: string, path: string) => {
+  const within = relative(parent, path)
+  return within !== "" && within !== ".." && !within.startsWith("../") && !isAbsolute(within)
+}
+
+const hasChanges = Effect.fn("Mephisto.close.hasChanges")(function* (root: string, nested: string[]) {
+  const nestedEntries = new Set(nested.filter((path) => isDescendant(root, path)).map((path) => `?? ${relative(root, path)}/`))
+  const changes = yield* run("git", "-C", root, "status", "--porcelain", "-z", "--untracked-files=all")
+  return changes.split("\0").some((entry) => entry !== "" && !nestedEntries.has(entry))
+})
+
+await main(Effect.gen(function* () {
+  const args = yield* argsFor("close")
+  if (!args) return
+  const root = yield* stateRoot()
+  const stateFile = join(root, `${args.name}.json`)
+  yield* input(existsSync(stateFile), "no dispatch record; refusing to touch an unowned worker")
+  const close = Effect.gen(function* () {
+    const state = yield* readJson<Worker>(stateFile)
+    yield* input(state.name === args.name, "worker name differs from dispatch record")
+    const host = yield* hostFor(state)
+    const path = state.path
+    const trees = yield* worktrees()
+    let current = [...trees].find(([, branch]) => branch === `refs/heads/${args.name}`)?.[0]
+    yield* input(!current || current === path, "branch worktree differs from dispatch record; inspect it manually")
+    yield* input(!path || !existsSync(path) || trees.has(path), "recorded path exists but is not a registered worktree; inspect it manually")
+    let restoreBranch = false
+    if (path && trees.has(path) && trees.get(path) !== `refs/heads/${args.name}`) {
+      yield* input(trees.get(path), "recorded worktree has a detached HEAD; restore its branch before closing")
+      yield* input(yield* run("git", "branch", "--list", args.name), "recorded branch is missing; inspect the worktree manually")
+      restoreBranch = true
+      current = path
+    }
+    const nested = current ? [...trees.keys()].filter((path) => isDescendant(current, path)).sort((a, b) => b.length - a.length) : []
+    if (current) {
+      const cwd = resolve(process.cwd())
+      yield* input(cwd !== current && !isDescendant(current, cwd), "run close from a different worktree")
+      yield* input(!(yield* hasChanges(current, nested)), "worker has uncommitted files; commit source changes or remove them, and keep proof only in ignored .mephisto-proof before closing")
+      for (const path of nested) {
+        if (existsSync(path)) yield* input(!(yield* hasChanges(path, nested)), `nested worktree has uncommitted files: ${path}`)
+      }
+      if (restoreBranch && !args.dryRun) yield* run("git", "-C", current, "switch", args.name)
+    }
+    const proof = path ? join(path, ".mephisto-proof") : null
+    const hasProof = proof && existsSync(proof)
+    let symlinks: string[] = []
+    const proofRoot = join(root, "proof")
+    if (hasProof && path) {
+      yield* input(!(yield* run("git", "-C", path, "ls-files", "--", ".mephisto-proof")), "proof files are tracked; remove them from Git before closing")
+      symlinks = yield* proofSymlinks(proof)
+    }
+    const remote = yield* run("git", "ls-remote", "--heads", "origin", `refs/heads/${args.name}`)
+    if (state.tab) yield* host.close(state, true)
+    if (args.dryRun) {
+      yield* emit({ dry_run: true, ...state, restore_branch: restoreBranch, proof_source: hasProof ? proof : null, proof_root: proofRoot, remove_symlinks: symlinks, stop_processes: current ? yield* localProcesses(current) : [] })
+      return
+    }
+    if (state.tab) yield* host.close(state)
+    if (current) yield* stopLocalProcesses(current)
+    // Copy before removal; a failed copy leaves the original worktree intact.
+    // Unique destinations preserve earlier receipts across retries and reused names.
+    let proofArchive: string | null = null
+    if (hasProof && !symlinks.includes(proof) && existsSync(proof)) {
+      proofArchive = yield* io(() => {
+        mkdirSync(proofRoot, { recursive: true })
+        const destination = join(mkdtempSync(join(proofRoot, `${args.name}-`)), "proof")
+        const excluded = new Set(symlinks)
+        cpSync(proof, destination, { recursive: true, errorOnExist: true, force: false, filter: (path) => !excluded.has(path) })
+        return destination
+      })
+      yield* Console.error(`Proof preserved: ${proofArchive}`)
+    }
+    // Git removes the deepest checkouts first without forcing dirty or locked worktrees.
+    for (const path of nested) yield* run("git", "worktree", "remove", "--", path)
+    for (const link of symlinks) {
+      if (!nested.some((path) => isDescendant(path, link))) yield* io(() => unlinkSync(link))
+    }
+    if (current) yield* Console.error(yield* run("wt", "remove", args.name, "--yes", "--foreground", "--no-delete-branch"))
+    yield* input(!path || (!(yield* worktrees()).has(path) && !existsSync(path)), "recorded worktree remains after removal; keeping branches, trust and record")
+    if (yield* run("git", "branch", "--list", args.name)) yield* Console.error(yield* run("git", "branch", "-D", args.name))
+    if (remote) {
+      const sha = remote.split(/\s/)[0]
+      yield* Console.error(yield* run("git", "push", `--force-with-lease=refs/heads/${args.name}:${sha}`, "origin", `:refs/heads/${args.name}`))
+    }
+    if (path) yield* trust(path, false)
+    yield* io(() => unlinkSync(stateFile))
+    yield* emit({ closed: true, ...host.target, name: args.name, tab: state.tab, path,
+      local_branch: "absent", remote_branch: "absent", trust: "absent", proof_archive: proofArchive })
+  })
+  yield* (args.dryRun ? close : locked(join(root, "lifecycle.lock"), close))
+}))

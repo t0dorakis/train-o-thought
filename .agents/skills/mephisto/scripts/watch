@@ -1,0 +1,136 @@
+#!/usr/bin/env bun
+import { Clock, Console, Deferred, Effect } from "effect"
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { join } from "node:path"
+import { parseArgs } from "node:util"
+import { emit, hostFor, invalid, io, locked, main, readJson, save, stateRoot, toolError, kindOf, type Agent, type Worker } from "./common.ts"
+
+const deliver = (value: unknown) => Effect.callback<void, ReturnType<typeof toolError>>((resume) => {
+  process.stdout.write(`${JSON.stringify(value)}\n`, (error) =>
+    resume(error ? Effect.fail(toolError(error)) : Effect.void),
+  )
+})
+
+function watchUntilStopped<E>(poll: Effect.Effect<void, E>) {
+  return Effect.gen(function* () {
+    const stopped = yield* Deferred.make<void>()
+    const halt = () => { Deferred.doneUnsafe(stopped, Effect.void) }
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => { process.on("SIGINT", halt); process.on("SIGTERM", halt) }),
+      () => Effect.gen(function* () {
+        // Finish this pass (including stdout and seen-file writes) before honoring a stop.
+        yield* poll
+        yield* Effect.raceFirst(Effect.sleep("20 seconds"), Deferred.await(stopped))
+        return yield* Deferred.isDone(stopped)
+      }).pipe(Effect.repeat({ until: (done) => done })),
+      () => Effect.sync(() => { process.off("SIGINT", halt); process.off("SIGTERM", halt) }),
+    )
+  })
+}
+
+await main(Effect.gen(function* () {
+  const { values } = yield* io(() => parseArgs({ options: { help: { type: "boolean" }, mission: { type: "string" }, "idle-after": { type: "string", default: "300" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } }))
+  if (values.help) {
+    yield* Console.log("Usage: watch --mission <file.json> [--idle-after <seconds>] [--dry-run] [--json]\nRun from the mission repository with the same mission file as dispatch. Streams JSON lines until interrupted.\nReads only dispatched workers still present in the selected Herdr host. One fixed seen file per mission/host/scope.\nNever seeds or discards unread reports. Restart with the same mission file path. Output delivery precedes saving; a crash can repeat, never intentionally drop, a signal.\nIdle alarm: --idle-after seconds (default 300) idle without a new report, once per idle episode. Polls every 20 seconds.\nNo idle alarm while the worker's latest signal is WAITING or its record is parked (scripts/park).\nMissing alarm: once per worker whose dispatch record names this host and scope but whose agent is gone; skipped while a lifecycle lock exists.\n--dry-run lists eligible workers and state path without writes. Exit: 0 success, 2 invalid input/busy lock, 1 tool failure.")
+    return
+  }
+  const mission = values.mission
+  if (!mission) return yield* invalid("set --mission to the dispatch mission JSON file")
+  const idleAfter = Number(values["idle-after"])
+  if (!Number.isSafeInteger(idleAfter) || idleAfter < 0) return yield* invalid("--idle-after must be whole seconds")
+  const missionPath = yield* io(() => realpathSync(mission))
+  const host = yield* hostFor(yield* readJson<Parameters<typeof hostFor>[0]>(missionPath))
+  const identity = createHash("sha256").update(missionPath).digest("hex")
+  const root = yield* stateRoot()
+  const directory = join(root, "watches")
+  const file = join(directory, `${host.target.host}-${host.scope}-${identity}.json`)
+  const crew = Effect.gen(function* () {
+    const workers: { agent: Agent; worker: Worker }[] = []
+    const agents = yield* host.agents()
+    for (const agent of agents) {
+      if (!agent.live || agent.scope !== host.scope || !agent.name || !/^[\w-]+$/.test(agent.name)) continue
+      const record = join(root, `${agent.name}.json`)
+      if (!existsSync(record)) continue
+      const worker = yield* readJson<Worker>(record)
+      if (agent.kind === kindOf(worker) && host.owns(worker, agent)) workers.push({ agent, worker })
+    }
+    const missing: Worker[] = []
+    for (const entry of existsSync(root) ? yield* io(() => readdirSync(root)) : []) {
+      if (!entry.endsWith(".json")) continue
+      const worker = yield* readJson<Worker>(join(root, entry))
+      const scope = worker.host === "app" ? worker.space : worker.workspace
+      if (worker.name !== entry.slice(0, -5) || !worker.tab || worker.host !== host.target.host || scope !== host.scope) continue
+      if (!workers.some((live) => live.worker.name === worker.name)) missing.push(worker)
+    }
+    return { workers, missing }
+  })
+  if (values["dry-run"]) {
+    yield* emit({ ...host.target, seen: file, workers: (yield* crew).workers.map(({ worker }) => worker.name) })
+    return
+  }
+  yield* io(() => mkdirSync(directory, { recursive: true }))
+  yield* locked(`${file}.lock`, Effect.gen(function* () {
+    const seen = new Set(existsSync(file) ? yield* readJson<string[]>(file) : [])
+    const idle = new Map<string, { since: number; alarm: boolean }>()
+    yield* watchUntilStopped(Effect.gen(function* () {
+      // Dispatch, restart and close hold this lock while a recorded agent may be briefly absent.
+      const lifecycle = join(root, "lifecycle.lock")
+      const settled = !existsSync(lifecycle)
+      const { workers, missing } = yield* crew
+      if (settled && !existsSync(lifecycle)) {
+        // "#" never occurs in a worker name, so these keys never collide with report keys.
+        const gone = new Set(missing.map((worker) => JSON.stringify(["#missing", worker.name, worker.tab])))
+        for (const key of seen) {
+          if (!key.startsWith('["#missing",') || gone.has(key)) continue
+          seen.delete(key)
+          yield* save(file, [...seen])
+        }
+        for (const worker of missing) {
+          const key = JSON.stringify(["#missing", worker.name, worker.tab])
+          if (seen.has(key)) continue
+          yield* deliver({ type: "missing", worker: worker.name, issue: worker.issue })
+          seen.add(key)
+          yield* save(file, [...seen])
+        }
+      }
+      const active = new Set(workers.map(({ worker }) => worker.name))
+      for (const name of idle.keys()) if (!active.has(name)) idle.delete(name)
+      for (const { agent, worker } of workers) {
+        const report = join(agent.cwd, "REPORT.md")
+        const lines = existsSync(report) ? (yield* io(() => readFileSync(report, "utf8"))).split("\n") : []
+        let fresh = false
+        let waitingLine: string | undefined
+        for (const line of lines) {
+          if (!new RegExp(`^#${worker.issue} (?:BLOCKED https?://\\S+ \\d{2}:\\d{2}:\\d{2}|(?:DONE|PROOF) https?://\\S+ [a-f0-9]+ \\d{2}:\\d{2}:\\d{2}|WAITING \\S.* \\d{2}:\\d{2}:\\d{2})$`).test(line)) continue
+          waitingLine = line.startsWith(`#${worker.issue} WAITING `) ? line : undefined
+          if (waitingLine) continue
+          const key = JSON.stringify([worker.name, worker.path, line])
+          if (seen.has(key)) continue
+          yield* deliver({ type: "report", worker: worker.name, report: line })
+          seen.add(key)
+          yield* save(file, [...seen])
+          fresh = true
+        }
+        // Work resumed after the WAITING line (a handoff or answer arrived), so it no longer explains silence.
+        const resumed = JSON.stringify(["#resumed", worker.name, waitingLine])
+        if (waitingLine && agent.status === "working" && !seen.has(resumed)) {
+          seen.add(resumed)
+          yield* save(file, [...seen])
+        }
+        const waiting = waitingLine !== undefined && !seen.has(resumed)
+        const resting = ["idle", "done"].includes(agent.status) && !waiting && worker.parked !== true
+        if (!resting || fresh) idle.delete(worker.name)
+        if (resting) {
+          const now = yield* Clock.currentTimeMillis
+          const state = idle.get(worker.name) ?? { since: now, alarm: false }
+          idle.set(worker.name, state)
+          if (!state.alarm && now - state.since >= idleAfter * 1000) {
+            yield* deliver({ type: "idle", worker: worker.name, issue: worker.issue, idle_seconds: Math.floor((now - state.since) / 1000) })
+            state.alarm = true
+          }
+        }
+      }
+    }))
+  }))
+}))
