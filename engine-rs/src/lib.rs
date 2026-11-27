@@ -1,3 +1,4 @@
+pub mod bench;
 mod child_io;
 mod config;
 mod events;
@@ -9,6 +10,7 @@ pub mod stats;
 mod suggest;
 pub mod supervisor;
 mod voice;
+pub mod voice_build;
 mod words;
 
 use axum::{

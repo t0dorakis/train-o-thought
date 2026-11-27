@@ -8,12 +8,24 @@ Pause while writing to see a grey inline completion. Press Tab to accept it or E
 
 ## Run it
 
+On Apple silicon, install the pinned Rust toolchain and `uv`. Put local MLX Gemma weights in `models/gemma-4-E2B-4bit/` (or set `TOT_MODELS_DIR` to their parent). For the slow tier and metaphors, install the VisualInference Inkling 2 Mini MLX 4-bit snapshot in the local Hugging Face cache, or set `TOT_SLOW_MODEL` to its local directory. The launcher does not download weights.
+
 ```sh
-engine/run.sh                                    # models + engine on 127.0.0.1:8765
-app/target/release/train-o-thought notes.md      # the editor
+(cd engine && uv sync --locked)
+(cd engine-rs && cargo build --release --locked)
+(cd app && cargo build --release --locked)
+engine/run.sh                                    # Rust + managed MLX workers on loopback
+# In another terminal:
+app/target/release/train-o-thought notes.md
 ```
 
-Put a few of your own texts as `.md` or `.txt` files into `~/Documents/Train of Thought/samples/`. The engine uses them to match your voice.
+The editor connects to `127.0.0.1:8765`. Ctrl+C in the engine terminal shuts down its workers. Put a few `.md` or `.txt` files in `~/Documents/Train of Thought/samples/` or import a longer document:
+
+```sh
+engine-rs/target/release/tot-engine voice essay.md --name essays
+```
+
+See [the engine guide](engine-rs/README.md) for configuration, stats and benchmarking.
 
 ## Read next
 

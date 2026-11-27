@@ -6,6 +6,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("stats") => return tot_engine::stats::run(args),
+        Some("voice") => return tot_engine::voice_build::run(args),
+        Some("bench") => return tot_engine::bench::run(args).await,
+        Some("--help" | "-h") => {
+            println!(
+                "Usage: tot-engine [voice | bench | stats]
+With no subcommand, start the loopback engine."
+            );
+            return Ok(());
+        }
         Some(arg) => return Err(format!("unknown command: {arg}").into()),
         None => {}
     }

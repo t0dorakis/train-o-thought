@@ -1,8 +1,14 @@
 # Rust engine
 
-The Python engine remains the default launcher (`engine/run.sh`). This binary is a separate
-Cargo root with no Rune or MLX dependency. It can borrow a stock `mlx_lm.server`
-(tested with 0.32.2) or launch and manage its own.
+`engine/run.sh` execs the release binary, with the app API on `127.0.0.1:8765`.
+Build with `cargo build --release --locked` here and install the Python inference
+adapters with `cd ../engine && uv sync --locked`. The Cargo root has no Rune or MLX
+dependency. The launcher starts a stock `mlx_lm.server` on IPv6 loopback (same port
+by default) and enables the lazy words and Inkling children. Inkling requires a
+local cache snapshot or `TOT_SLOW_MODEL`. Set `TOT_WORDS_PYTHON=` or
+`TOT_SLOW_MODEL=` to disable the corresponding worker. An explicit
+`TOT_FAST_URL` borrows a base server instead; do not also set `TOT_FAST_MANAGED_PORT`.
+See [the project README](../README.md#run-it) for first-time setup.
 
 ## Run on a private port
 
@@ -74,7 +80,34 @@ thread; concurrent requests return empty rather than queue. A bad frame, EOF or
 timeout retires the child so the next request can start a fresh one. Limits are
 120 s for readiness and 60 s per exchange. `/health` probes only the base worker.
 
-## Measurement
+## Tools
+
+From `engine-rs/`:
+
+```sh
+cargo run --release --locked -- voice ~/Downloads/thesis.pdf --name thesis
+cargo run --release --locked -- stats --since 24
+cargo run --release --locked -- bench --port 8804 --tier fast essay.md > essay-bench.md
+```
+
+Voice import accepts PDF (`pdftotext`, from Poppler), Markdown and plain text. It
+filters page furniture and selects prose from across the source into
+`$TOT_SAMPLES/<name>/<name>.md` (or `samples/` under `TOT_HOME`). The character
+budget defaults to 10,000 (`--budget`), with up to 5% slack for whole paragraphs.
+Re-importing the same name replaces that sample atomically.
+
+Bench drives `/suggest` on a running engine. Use an isolated engine and `TOT_HOME`
+because the requests create generated rows but are never shown. With no files it
+uses the bundled ferry fixture. Compare models by selecting a model via `/models`
+(or starting it as the default) and running again with the same files and tier.
+It uses up to 20 fixed cuts per text, primes each cut with the prefix 40 characters
+shorter, and reports HTTP wall time, engine time, and first-word/first-three-word
+matches separately. The first unprimed call is reported separately; for a cold
+measurement start a fresh worker before the run (`/health` on managed base
+already warms a synthetic one-token completion). These are request times, not
+editor key-to-ghost latency.
+
+### Event log
 
 The engine appends generation, display, and feedback events to
 `$TOT_HOME/.train-o-thought/events.jsonl` (`TOT_HOME` defaults to
@@ -88,7 +121,7 @@ summarize the last 24 hours (default: 8,760 hours). The denominator for “per 1
 written ≈” is an **estimate**: the range of generated document lengths in the
 window, with a minimum of one character. It is not a count of edits.
 
-## Wiring for B–F
+## Configuration and wiring
 
 - `Config::from_env()` reads typed settings at startup. `TOT_ENGINE_PORT` defaults to
   8765 on IPv4 loopback; `TOT_FAST_URL` defaults to
@@ -130,14 +163,20 @@ Tests use loopback fixtures, need no model, and run with `cargo test --locked`.
 
 ## Word tools
 
-Set `TOT_WORDS_PYTHON` to the engine uv environment's Python executable
-(e.g. `../engine/.venv/bin/python` from `engine-rs/`). The Rust engine starts
+The launcher sets `TOT_WORDS_PYTHON` to the engine uv environment's Python
+executable. Set it yourself when running the binary directly. The Rust engine starts
 `engine/words_worker.py` on first use and reuses that child. `TOT_WORDS_MODEL`
 selects the independent word model (default `gemma-4-E2B-4bit`) from
 `TOT_MODELS_DIR` (default `models/` beside the Cargo root). `TOT_WORDS_SCRIPT`
 can override the script for relocated installs. Without the opt-in executable,
 the routes return empty lists. Only one request uses this child at a time;
-overlapping requests fall back empty rather than queuing. Ctrl+C stops it.
+overlapping requests fall back empty rather than queuing. The engine reaps both
+stdio workers after draining HTTP requests on shutdown.
+
+To rehearse the cutover against fake workers, build both release binaries and
+run `python3 app/proof/engine_journey.py fake` from the repo root. This runs Rune
+with a synthetic draft, starts the actual launcher on private port 8804, and
+stores snapshots, trees, video, JSONL and logs under `.mephisto-proof/`.
 
 `/alternatives` uses the selected word and English/German language hints, not
 the surrounding sentence as generation context. `/surprise` scores only the last

@@ -56,8 +56,7 @@ impl Config {
             PathBuf::from,
         );
         let home = engine_home()?;
-        let samples_dir =
-            env::var_os("TOT_SAMPLES").map_or_else(|| home.join("samples"), PathBuf::from);
+        let samples_dir = samples_dir(&home);
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(
             || Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"),
             PathBuf::from,
@@ -87,7 +86,11 @@ pub(crate) fn event_log_path() -> io::Result<PathBuf> {
     Ok(engine_home()?.join(".train-o-thought/events.jsonl"))
 }
 
-fn engine_home() -> io::Result<PathBuf> {
+pub(crate) fn samples_dir(home: &Path) -> PathBuf {
+    env::var_os("TOT_SAMPLES").map_or_else(|| home.join("samples"), PathBuf::from)
+}
+
+pub(crate) fn engine_home() -> io::Result<PathBuf> {
     match env::var_os("TOT_HOME") {
         Some(path) => Ok(PathBuf::from(path)),
         None => Ok(env::home_dir()
