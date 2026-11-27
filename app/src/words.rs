@@ -15,10 +15,6 @@ struct Alternatives {
     p_original: f64,
 }
 #[derive(Deserialize)]
-struct Metaphors {
-    metaphors: Vec<String>,
-}
-#[derive(Deserialize)]
 struct Score {
     start: usize,
     end: usize,
@@ -32,20 +28,12 @@ struct Menu {
     range: Range<usize>,
     rect: Rect,
     choices: Vec<(String, String)>,
-    metaphors: Vec<String>,
     selected: usize,
-    fake_at: Option<f64>,
     message: Option<String>,
 }
 impl Menu {
-    fn items(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.choices
-            .iter()
-            .map(|(w, p)| (w.as_str(), p.as_str()))
-            .chain(self.metaphors.iter().map(|w| (w.as_str(), "~")))
-    }
     fn value(&self) -> Option<&str> {
-        self.items().nth(self.selected).map(|x| x.0)
+        self.choices.get(self.selected).map(|(w, _)| w.as_str())
     }
     fn install(&mut self, original: &str, mut a: Alternatives) {
         a.alternatives.sort_by(|a, b| b.p.total_cmp(&a.p));
@@ -104,7 +92,6 @@ pub struct Words {
     // Keep the prior line's link table stable through that click.
     press_focus: Option<usize>,
     alts: Latest<Option<Alternatives>>,
-    metaphors: Latest<Option<Metaphors>>,
     surprise: bool,
     due: Option<f64>,
     scores: Vec<Score>,
@@ -113,7 +100,6 @@ pub struct Words {
 impl State {
     pub fn setup_words(&mut self, w: rune::Waker) {
         self.words.alts.set_waker(w.clone());
-        self.words.metaphors.set_waker(w.clone());
         self.words.reply.set_waker(w);
     }
     pub fn toggle_grammar(&mut self, tx: &mut Tx) {
@@ -153,7 +139,6 @@ impl State {
         self.words.press_focus = None;
         self.words.hover = None;
         self.words.alts.cancel();
-        self.words.metaphors.cancel();
     }
     pub fn words_changed(&mut self, now: f64) {
         self.close_words();
@@ -204,9 +189,7 @@ impl State {
             range: a..b,
             rect,
             choices: vec![],
-            metaphors: vec![],
             selected: 0,
-            fake_at: None,
             message: None,
         };
         if grammar {
@@ -229,16 +212,11 @@ impl State {
                         .collect(),
                 },
             );
-            m.fake_at = Some(tx.clock() + 1.);
         } else if let Some(e) = self.engine.clone() {
             let body = json!({"before":&t[..a],"word":word,"after":&t[b..]});
-            let e2 = e.clone();
             self.words
                 .alts
-                .request(body.clone(), move |b| e.post("alternatives", b));
-            self.words
-                .metaphors
-                .request(body, move |b| e2.post("metaphors", b));
+                .request(body, move |b| e.post("alternatives", b));
         } else {
             return;
         }
@@ -270,7 +248,7 @@ impl State {
                         m.selected = if m.message.is_some() && k.key == Key::Down {
                             (m.selected + 1) % m.choices.len()
                         } else if k.key == Key::Down {
-                            (m.selected + 1).min(m.items().count() - 1)
+                            (m.selected + 1).min(m.choices.len() - 1)
                         } else {
                             m.selected.saturating_sub(1)
                         }
@@ -305,29 +283,16 @@ impl State {
     }
     pub fn poll_words(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut dirty = false;
-        if let Some(m) = &mut self.words.menu {
-            if let Some(reply) = self.words.alts.take() {
-                if let Some(a) = reply {
-                    m.install(&self.edit.text[m.range.clone()], a)
-                } else {
-                    self.close_words();
-                    return true;
-                }
-                dirty = true
+        if let Some(m) = &mut self.words.menu
+            && let Some(reply) = self.words.alts.take()
+        {
+            if let Some(a) = reply {
+                m.install(&self.edit.text[m.range.clone()], a);
+            } else {
+                self.close_words();
+                return true;
             }
-            if let Some(at) = m.fake_at {
-                if now + 0.0001 >= at {
-                    m.metaphors = vec!["first light".into(), "the pale edge".into()];
-                    m.fake_at = None;
-                    dirty = true
-                } else {
-                    tx.wake_after(Duration::from_secs_f64(at - now));
-                }
-            }
-            if let Some(Some(v)) = self.words.metaphors.take() {
-                m.metaphors = v.metaphors;
-                dirty = true
-            }
+            dirty = true;
         }
         if let Some(at) = self.words.due {
             if now + 0.0001 >= at {
@@ -511,7 +476,8 @@ impl State {
                 .as_ref()
                 .map_or(0., |msg| rune::text::advance(msg, small).min(available));
             let width = m
-                .items()
+                .choices
+                .iter()
                 .map(|(w, p)| rune::text::advance(choice_label(w), FONT) + 6. * p.len() as f32 + 2.)
                 .fold(heading_width, f32::max);
             let mut list = col()
@@ -530,10 +496,7 @@ impl State {
                         .w_full(),
                 );
             }
-            for (i, (w, p)) in m.items().enumerate() {
-                if i == m.choices.len() {
-                    list = list.child(el().h(LINE))
-                }
+            for (i, (w, p)) in m.choices.iter().enumerate() {
                 list = list.child(
                     el().w_full()
                         .h(LINE)
@@ -556,7 +519,7 @@ impl State {
                                 .key(format!("label-{i}")),
                         )
                         .child(
-                            index(p.into())
+                            index(p.clone())
                                 .key(format!("index-{i}"))
                                 .absolute(rune::text::advance(w, FONT), 0.),
                         ),

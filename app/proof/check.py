@@ -49,25 +49,25 @@ run('undo', '', [typed(.1,'A'), key(.5,'Tab'), key(.6,'z',cmd=True)], .69, 'A')
 run('dismiss', '', [typed(.1,'A'), key(.5,'Escape')], .9, 'A')
 run('midline', 'AB', [key(.1,'Left'), typed(.2,'x')], .8, 'AxB')
 run('move', '', [typed(.1,'AB'), key(.5,'Left')], .65, 'AB')
-run('explicit', 'A', [key(.1,'Enter',cmd=True), key(.17,'Tab')], .2, 'A river')
 run('eol', 'A\nB', [key(.1,'Left'), key(.15,'Left'), typed(.2,'x'), key(.6,'Tab')], .67, 'Ax river\nB')
 n = run('scroll', 'A\n' * 48, [typed(.4,'B')], .9, 'A\n' * 48 + 'B', ' river')
 assert 0 <= n['caret']['rect'][1] <= 240, n['caret']['rect']
 assert 'debug' not in n
 panel_events = [typed(.1, 'The train slows'), key(.7, 'd', cmd=True),
-                dict(t=.8, type='click', key='slow-1'), key(.9, 'Enter', cmd=True)]
-n = run('debug', '', panel_events, 1., 'The train slows', ' river', work / 'debug.png')
+                dict(t=.8, type='click', key='fast-1'), typed(.9, '.')]
+n = run('debug', '', panel_events, 1.2, 'The train slows.', ' river', work / 'debug.png')
 assert n['editor']['focused']
-assert n['fast-0']['color'] == n['slow-1']['color'] == '#e6e6e6ff'
-assert n['slow-0']['color'] == n['fast-1']['color'] == '#5c5c5cff'
-assert n['last-response']['text'] == 'slow  fake-b  0 ms'
+assert n['caret']['rect'][2] == 2.
+assert n['fast-0']['color'] == '#5c5c5cff' and n['fast-1']['color'] == '#e6e6e6ff'
+assert n['last-response']['text'] == 'fake-b  0 ms'
+assert not any(k and k.startswith('slow-') for k in n)
 assert [n[f'voice-{i}']['text'] for i in range(2)] == ['none', 'thesis']
 assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#5c5c5cff', '#e6e6e6ff']
-n = run('voice', '', panel_events + [dict(t=1., type='click', key='voice-0')],
-        1.1, 'The train slows', ' river')
+n = run('voice', '', panel_events + [dict(t=1.3, type='click', key='voice-0')],
+        1.4, 'The train slows.', ' river')
 assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#e6e6e6ff', '#5c5c5cff']
-n = run('hide', '', panel_events + [key(1., 'd', cmd=True), typed(1.1, '.')],
-        1.15, 'The train slows.')
+n = run('hide', '', panel_events + [key(1.3, 'd', cmd=True), typed(1.4, 'X')],
+        1.45, 'The train slows.X')
 assert 'debug' not in n
 sentence = 'We were walking at the river.'
 move = dict(t=.2, type='move', x=282, y=126)
@@ -77,8 +77,10 @@ x,y,w,h = n['word-underline']['rect']
 assert abs(x-261.6)<1 and abs(w-71.4)<1 and h==1
 opened = [move,click]
 n = run('words', sentence, opened, 1.6, sentence, snap=work / 'words.png')
-assert [n[f'label-{i}']['text'] for i in range(6)] == ['walking','waiting','standing','sitting','first light','the pale edge']
-assert [n[f'index-{i}']['text'] for i in range(6)] == ['2%','16%','3%','.4%','~','~']
+assert [node['text'] for k, node in n.items() if k and k.startswith('label-')] == [
+    'walking', 'waiting', 'standing', 'sitting']
+assert [node['text'] for k, node in n.items() if k and k.startswith('index-')] == [
+    '2%', '16%', '3%', '.4%']
 down = opened + [key(.6,'Down')]
 run('keep',sentence,down+[key(.8,'Enter')],1.1,sentence.replace('walking','waiting'))
 run('restore',sentence,down+[key(.8,'Escape')],1.1,sentence)
@@ -107,11 +109,8 @@ for name, action, expected, feedback in [
 ]:
     run('measure-' + name, '', fast + [action], .65, expected,
         measured=[display, 'feedback fake-1 ' + feedback])
-run('measure-slow', '', fast + [key(.5, 'Enter', cmd=True), key(.8, 'Escape')], .9, 'A',
-    measured=[display, 'feedback fake-1 superseded 183', 'displayed fake-2',
-              'feedback fake-2 escape 283'])
-run('measure-word', sentence, [key(.1, 'Enter', cmd=True), click], .65, sentence,
-    measured=[display, 'feedback fake-1 superseded 283'])
+run('measure-word', sentence[:-1], [typed(.1, '.'), move, click], .65, sentence,
+    measured=[display, 'feedback fake-1 superseded 83'])
 
 run('measure-blur', '', fast + [dict(t=.5, focus=False)], .7, 'A',
     measured=[display, 'feedback fake-1 superseded 183'])
@@ -142,18 +141,18 @@ with HTTPServer(('127.0.0.1', 0), LateReply) as server:
     thread.start()
     try:
         draft, script, tree = [work / ('measure-stale' + ext) for ext in ('.md', '.json', '.tree')]
-        draft.write_text('AB')
-        script.write_text(json.dumps(dict(events=[key(.1, 'Enter', cmd=True), key(.3, 'Left')])))
+        draft.write_text('A')
+        script.write_text(json.dumps(dict(events=[typed(.1, 'B'), key(.5, 'Left')])))
         subprocess.run(['target/release/train-o-thought', draft, '--realtime', '--script', script,
                         '--at', '1', '--tree', tree], check=True,
                        env=dict(os.environ, TOT_ENGINE_URL=f'http://127.0.0.1:{server.server_port}'))
     finally:
         server.shutdown()
         thread.join()
-assert requests == [('/suggest', {'text': 'AB', 'tier': 'slow'})], requests
+assert requests == [('/suggest', {'text': 'AB', 'tier': 'fast'})], requests
 nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
 assert 'ghost' not in nodes and nodes['editor']['selection'] == [1, 1]
-print('33 existing headless checks passed')
+print('Headless editor checks passed (completion, lifecycle, debug panel, word choice and surprise)')
 
 # Fake suggestions still use the real Harper workers. A script mark is a barrier for
 # the current voice and document, not a delay or a retry of the replay.

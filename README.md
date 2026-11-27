@@ -4,6 +4,8 @@ Train of Thought is a personal writing app for the Mac. It suggests the next wor
 
 Status: first working version.
 
+Pause while writing to see a grey inline completion. Press Tab to accept it or Esc to dismiss it. Click a word for thesaurus choices, use Cmd+P for the surprise view, or use Cmd+G to toggle grammar checking. Cmd+D opens the debug panel with one completion model selector.
+
 ## Run it
 
 ```sh

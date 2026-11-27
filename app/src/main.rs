@@ -43,7 +43,7 @@ enum Outcome {
 enum Phase {
     Idle,
     Debounce(f64),
-    Waiting(&'static str),
+    Waiting,
     Showing(Offer),
 }
 struct State {
@@ -93,7 +93,6 @@ impl State {
             models: fake.as_ref().map(|_| Models {
                 models: vec!["fake-a".into(), "fake-b".into()],
                 fast: "fake-a".into(),
-                slow: "fake-a".into(),
                 voices: Some(vec!["none".into(), "thesis".into()]),
                 voice: Some("thesis".into()),
             }),
@@ -146,7 +145,7 @@ impl State {
         self.events.send(
             "feedback",
             serde_json::json!({
-                "id": o.id, "suggestion": o.text, "model": o.model, "tier": o.tier,
+                "id": o.id, "suggestion": o.text, "model": o.model, "tier": "fast",
                 "outcome": outcome, "accepted": matches!(outcome, Outcome::Tab | Outcome::Typed),
                 "visible_ms": ms,
             }),
@@ -190,19 +189,15 @@ impl State {
         self.active_at = tx.clock();
         tx.instant();
     }
-    fn request(&mut self, tier: &'static str, now: f64) {
+    fn request(&mut self, now: f64) {
         self.clear(Outcome::Superseded, Some(now));
         if !self.eligible() {
             return;
         }
         if let Some(fake) = &self.fake {
             let models = self.models.as_ref().unwrap();
-            let model = if tier == "fast" {
-                &models.fast
-            } else {
-                &models.slow
-            };
-            self.last = format!("{tier}  {model}  0 ms");
+            let model = &models.fast;
+            self.last = format!("{model}  0 ms");
             if !fake.is_empty() {
                 self.fake_seq += 1;
                 self.phase = Phase::Showing(Offer {
@@ -212,14 +207,13 @@ impl State {
                     used: 0,
                     model: model.clone(),
                     ms: 0,
-                    tier,
                 });
             }
         } else if let Some(engine) = self.engine.clone() {
-            self.phase = Phase::Waiting(tier);
+            self.phase = Phase::Waiting;
             self.latest.request(
                 engine::context(&self.edit.text[..self.edit.focus]),
-                move |s| engine.suggest(s, tier),
+                move |s| engine.suggest(s),
             );
         }
     }
@@ -231,7 +225,6 @@ impl State {
                 let m = self.models.as_mut().unwrap();
                 match field {
                     "fast" => m.fast = value,
-                    "slow" => m.slow = value,
                     "voice" => m.voice = Some(value),
                     _ => unreachable!(),
                 }
@@ -264,11 +257,6 @@ impl State {
             return true;
         }
         match k.key {
-            Key::Enter if k.mods.cmd => {
-                self.request("slow", tx.clock());
-                tx.instant();
-                true
-            }
             Key::Escape if !matches!(self.phase, Phase::Idle) => {
                 self.clear(Outcome::Escape, Some(tx.clock()));
                 tx.instant();
@@ -296,7 +284,7 @@ impl State {
         }
         if let Phase::Debounce(at) = self.phase {
             if now + 0.0001 >= at {
-                self.request("fast", now);
+                self.request(now);
                 changed = true;
             } else {
                 tx.wake_after(Duration::from_secs_f64(at - now));
@@ -304,7 +292,7 @@ impl State {
         }
         if let Some(reply) = self.latest.take() {
             if let Some(o) = &reply {
-                self.last = format!("{}  {}  {} ms", o.tier, o.model, o.ms);
+                self.last = format!("{}  {} ms", o.model, o.ms);
             }
             self.clear(Outcome::Superseded, Some(now));
             self.phase = reply
@@ -329,22 +317,14 @@ impl State {
         }
         changed |= self.grammar.poll(now, &self.edit, tx);
         let age = (now - self.active_at).max(0.);
-        let alpha = if matches!(self.phase, Phase::Waiting("slow")) {
-            // Keep the existing pulse rate (radians per second).
-            #[expect(clippy::approx_constant, reason = "preserve the caret pulse rate")]
-            const PULSE_RATE: f64 = 3.14;
-            tx.wake_after(Duration::from_millis(50));
-            (0.66 + 0.34 * (now * PULSE_RATE).cos()) as f32
+        let half = (age * 2.).floor();
+        tx.wake_after(Duration::from_secs_f64(
+            ((half + 1.) * 0.5 - age).max(0.001),
+        ));
+        let alpha = if (half as u64).is_multiple_of(2) {
+            1.
         } else {
-            let half = (age * 2.).floor();
-            tx.wake_after(Duration::from_secs_f64(
-                ((half + 1.) * 0.5 - age).max(0.001),
-            ));
-            if (half as u64).is_multiple_of(2) {
-                1.
-            } else {
-                0.
-            }
+            0.
         };
         changed |= alpha != self.caret_alpha;
         self.caret_alpha = alpha;
@@ -484,14 +464,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
             );
         }
-        let size = if matches!(s.phase, Phase::Waiting("slow")) {
-            CELL
-        } else {
-            2.
-        };
         root = root.child(
             el().key("caret")
-                .size(size, LINE)
+                .size(2., LINE)
                 .fill(ink("#E6E6E6").alpha(s.caret_alpha))
                 .absolute(x, top)
                 .on_layout_tx(move |s: &mut State, _, tx| {
@@ -529,7 +504,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             row
         };
         if let Some(m) = &s.models {
-            let mut rows = vec![("fast", &m.fast, &m.models), ("slow", &m.slow, &m.models)];
+            let mut rows = vec![("fast", &m.fast, &m.models)];
             if let (Some(current), Some(names)) = (&m.voice, &m.voices) {
                 rows.push(("voice", current, names));
             }

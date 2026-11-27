@@ -10,7 +10,6 @@ pub struct Engine {
 pub struct Models {
     pub models: Vec<String>,
     pub fast: String,
-    pub slow: String,
     pub voices: Option<Vec<String>>,
     pub voice: Option<String>,
 }
@@ -23,7 +22,6 @@ pub struct Offer {
     pub used: usize,
     pub ms: u64,
     pub model: String,
-    pub tier: &'static str,
 }
 impl Offer {
     pub fn rest(&self) -> &str {
@@ -63,11 +61,11 @@ impl Engine {
             .read_json()
             .ok()
     }
-    pub fn suggest(&self, text: String, tier: &'static str) -> Option<Offer> {
+    pub fn suggest(&self, text: String) -> Option<Offer> {
         let mut res = self
             .agent
             .post(format!("{}/suggest", self.base))
-            .send_json(json!({"text":text,"tier":tier}))
+            .send_json(json!({"text":text,"tier":"fast"}))
             .ok()?;
         let body: Value = res
             .body_mut()
@@ -82,7 +80,6 @@ impl Engine {
             model: body["model"].as_str()?.into(),
             used: 0,
             ms: body["ms"].as_u64()?,
-            tier,
         })
     }
     pub fn models(&self, switch: Option<(&str, String)>) -> Option<Models> {

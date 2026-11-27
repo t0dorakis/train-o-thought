@@ -47,8 +47,7 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 ## Caret and suggestions
 
 - **Caret:** an Ink bar, 2 px wide and the full line height. It blinks slowly (1 s period) while idle and stays solid while you type.
-- **Fast suggestion:** grey Ghost text continues directly after the caret on the same line, in the same face and size. It appears with no animation. Tab accepts it. Esc or any other key clears it.
-- **Slow suggestion (Cmd+Enter):** while the model thinks, the caret turns from a bar into an Ink block (one character wide) and breathes slowly. When the suggestion arrives, it appears as Ghost text and the caret returns to a bar.
+- **Tab completion:** grey Ghost text continues directly after the caret on the same line, in the same face and size. It appears with no animation. Tab accepts it. Esc dismisses it. Typing through matching characters keeps the remaining text; editing or moving the caret away clears it.
 - **Accepted text** turns into Ink at once. Nothing marks which words came from a model.
 
 ## App icon
@@ -62,7 +61,7 @@ The owner's pen sketch is the mark: a loose black line doubles back through unev
 - **Hover:** a word under the pointer gets a 1 px Ghost underline, 3 px below the baseline, exactly as wide as the word. No glow, no colour, no animation.
 - **Click a word:** a column of choices opens directly below the word, left-aligned with it. It has a black ground, so text underneath does not show through, and no border. It closes when you press Esc, click outside it, or type.
 - **Each choice** is set in body type (Geist Mono 17/28). Its probability sits at its top right as a small index in Geist Mono 9 px, Ghost grey, like a footnote mark: `waiting¹⁶%`. Use whole percent from 1% up and one decimal below (`.4%`). This small number is the brutalist detail. It is data, not decoration.
-- **Order:** the original word first (without an index), then the alternatives from most to least likely. Metaphors from the slow model arrive a few seconds later at the bottom, after one empty 28 px line. They carry a `~` index instead of a percentage, because they are invented, not predicted.
+- **Order:** the original word first (with an index if the engine returned a probability), then the alternatives from most to least likely.
 - **Selected choice** in Ink, others in Ghost. Up and Down move the selection, and the word in the text changes live so you read it in its sentence. Enter or a click keeps it as one undo step. Esc puts the original back.
 - **While waiting** for the first list (about 0.2 to 0.4 s), the underline stays and nothing else is drawn.
 
@@ -90,10 +89,10 @@ A developer tool, hidden by default. Cmd+D shows and hides it. It is the only pl
 
 - It sits in the bottom-left corner, aligned to the text column's left edge, 32 px above the window bottom.
 - Geist Mono 12 px on 20 px leading. Labels and unselected models in Ghost grey, the selected model in Ink. No background, no border.
-- Two rows: `fast` and `slow`, each followed by every model id the engine offers. Clicking an id selects it for that tier.
-- A row `grammar` with `off` and `on`.
-- A third row, `voice`, lists the voices the engine offers (`none`, `thesis`, ...). Clicking one switches it.
-- A fourth row shows the last suggestion: tier, model and time in ms.
+- The `fast` row lists the available completion models. Clicking an id selects it.
+- The `voice` row lists the voices the engine offers (`none`, `thesis`, ...). Clicking one switches it.
+- The `grammar` row shows `off` and `on`.
+- The `last` row shows the model and time in ms for the last suggestion response.
 
 ## Not in this design
 
