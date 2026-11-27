@@ -6,3 +6,4 @@ target/
 app/build.log
 app/proof/work/
 .venv/
+__pycache__/

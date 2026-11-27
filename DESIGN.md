@@ -75,7 +75,8 @@ A developer tool, hidden by default. Cmd+D shows and hides it. It is the only pl
 - It sits in the bottom-left corner, aligned to the text column's left edge, 32 px above the window bottom.
 - Geist Mono 12 px on 20 px leading. Labels and unselected models in Ghost grey, the selected model in Ink. No background, no border.
 - Two rows: `fast` and `slow`, each followed by every model id the engine offers. Clicking an id selects it for that tier.
-- A third row shows the last suggestion: tier, model and time in ms.
+- A third row, `voice`, lists the voices the engine offers (`none`, `thesis`, ...). Clicking one switches it.
+- A fourth row shows the last suggestion: tier, model and time in ms.
 
 ## Not in this design
 

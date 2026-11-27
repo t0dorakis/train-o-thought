@@ -71,6 +71,8 @@ impl State {
                 models: vec!["fake-a".into(), "fake-b".into()],
                 fast: "fake-a".into(),
                 slow: "fake-a".into(),
+                voices: Some(vec!["none".into(), "thesis".into()]),
+                voice: Some("thesis".into()),
             }),
             fake,
             debug: false,
@@ -174,12 +176,13 @@ impl State {
     // Only publish the newest response, including a fresh GET on reopen.
     fn request_models(&mut self, switch: Switch) {
         if self.fake.is_some() {
-            if let Some((tier, id)) = switch {
+            if let Some((field, value)) = switch {
                 let m = self.models.as_mut().unwrap();
-                if tier == "fast" {
-                    m.fast = id
-                } else {
-                    m.slow = id
+                match field {
+                    "fast" => m.fast = value,
+                    "slow" => m.slow = value,
+                    "voice" => m.voice = Some(value),
+                    _ => unreachable!(),
                 }
             }
         } else if self.model_busy {
@@ -402,16 +405,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .color(ink(if selected { "#E6E6E6" } else { "#5C5C5C" }))
         };
         if let Some(m) = &s.models {
-            let mut panel = col().key("debug").absolute(left, h - 92.);
-            for (tier, current) in [("fast", &m.fast), ("slow", &m.slow)] {
-                let mut row = rune::row().gap(12.).h(20.).child(label(tier, false));
-                for (i, id) in m.models.iter().enumerate() {
+            let mut rows = vec![("fast", &m.fast, &m.models), ("slow", &m.slow, &m.models)];
+            if let (Some(current), Some(names)) = (&m.voice, &m.voices) {
+                rows.push(("voice", current, names));
+            }
+            let top = h - 32. - 20. * (rows.len() + 1) as f32;
+            let mut panel = col().key("debug").absolute(left, top);
+            for (field, current, choices) in rows {
+                let mut row = rune::row().gap(12.).h(20.).child(label(field, false));
+                for (i, id) in choices.iter().enumerate() {
                     let choice = id.clone();
                     row = row.child(
                         label(id, current == id)
-                            .key(format!("{tier}-{i}"))
+                            .key(format!("{field}-{i}"))
                             .on_press_tx(move |s: &mut State, tx| {
-                                s.request_models(Some((tier, choice.clone())));
+                                s.request_models(Some((field, choice.clone())));
                                 tx.focus("editor", false);
                                 tx.instant();
                             }),

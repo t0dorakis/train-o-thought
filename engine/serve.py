@@ -46,12 +46,28 @@ def log_event(event: dict) -> None:
         f.write(json.dumps(event, ensure_ascii=False) + "\n")
 
 
-def load_samples() -> str:
-    """The writer's own texts, newest first, capped. Re-read on each call so new samples count at once."""
+VOICE = {"name": os.environ.get("TOT_VOICE", "")}
+
+
+def voices() -> list[str]:
     if not SAMPLES_DIR.is_dir():
+        return ["none"]
+    named = sorted(p.name for p in SAMPLES_DIR.iterdir() if p.is_dir() and not p.name.startswith("."))
+    loose = any(p.suffix in {".md", ".txt"} for p in SAMPLES_DIR.iterdir() if p.is_file())
+    return ["none"] + (["default"] if loose else []) + named
+
+
+def load_samples() -> str:
+    """The active voice's texts, newest first, capped. Re-read on each call so edits count at once."""
+    name = VOICE["name"]
+    if name == "none" or not SAMPLES_DIR.is_dir():
         return ""
+    if name == "default":
+        candidates = [p for p in SAMPLES_DIR.iterdir() if p.is_file()]
+    else:
+        candidates = list((SAMPLES_DIR / name).rglob("*"))
     files = sorted(
-        (p for p in SAMPLES_DIR.rglob("*") if p.suffix in {".md", ".txt"}),
+        (p for p in candidates if p.suffix in {".md", ".txt"}),
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
@@ -85,6 +101,7 @@ def shape(raw: str, text: str, max_sentences: int, hit_limit: bool) -> str:
     """Trim a raw continuation into something worth showing."""
     s = raw.split("\n")[0] if max_sentences == 1 else raw.split("\n\n")[0]
     s = s.replace("\n", " ")
+    s = re.split(r"\s?\*\s?\*", s)[0]  # never leak the sample separator
     if hit_limit and " " in s.strip():
         s = s[: s.rstrip().rfind(" ")]  # drop a cut-off last word
     count, end = 0, None
@@ -200,7 +217,7 @@ def model_ids() -> list[str]:
 
 
 def models_state() -> dict:
-    return {"models": model_ids(), "fast": CHOICE["fast"], "slow": CHOICE["slow"]}
+    return {"models": model_ids(), "fast": CHOICE["fast"], "slow": CHOICE["slow"], "voices": voices(), "voice": VOICE["name"]}
 
 
 def suggest(text: str, tier: str) -> tuple[str, str]:
@@ -287,13 +304,17 @@ class Handler(BaseHTTPRequestHandler):
                 log_event({"kind": self.path[1:], "word": body.get("word"), "ms": ms, **res})
             return self._json(200, {**res, "model": model, "ms": ms})
         if self.path == "/models":
+            if body.get("voice") is not None:
+                if body["voice"] not in voices():
+                    return self._json(400, {"error": "unknown voice", **models_state()})
+                VOICE["name"] = body["voice"]
             ids = model_ids()
             if any(body.get(t) is not None and body.get(t) not in ids for t in TIERS):
                 return self._json(400, {"error": "unknown model", **models_state()})
             for t in TIERS:
                 if body.get(t):
                     CHOICE[t] = body[t]
-            log_event({"kind": "models", "fast": CHOICE["fast"], "slow": CHOICE["slow"]})
+            log_event({"kind": "models", "fast": CHOICE["fast"], "slow": CHOICE["slow"], "voice": VOICE["name"]})
             return self._json(200, models_state())
         if self.path == "/feedback":
             log_event({"kind": "feedback", **{k: body.get(k) for k in ("suggestion", "accepted", "tier", "model")}})
@@ -311,5 +332,8 @@ if __name__ == "__main__":
     WORDS = on_words(Words, str(MODELS_DIR / WORDS_ID), threading.Lock())
     if SLOW:
         CHOICE["slow"] = INKLING_ID
+    if not VOICE["name"]:
+        named = [v for v in voices() if v not in ("none",)]
+        VOICE["name"] = named[0] if named else "none"
     print(f"engine on 127.0.0.1:{PORT} fast={FAST_MODEL} slow={CHOICE['slow']} samples={SAMPLES_DIR}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
