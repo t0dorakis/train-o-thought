@@ -486,6 +486,57 @@ async fn voices_use_newest_unicode_samples_up_to_the_cap_and_reread_edits() {
 }
 
 #[tokio::test]
+async fn context_previews_the_wire_prompt_without_generating_or_logging() {
+    let (worker, calls) = worker(StatusCode::OK, GOOD).await;
+    let home = tempfile::tempdir().unwrap();
+    let mut cfg = config(worker.port, home.path());
+    cfg.sample_chars = 4;
+    fs::create_dir_all(&cfg.samples_dir).unwrap();
+    sample(
+        &cfg.samples_dir.join("voice.md"),
+        "Café on the platform.",
+        1,
+    );
+    let mut engine = engine_with(cfg).await;
+    engine.home = Some(home);
+    let body = json!({"text": "Über die Brücke \t"});
+    let preview: Value = client()
+        .post(format!("http://127.0.0.1:{}/context", engine.port))
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(calls.lock().unwrap().is_empty());
+    assert!(!engine.event_log().exists());
+    assert_eq!(preview["voice"], "default");
+    assert_eq!(preview["voice_text"], "Café on the platform.");
+    assert_eq!(preview["model"], "gemma-fixture");
+    assert_eq!(preview["tokens"], Value::Null); // A borrowed default has no known tokenizer.
+    let parts = preview["parts"].as_array().unwrap();
+    let parts: Vec<_> = parts.iter().map(|p| p["text"].as_str().unwrap()).collect();
+    assert_eq!(parts, ["Café", SEPARATOR, "Über die Brücke"]);
+    assert_eq!(preview["chars"], parts.concat().chars().count());
+    suggest(&engine, body).await;
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls[0]["prompt"], parts.concat());
+    for setting in [
+        "max_tokens",
+        "temperature",
+        "stop",
+        "stream",
+        "logprobs",
+        "top_logprobs",
+    ] {
+        assert_eq!(preview["settings"][setting], calls[0][setting], "{setting}");
+    }
+}
+
+#[tokio::test]
 async fn in_flight_offer_keeps_model_and_voice_during_update() {
     use tokio::sync::mpsc;
     let (sent, mut requests) = mpsc::channel(2);

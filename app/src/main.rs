@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod context;
 mod engine;
 mod grammar;
 mod markdown;
@@ -59,6 +60,7 @@ struct State {
     // A word press moves the caret on down, but only opens its list on release.
     word_feedback: Option<(Offer, u64)>,
     debug: bool,
+    inspector: context::Inspector,
     models: Option<Models>,
     model_reply: Latest<Option<Models>>,
     model_queue: VecDeque<Switch>,
@@ -98,6 +100,7 @@ impl State {
             }),
             fake,
             debug: false,
+            inspector: Default::default(),
             model_reply: Latest::default(),
             model_queue: VecDeque::new(),
             model_busy: false,
@@ -212,7 +215,7 @@ impl State {
         } else if let Some(engine) = self.engine.clone() {
             self.phase = Phase::Waiting;
             self.latest.request(
-                engine::context(&self.edit.text[..self.edit.focus]),
+                engine::prefix(&self.edit.text[..self.edit.focus]),
                 move |s| engine.suggest(s),
             );
         }
@@ -276,7 +279,10 @@ impl State {
         }
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut changed = self.poll_words(now, tx);
+        let mut changed = self.poll_context();
+        if !self.inspector.open {
+            changed |= self.poll_words(now, tx);
+        }
         // IME preedit can hide the ghost without a committed text change.
         if !matches!(self.phase, Phase::Idle) && self.edit.is_composing() {
             self.clear(Outcome::Deviated, Some(now));
@@ -306,6 +312,9 @@ impl State {
                 self.request_models(next);
             } else {
                 self.models = reply;
+                if self.inspector.open {
+                    self.request_context();
+                }
             }
             changed = true;
         }
@@ -347,6 +356,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let left = (w / 6.).max(32.);
     let width = (w - left - 32.).clamp(1., 64. * CELL + 0.01);
     cx.set_titlebar(Titlebar::new(32.).controls(s.near_top));
+    let titlebar = el()
+        .key("titlebar")
+        .w_full()
+        .h(32.)
+        .absolute(0., 0.)
+        .window_drag()
+        .on_hover_change(|s: &mut State, over, _| s.near_top = over);
+    if s.inspector.open {
+        return context::view(s, w, left, width, titlebar);
+    }
     let preview = s.preview();
     let shown = preview.as_ref().unwrap_or(&s.edit);
     let field = text_input(shown, FONT)
@@ -542,14 +561,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         }
     }
-    root.child(
-        el().key("titlebar")
-            .w_full()
-            .h(32.)
-            .absolute(0., 0.)
-            .window_drag()
-            .on_hover_change(|s: &mut State, over, _| s.near_top = over),
-    )
+    root.child(titlebar).child(s.context_dot(w))
 }
 fn init() -> State {
     let mut path = None;
@@ -584,9 +596,11 @@ fn main() {
             );
             s.setup_words(w.clone());
             s.model_reply.set_waker(w.clone());
+            s.inspector.reply.set_waker(w.clone());
             s.latest.set_waker(w);
         }),
         poll: Some(State::poll),
+        on_key: Some(State::context_key),
         ..AppSpec::new("Train of Thought", (1080., 720.), init, view)
     })
     .on_quit_request(|s, tx| {

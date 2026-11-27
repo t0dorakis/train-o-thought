@@ -20,13 +20,15 @@ def typed(t, text):
 
 
 def run(name, initial, events, end, expected, ghost=None, snap=None, measured=None,
-        realtime=False, rendered=None, fake=' river', env=None):
+        realtime=False, rendered=None, fake=' river', env=None, inspecting=False, size=None):
     draft, script, tree = (work / (name + ext) for ext in ('.md', '.json', '.tree'))
     draft.write_text(initial)
     script.write_text(json.dumps(dict(events=events)))
-    result = subprocess.run(['target/release/train-o-thought', draft, '--fake-suggest', fake,
+    result = subprocess.run(['target/release/train-o-thought', draft,
+                    *(['--fake-suggest', fake] if fake is not None else []),
                     '--script', script, '--at', str(end), '--tree', tree,
-                    *(['--snap', snap] if snap else []), *(['--realtime'] if realtime else [])],
+                    *(['--snap', snap] if snap else []), *(['--realtime'] if realtime else []),
+                    *(['--size', size] if size else [])],
                     stderr=subprocess.PIPE, text=True, env=env)
     assert result.returncode == 0, f'{name}: exit {result.returncode}\n{result.stderr}'
     readiness = [f'tot-grammar-ready voice={json.dumps(e["name"].split(":", 1)[1])} at={e["t"]:.3f}'
@@ -39,10 +41,72 @@ def run(name, initial, events, end, expected, ghost=None, snap=None, measured=No
         assert actual == measured, (name, actual, measured)
     nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
     assert draft.read_text() == expected, name
-    assert nodes['editor']['text'] == (expected if rendered is None else rendered), name
+    if inspecting:
+        assert 'editor' not in nodes and 'context-view' in nodes, name
+    else:
+        assert 'context-view' not in nodes, name
+        assert nodes['editor']['text'] == (expected if rendered is None else rendered), name
     assert nodes.get('ghost', {}).get('text') == ghost, name
     return nodes
 
+
+# Inspection is read-only, round-trips the same caret, and retires a visible ghost once.
+open_dot = dict(t=.5, type='click', key='context-dot')
+close_dot = dict(t=.7, type='click', key='context-dot')
+n = run('context-hide-ghost', '', [typed(.1, 'A'), open_dot, typed(.55, 'X')], .65, 'A',
+        inspecting=True, measured=['displayed fake-1', 'feedback fake-1 superseded 183'])
+assert n['context-status']['text'] == 'context unavailable'
+n = run('context-resume', 'AB', [key(.1, 'Left'), key(.3, 'i', cmd=True),
+                                typed(.4, 'X'), close_dot, typed(.8, 'z')], .9, 'AzB')
+assert n['editor']['selection'] == [2, 2]  # The replay's typing only reaches a focused editor.
+
+# Exercise the HTTP contract through the actual app request, with no model or private voice.
+context_requests = []
+voice_text = ('Some mornings the water was still enough to mirror every window.\n'
+              'Then the first train came through, and the birds lifted from the reeds.')
+
+
+class ContextFixture(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        context_requests.append((self.path, body))
+        if self.path != '/context':
+            self.send_error(404)
+            return
+        parts = [dict(chars=60, tokens=12), dict(chars=9, tokens=3), dict(chars=4, tokens=1)]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(voice_text=voice_text, parts=parts, model='fixture')).encode())
+
+    def log_message(self, *args):
+        pass
+
+
+with HTTPServer(('127.0.0.1', 0), ContextFixture) as server:
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        env = dict(os.environ, TOT_ENGINE_URL=f'http://127.0.0.1:{server.server_port}')
+        draft = 'Rain falls across the tracks.'
+        for size in ('1080x720', '390x720'):
+            n = run(f'context-dark-{size}', draft, [], .1, draft, size=size,
+                    snap=work / f'context-dark-{size}.png')
+            assert n['context-mark']['rect'][2:] == [8, 8]
+            assert n['context-mark']['fill'] == '#e6e6e6ff' and n['ground']['fill'] == '#000000ff'
+            n = run(f'context-white-{size}', draft, [key(.1, 'Left'), open_dot], 1., draft,
+                    realtime=True, fake=None, env=env, inspecting=True, size=size,
+                    snap=work / f'context-white-{size}.png')
+            assert n['context-mark']['fill'] == '#000000ff' and n['ground']['fill'] == '#ffffffff'
+            assert n['context-voice-text']['text'] == voice_text
+            assert [n[f'context-node-{i}']['text'] for i in range(5)] == [
+                'voice', '* * *', 'draft', 'model', 'ghost']
+            widths = [n[f'context-share-{i}']['rect'][2] for i in range(3)]
+            assert abs(widths[0] / sum(widths) - .75) < .01, widths
+    finally:
+        server.shutdown()
+        thread.join()
+assert context_requests == [('/context', {'text': draft[:-1]})] * 2, context_requests
+print('Context inspection checks passed (dot, shortcut, HTTP snapshot, graph and caret restore)')
 
 run('partial', '', [typed(.1,'A'), typed(.49,' r')], .65, 'A r', 'iver')
 run('undo', '', [typed(.1,'A'), key(.5,'Tab'), key(.6,'z',cmd=True)], .69, 'A')

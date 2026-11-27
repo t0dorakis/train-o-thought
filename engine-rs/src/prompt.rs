@@ -3,12 +3,12 @@ pub const SEPARATOR: &str = "\n\n* * *\n\n";
 const DOC_CHARS: usize = 6000;
 
 pub fn base_prompt(samples: &str, text: &str) -> String {
-    let tail = doc_tail(text);
-    if samples.is_empty() {
-        tail.to_owned()
-    } else {
-        format!("{samples}{SEPARATOR}{tail}")
-    }
+    parts(samples, text).concat()
+}
+
+pub(crate) fn parts<'a>(samples: &'a str, text: &'a str) -> [&'a str; 3] {
+    let separator = if samples.is_empty() { "" } else { SEPARATOR };
+    [samples, separator, doc_tail(text)]
 }
 
 pub fn doc_tail(text: &str) -> &str {

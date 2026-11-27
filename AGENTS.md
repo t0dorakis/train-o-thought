@@ -27,7 +27,9 @@ The app only talks to the engine over HTTP on loopback. Default URL: `http://127
 
 - `GET /models` and `POST /models` also carry `"voices": ["none", "thesis", ...]` and `"voice": "<name>"`. A voice is a subfolder of `~/Documents/Train of Thought/samples/` (loose files there form `default`). `POST /models {"voice": "<name>"}` switches it. Build a voice from a long text with `cd engine-rs && cargo run --release --locked -- voice <file.pdf|md|txt> --name <name>`.
 
-The app never builds prompts. It shows model ids only in the debug panel and treats them as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
+- `POST /context` with `{"text": "<document text before the caret>"}` previews the next fast prompt without calling a model worker or logging a suggestion. The response has `voice` (name), `voice_text` (full assembled voice before the prompt cap), `model` (id), `settings` (generation and shaping settings), and ordered `parts` (voice in prompt, separator, draft tail), each with `text`, `chars` and `tokens`. Top-level `chars` and `tokens` give the totals. Counts use Unicode scalar values and the selected model’s local tokenizer. Tokens spanning parts count in the part they start in; `special_tokens` counts added tokens separately. Token counts are null if the worker’s tokenizer is unavailable. If `will_generate` is false (whitespace-only prompt), token counts are zero.
+
+The app never builds prompts. It treats model ids as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
 
 ## Rune rules
 

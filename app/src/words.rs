@@ -134,7 +134,7 @@ impl State {
             self.close_words();
         }
     }
-    fn close_words(&mut self) {
+    pub fn close_words(&mut self) {
         self.words.menu = None;
         self.words.press_focus = None;
         self.words.hover = None;

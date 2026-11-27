@@ -15,7 +15,7 @@ pub(crate) struct Models {
     // App-facing IDs map only to startup-vetted paths; None selects the worker default.
     base: BTreeMap<String, Option<String>>,
     choices: Mutex<Choices>,
-    samples: Samples,
+    pub(crate) samples: Samples,
 }
 
 #[derive(Clone, Serialize)]

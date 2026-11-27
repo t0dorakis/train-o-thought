@@ -145,7 +145,7 @@ impl Drop for Events {
         let _ = self.worker.take().unwrap().join();
     }
 }
-pub fn context(before: &str) -> String {
+pub fn prefix(before: &str) -> String {
     let start = before.char_indices().rev().nth(7999).map_or(0, |(i, _)| i);
     before[start..].into()
 }

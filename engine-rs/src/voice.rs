@@ -43,8 +43,16 @@ impl Samples {
     }
 
     pub(crate) fn load(&self, voice: &str) -> String {
-        if voice == NONE || self.chars == 0 {
-            return String::new();
+        self.read(voice, false).0
+    }
+
+    pub(crate) fn inspect(&self, voice: &str) -> (String, String) {
+        self.read(voice, true)
+    }
+
+    fn read(&self, voice: &str, include_full: bool) -> (String, String) {
+        if voice == NONE || (self.chars == 0 && !include_full) {
+            return Default::default();
         }
         let mut dirs = if voice == DEFAULT {
             vec![self.dir.clone()]
@@ -53,7 +61,7 @@ impl Samples {
             // directory was subsequently replaced.
             let dir = self.dir.join(voice);
             if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-                return String::new();
+                return Default::default();
             }
             vec![dir]
         };
@@ -78,6 +86,7 @@ impl Samples {
         // Stable tie-break for a stable prefix when timestamps are equal.
         files.sort_unstable_by(|(a, ap), (b, bp)| b.cmp(a).then_with(|| ap.cmp(bp)));
         let mut block = String::new();
+        let mut full = String::new();
         let mut remaining = self.chars;
         for (_, path) in files {
             let Ok(bytes) = fs::read(path) else {
@@ -90,18 +99,26 @@ impl Samples {
             if body.is_empty() {
                 continue;
             }
-            if !block.is_empty() {
-                block.push_str(SEPARATOR);
+            if include_full {
+                if !full.is_empty() {
+                    full.push_str(SEPARATOR);
+                }
+                full.push_str(body);
             }
-            for c in body.chars().take(remaining) {
-                block.push(c);
-                remaining -= 1;
+            if remaining > 0 {
+                if !block.is_empty() {
+                    block.push_str(SEPARATOR);
+                }
+                for c in body.chars().take(remaining) {
+                    block.push(c);
+                    remaining -= 1;
+                }
             }
-            if remaining == 0 {
+            if remaining == 0 && !include_full {
                 break;
             }
         }
-        block
+        (block, full)
     }
 }
 

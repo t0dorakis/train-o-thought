@@ -12,8 +12,12 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 pub(crate) struct SuggestRequest {
     #[serde(default)]
-    text: String,
+    pub(crate) text: String,
 }
+
+pub(crate) const MAX_TOKENS: u32 = 12;
+pub(crate) const MAX_SENTENCES: usize = 1;
+pub(crate) const STOP: &[&str] = &["\n"];
 
 #[derive(Serialize)]
 pub(crate) struct SuggestResponse {
@@ -34,7 +38,6 @@ pub(crate) async fn suggest(
         ms: 0,
         id: Uuid::new_v4().simple().to_string(),
     };
-    const MAX_TOKENS: u32 = 12;
     let selection = state.0.models.snapshot();
     let samples = state.0.models.load_samples(&selection.voice).await;
     let prompt = base_prompt(&samples, &body.text);
@@ -47,7 +50,7 @@ pub(crate) async fn suggest(
                 prompt: &prompt,
                 model: selection.path.as_deref(),
                 max_tokens: MAX_TOKENS,
-                stop: &["\n"],
+                stop: STOP,
             })
             .await
         else {
@@ -68,7 +71,7 @@ pub(crate) async fn suggest(
         offer.suggestion = shape(
             &generated.text,
             &body.text,
-            1,
+            MAX_SENTENCES,
             generated.completion_tokens >= MAX_TOKENS,
         );
     }

@@ -6,14 +6,14 @@ Status: draft v1.
 
 A black box for writing. It feels like a terminal, made for prose. Swiss design guides every choice: one typeface, a strict grid, flush-left text, and nothing that is not the writing itself.
 
-The window shows only two things: your text and a suggestion. It shows no menus in the window, no toolbar, no title, no word count, no status line and no labels.
+The writing window shows your text, a suggestion and one silent dot. It shows no menus in the window, no toolbar, no title, no word count, no status line and no labels.
 
 ## Rules
 
-1. **Only the text.** The app draws no text of its own. Everything visible is writing or a suggestion. Feedback uses form and colour, never words.
+1. **Only the text.** On the writing surface, everything visible is writing or a suggestion, apart from the inspection dot and explicitly opened tools.
 2. **One typeface.** Geist Mono, from the Geist family by Vercel (v1.9.2, SIL Open Font License). The app ships the font in `design/fonts/`. It never falls back to a system font.
 3. **No accent colour.** Everything is black, white and grey. The caret is white.
-4. **Dark only.** The app has no light mode.
+4. **Black for writing.** White is reserved for context inspection, not a light theme.
 5. **No ornament.** It uses no borders, shadows, gradients, blur, rounded panels or icons inside the window.
 
 ## Colour
@@ -50,6 +50,14 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 - **Tab completion:** grey Ghost text continues directly after the caret on the same line, in the same face and size. It appears with no animation. Tab accepts it. Esc dismisses it. Typing through matching characters keeps the remaining text; editing or moving the caret away clears it.
 - **Accepted text** turns into Ink at once. Nothing marks which words came from a model.
 
+## Context inspection
+
+An 8 px round dot, centred in a 32 px target 8 px from the top and right edges, is Ink on black. Click it or press Cmd+I to inspect the next Tab prompt. The whole ground switches to white and the dot turns black; the same controls return to writing at the same caret. Opening inspection hides any ghost and never asks for a new one.
+
+- At the writing column’s left edge and 112 px top inset, a single chain in Geist Mono 12/20 reads `voice → * * * → draft → model → ghost`. The separator node stands for the literal dividing line. Small black bars below the three input stations show their shares of prompt text, measured in tokens where available and in characters otherwise. Model and ghost are downstream, not context. Empty inputs have no black bar.
+- The complete active voice, not just the portion in the prompt, follows 56 px below the graph. Set it as plain text at the writing measure in Geist Mono 17/28, near-black on white, with no heading and no truncation. Scroll the page to read the rest. A dash means no voice text.
+- The inspector reads a fresh snapshot at the current caret each time it opens. It never edits the document, displays a generated ghost, or guesses prompt contents when the engine cannot answer.
+
 ## App icon
 
 The owner's pen sketch is the mark: a loose black line doubles back through uneven loops and trails off below. The grey paper was removed and Potrace smoothed the scan noise without redrawing the line. The trace sits centered on a white rounded square, inset 100 px on a transparent 1024 px canvas. The mark stays inside the 824 px macOS icon field with clear space on all sides.
@@ -85,7 +93,7 @@ Grammar checking marks mistakes and never rewrites. It is off by default.
 
 ## Debug panel
 
-A developer tool, hidden by default. Cmd+D shows and hides it. It is the only place where the app draws its own text.
+A developer tool, hidden by default. Cmd+D shows and hides it.
 
 - It sits in the bottom-left corner, aligned to the text column's left edge, 32 px above the window bottom.
 - Geist Mono 12 px on 20 px leading. Labels and unselected models in Ghost grey, the selected model in Ink. No background, no border.

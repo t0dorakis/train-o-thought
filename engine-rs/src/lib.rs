@@ -1,6 +1,7 @@
 pub mod bench;
 mod child_io;
 mod config;
+mod context;
 mod events;
 pub mod fast;
 mod models;
@@ -67,6 +68,7 @@ impl State {
 pub fn router(state: State) -> Router {
     Router::new()
         .route("/suggest", post(suggest::suggest))
+        .route("/context", post(context::context))
         .route("/displayed", post(events::displayed))
         .route("/feedback", post(events::feedback))
         .route("/health", get(health))

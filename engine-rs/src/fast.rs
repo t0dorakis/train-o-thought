@@ -8,6 +8,10 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const MAX_REPLY_BYTES: usize = 256 * 1024;
+pub(crate) const TEMPERATURE: f32 = 0.0;
+pub(crate) const STREAM: bool = false;
+pub(crate) const LOGPROBS: bool = true;
+pub(crate) const TOP_LOGPROBS: u32 = 2;
 
 /// Raw base-model generation. Only pass a vetted local path, or None for the worker default.
 #[derive(Clone, Copy, Debug)]
@@ -185,10 +189,10 @@ impl FastWorker {
                     model: request.model,
                     max_tokens: request.max_tokens,
                     stop: request.stop,
-                    temperature: 0.0,
-                    stream: false,
-                    logprobs: true,
-                    top_logprobs: 2,
+                    temperature: TEMPERATURE,
+                    stream: STREAM,
+                    logprobs: LOGPROBS,
+                    top_logprobs: TOP_LOGPROBS,
                 }),
         )
         .await?;
