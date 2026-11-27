@@ -1,45 +1,57 @@
 # Train of Thought: Architecture
 
-Status: draft. Most of this is a plan and needs proof. The section "First experiments" lists what we must test before we build.
+Status: first working version, 2026-11-27.
 
 ## Shape
 
 ```
-+--------------------------+        +------------------------------+
-| Editor app (Rust, Rune)  |  text  | Completion engine (local)    |
-| - plain Markdown editor  | -----> | - Inkling 2 Mini on MLX      |
-| - grey suggestion inline | <----- | - my style examples in the   |
-| - Tab to accept          | words  |   prompt                     |
-+--------------------------+        +------------------------------+
-            |                                     ^
-            v                                     |
-+--------------------------+        +------------------------------+
-| My texts (Markdown files)| -----> | Style memory                 |
-| in a folder I choose     |        | - accepted / rejected words  |
-+--------------------------+        | - examples of my writing     |
-                                    +------------------------------+
++-----------------------------+   POST /suggest    +------------------------------+
+| app/  (Rust, Rune)          | -----------------> | engine/serve.py  :8765       |
+| black editor, ghost text,   | <----------------- | prompt shape, trimming, log  |
+| Tab accepts, Cmd+Enter slow |   POST /feedback   +------------------------------+
++-----------------------------+                       |                    |
+                                          fast tier   v                    v  slow tier
+                                 +---------------------------+  +---------------------------+
+                                 | mlx_lm.server :8081       |  | Inkling 2 Mini, in-process |
+                                 | Gemma 4 E2B base, 4-bit   |  | mlx-vlm, 4-bit             |
+                                 | prefix cache, ~110 ms     |  | raw prompt, ~2-4 s         |
+                                 +---------------------------+  +---------------------------+
 ```
+
+The contract between app and engine lives in AGENTS.md under "The seam".
 
 ## Parts
 
-**Editor app.** A native Mac app in Rust, built on [Rune](https://github.com/anomalyco/rune). Rune is a GPU-rendered UI framework from Anomaly, the team behind OpenCode. It is a framework, not a language. It started in October 2026, uses the MIT license, and is pre-release. We pin one `dev` revision and bump it on purpose. Rune has a text editing crate (`rune-edit`) with undo, IME, and a textarea. Every Rune app can also run headless. It can render to PNG, dump its element tree, and replay scripted input. That gives us real end-to-end tests of the editor.
+**Editor app (`app/`).** Native Mac app in Rust on [Rune](https://github.com/anomalyco/rune), pinned to one `dev` revision. It edits one Markdown file, autosaves it, and draws the suggestion as grey text at the caret. It never builds prompts and never knows model names. DESIGN.md defines its look.
 
-**Completion engine.** A local process that serves [Inkling 2 Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) from Thinking Machines. The model was released on 20 November 2026 under Apache 2.0. It is a mixture-of-experts model with 26.4B parameters, and about 3.4B are active per token. Thinking Machines supports Apple silicon with 32 GB or more. On my 36 GB Mac the 4-bit build (16.5 GB) or the 3-bit build (14.1 GB) fits. The larger 4/8-bit build is meant for 48 GB and more.
+**Engine (`engine/serve.py`).** A small loopback HTTP service. It builds the prompt from the writer's own samples plus the end of the document, calls a model, trims the output to whole words and at most one sentence (two for the slow tier), and logs every shown, accepted and dismissed suggestion to `~/Documents/Train of Thought/.train-o-thought/events.jsonl`.
 
-**Style memory.** A small local store next to my texts. It keeps examples of my writing and a log of accepted and rejected suggestions. The engine uses it to choose which of my own passages go into the prompt.
+**Fast tier.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model simply continues text, which is what tab completion needs. The server's prefix cache means a new keystroke only costs the new tokens.
 
-**My texts.** Plain Markdown files in a folder I choose. No database owns my writing.
+**Slow tier.** Inkling 2 Mini (Thinking Machines, Apache 2.0), the VisualInference MLX 4-bit build, loaded in-process with `mlx-vlm`. Inkling is a chat model that thinks before it answers. The engine skips thinking by writing the prompt by hand: it opens the model's turn and places the document there, so the model continues the text directly.
 
-## First experiments
+**Style.** No training. The engine puts up to 12,000 characters of the writer's own texts from `~/Documents/Train of Thought/samples/` in front of every prompt. It re-reads that folder on each request.
 
-Each experiment answers one question. We build the app only after the first two pass.
+## Measured on this Mac (M4 Max, 36 GB)
 
-1. **Speed.** How fast is Inkling 2 Mini on my M4 Max? We measure time to first token and tokens per second for a short continuation with a long prompt. Inkling 2 Mini is a chat model and runs 48 layer passes per token, so this is the biggest risk. If it is too slow, we compare a smaller model as a fallback.
-2. **Voice.** Does the model continue my text in my style when we give it raw text instead of a chat prompt? We run a blind test: I judge suggestions with and without my style examples in the prompt.
-3. **Ghost text in Rune.** Can Rune show grey suggestion text after the cursor and accept it with Tab? I found no ready-made hook for this yet. Rune has text decorations and marks, so we may build it on those. Unverified.
-4. **Learning.** Is a personal fine-tune worth it later? Thinking Machines lists Tinker, Miles, and SkyRL for training. Tinker runs in the cloud and breaks the privacy law in PRODUCT.md. So we start with prompt examples only and revisit training after experiment 2.
+See `docs/benchmarks/2026-11-27-models.md`. Summary on a test text with 20 cuts:
+
+| Model | Latency p50 | First word match |
+|---|---|---|
+| Gemma 4 E2B base, 4-bit | 113 ms | 55% |
+| Gemma 4 E4B base, 4-bit | 180 ms | 25% |
+| Inkling 2 Mini, 4-bit | 2.3 s | 65% |
+
+The test text is short and not the writer's own, so treat the match rates as rough. Rerun with `cd engine && uv run python bench.py <your texts>`.
+
+## Decisions
+
+- **MLX over llama.cpp.** MLX is where Apple-silicon work happens in 2026, and `mlx_lm.server` has the prefix cache the fast tier needs. llama.cpp stays installed as a comparison point. Research: `docs/research/2026-11-27-local-inference-runtimes-apple-silicon.md`.
+- **Engine as a sidecar, not embedded in the app.** Models change weekly; the Rust app should not. The sidecar also lets the bench reuse the exact production prompt shape.
+- **The five-month rule** applies to the app framework and the models. Runtimes are judged by release cadence instead.
 
 ## Open questions
 
-- **Model runtime.** The "younger than five months" rule fits Rune and Inkling 2 Mini. The tools that run the model do not fit. MLX, Ollama, and llama.cpp are all older. Does the rule cover the model runtime too?
-- **One app or two processes?** We can embed the model in the Rust app or run it as a local server next to it. A separate server is easier to swap and test. Embedding is simpler to ship.
+- Gemma 4 E4B scored worse than E2B on the test text, with very short answers. This may be a prompt-shape issue rather than the model.
+- Inkling has no prefix cache in the current setup. Adding mlx-vlm's prompt cache could cut the slow tier to under a second.
+- Retrieval of similar passages from the writer's archive, instead of a fixed sample block.
