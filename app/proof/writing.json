@@ -1,0 +1,15 @@
+{
+  "events": [
+    {
+      "t": 0.1,
+      "type": "type",
+      "text": "The train slows",
+      "every": 0.04
+    },
+    {
+      "t": 1.18,
+      "type": "key",
+      "name": "Tab"
+    }
+  ]
+}
