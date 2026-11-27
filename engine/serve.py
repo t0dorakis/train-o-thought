@@ -5,6 +5,9 @@ POST /suggest  {"text": str, "tier": "fast"|"slow"} -> {"suggestion", "model", "
 POST /feedback {"suggestion", "accepted", "tier", "model"} -> 204
 GET  /models   -> {"models": [ids], "fast": id, "slow": id}
 POST /models   {"fast"?: id, "slow"?: id} -> same as GET
+POST /alternatives {"before", "word", "after"} -> {"alternatives": [{"word", "p"}], "p_original", "model", "ms"}
+POST /metaphors    {"before", "word", "after"} -> {"metaphors": [str], "model", "ms"}
+POST /surprise     {"text"} -> {"words": [{"start", "end", "p"}], "model", "ms"}  (UTF-8 byte offsets)
 """
 
 import json
@@ -123,6 +126,18 @@ def fast_suggest(text: str) -> tuple[str, str]:
     return mlx_lm_suggest(None, text, "fast"), FAST_MODEL
 
 
+MLX_LOCK = threading.Lock()
+WORDS = None
+# MLX binds GPU streams to the thread that created them, so every in-process model call runs on this one thread.
+from concurrent.futures import ThreadPoolExecutor
+
+MLX = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx")
+
+
+def on_mlx(fn, *args):
+    return MLX.submit(fn, *args).result()
+
+
 class Slow:
     """Inkling 2 Mini in-process via mlx-vlm, raw prompt with an open model turn (no thinking)."""
 
@@ -131,7 +146,7 @@ class Slow:
 
         self.generate = generate
         self.model, self.processor = load(path)
-        self.lock = threading.Lock()
+        self.lock = MLX_LOCK
         self.name = "inkling-2-mini-4bit"
 
     def suggest(self, text: str, tier: str = "slow") -> str:
@@ -177,8 +192,29 @@ def models_state() -> dict:
 def suggest(text: str, tier: str) -> tuple[str, str]:
     model = CHOICE[tier]
     if model == INKLING_ID and SLOW:
-        return SLOW.suggest(text, tier), model
+        return on_mlx(SLOW.suggest, text, tier), model
     return mlx_lm_suggest(mlx_lm_models().get(model), text, tier), model
+
+
+def metaphors(before: str, word: str, after: str) -> list[str]:
+    sentence_start = max(before.rfind(". "), before.rfind("\n")) + 1
+    end_rel = re.search(r"[.!?\n]", after)
+    sentence = (before[sentence_start:] + "[" + word + "]" + (after[: end_rel.end()] if end_rel else after[:200])).strip()
+    prompt = (
+        "<|message_system|><|content_text|>You help a writer find fresh figurative language. "
+        "Answer with exactly three alternatives for the bracketed word or phrase: short metaphors or vivid images "
+        "that fit the sentence grammatically and keep the writer's tone. One per line, no numbering, "
+        "no quotes, no explanation, each at most four words.<|end_message|>"
+        "<|message_system|><|content_text|>Thinking effort level: 0<|end_message|>"
+        f"<|message_user|><|content_text|>{sentence}<|end_message|>"
+        "<|message_model|><|content_text|>"
+    )
+    with SLOW.lock:
+        out = SLOW.generate(SLOW.model, SLOW.processor, prompt=prompt, max_tokens=40, temperature=0.7, verbose=False)
+    raw = out.text.split("<|end_message|>")[0]
+    log_event({"kind": "metaphors_raw", "raw": raw})
+    lines = [re.sub(r"^\s*(\d+[.)]|[-•*])\s*", "", l).strip(" \"'“”").strip() for l in raw.splitlines()]
+    return [l for l in lines if l and len(l.split()) <= 6][:3]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -214,6 +250,25 @@ class Handler(BaseHTTPRequestHandler):
             ms = round((time.perf_counter() - t0) * 1000)
             log_event({"kind": "shown", "tier": tier, "model": model, "ms": ms, "suggestion": suggestion})
             return self._json(200, {"suggestion": suggestion, "model": model, "ms": ms})
+        if self.path in ("/alternatives", "/metaphors", "/surprise"):
+            t0 = time.perf_counter()
+            try:
+                if self.path == "/alternatives":
+                    res = on_mlx(WORDS.alternatives, body.get("before", ""), body.get("word", ""))
+                    model = WORDS_ID
+                elif self.path == "/metaphors":
+                    res = {"metaphors": on_mlx(metaphors, body.get("before", ""), body.get("word", ""), body.get("after", "")) if SLOW else []}
+                    model = SLOW.name if SLOW else ""
+                else:
+                    res = {"words": on_mlx(WORDS.surprise, body.get("text", ""))}
+                    model = WORDS_ID
+            except Exception as e:
+                log_event({"kind": "error", "path": self.path, "error": repr(e)})
+                return self._json(500, {"error": repr(e)})
+            ms = round((time.perf_counter() - t0) * 1000)
+            if self.path != "/surprise":
+                log_event({"kind": self.path[1:], "word": body.get("word"), "ms": ms, **res})
+            return self._json(200, {**res, "model": model, "ms": ms})
         if self.path == "/models":
             ids = model_ids()
             if any(body.get(t) is not None and body.get(t) not in ids for t in TIERS):
@@ -233,7 +288,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    SLOW = Slow(SLOW_MODEL_PATH) if SLOW_MODEL_PATH else None
+    SLOW = on_mlx(Slow, SLOW_MODEL_PATH) if SLOW_MODEL_PATH else None
+    from words import Words
+    WORDS_ID = os.environ.get("TOT_WORDS_MODEL", "gemma-4-E2B-4bit")
+    WORDS = on_mlx(Words, str(MODELS_DIR / WORDS_ID), MLX_LOCK)
     if SLOW:
         CHOICE["slow"] = INKLING_ID
     print(f"engine on 127.0.0.1:{PORT} fast={FAST_MODEL} slow={CHOICE['slow']} samples={SAMPLES_DIR}", flush=True)
