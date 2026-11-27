@@ -68,6 +68,18 @@ A black macOS squircle holds a single white pen line. The line starts calm on th
 
 Cmd+P shows how expected each word was. Every word gets its probability as the same 9 px Ghost index at its top right. Words above 20% probability, the predictable ones, turn Ghost grey. Everything else stays Ink. The view refreshes about 0.6 s after typing stops. Cmd+P again hides it.
 
+## Grammar
+
+Grammar checking marks mistakes and never rewrites. It is off by default.
+
+- **Switch:** Cmd+G turns it on and off. The Cmd+D panel shows a `grammar` row with `off` and `on`, styled like the other rows. Nothing appears on the writing surface to show the state.
+- **Engine:** Harper (harper-core, Rust, rule-based, offline), inside the app. English only. Paragraphs that are mostly German get no marks.
+- **Mark:** a dotted 1 px underline in Ghost grey under the flagged span, 3 px below the baseline: 1 px dots, 2 px gaps. It must read clearly differently from the solid hover underline.
+- **Quiet while writing:** the line holding the caret gets no marks. Checking runs about 0.5 s after typing stops, on the whole document except that line.
+- **Click a marked span:** the same column as word choice opens below it. The first line is Harper's short message in Ghost grey, 12 px, lowercase where possible (`missing article`). It cannot be selected. Below it are Harper's suggestions in body type, then the original as the last choice. Up/Down preview live, Enter applies that one fix as one undo step, Esc changes nothing.
+- **Spelling:** Harper's spelling lints count too, but names and words from the active voice samples are not flagged.
+- Grammar marks and the Cmd+P surprise view can be on at the same time.
+
 ## Debug panel
 
 A developer tool, hidden by default. Cmd+D shows and hides it. It is the only place where the app draws its own text.
@@ -75,6 +87,7 @@ A developer tool, hidden by default. Cmd+D shows and hides it. It is the only pl
 - It sits in the bottom-left corner, aligned to the text column's left edge, 32 px above the window bottom.
 - Geist Mono 12 px on 20 px leading. Labels and unselected models in Ghost grey, the selected model in Ink. No background, no border.
 - Two rows: `fast` and `slow`, each followed by every model id the engine offers. Clicking an id selects it for that tier.
+- A row `grammar` with `off` and `on`.
 - A third row, `voice`, lists the voices the engine offers (`none`, `thesis`, ...). Clicking one switches it.
 - A fourth row shows the last suggestion: tier, model and time in ms.
 
