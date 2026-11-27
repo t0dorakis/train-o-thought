@@ -17,6 +17,8 @@ pub struct Models {
 
 #[derive(Debug)]
 pub struct Offer {
+    pub id: String,
+    pub displayed: Option<(f64, std::time::Instant)>,
     pub text: String,
     pub used: usize,
     pub ms: u64,
@@ -74,6 +76,8 @@ impl Engine {
             .read_json()
             .ok()?;
         Some(Offer {
+            id: body["id"].as_str()?.into(),
+            displayed: None,
             text: body["suggestion"].as_str()?.into(),
             model: body["model"].as_str()?.into(),
             used: 0,
@@ -95,11 +99,53 @@ impl Engine {
             .read_json()
             .ok()
     }
-    pub fn feedback(&self, offer: Offer, accepted: bool) {
-        let this = self.clone();
-        std::thread::spawn(move || {
-            let _ = this.agent.post(format!("{}/feedback", this.base)).send_json(json!({"suggestion":offer.text,"accepted":accepted,"tier":offer.tier,"model":offer.model}));
+}
+
+// One FIFO for both endpoints: feedback cannot overtake its display. Drain on exit.
+pub struct Events {
+    tx: Option<std::sync::mpsc::Sender<(&'static str, Value)>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl Events {
+    pub fn new(engine: Option<Engine>, fake: bool) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<(&str, Value)>();
+        let worker = std::thread::spawn(move || {
+            for (route, body) in rx {
+                if fake {
+                    let id = body["id"].as_str().unwrap();
+                    if route == "displayed" {
+                        eprintln!("tot-event displayed {id}");
+                    } else {
+                        eprintln!(
+                            "tot-event feedback {id} {} {}",
+                            body["outcome"].as_str().unwrap(),
+                            body["visible_ms"]
+                        );
+                    }
+                } else if let Some(e) = &engine {
+                    let _ = e
+                        .agent
+                        .post(format!("{}/{route}", e.base))
+                        .config()
+                        .timeout_global(Some(Duration::from_secs(2)))
+                        .build()
+                        .send_json(body);
+                }
+            }
         });
+        Self {
+            tx: Some(tx),
+            worker: Some(worker),
+        }
+    }
+    pub fn send(&self, route: &'static str, body: Value) {
+        let _ = self.tx.as_ref().unwrap().send((route, body));
+    }
+}
+impl Drop for Events {
+    fn drop(&mut self) {
+        self.tx.take();
+        let _ = self.worker.take().unwrap().join();
     }
 }
 pub fn context(before: &str) -> String {

@@ -1,6 +1,10 @@
-"""Run from app/ after cargo build --release. No model, network or user draft."""
+"""Run from app/ after cargo build --release. No model or user draft; stale-response check uses a loopback fixture."""
 import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
+import os
+import time
 import subprocess
 
 work = Path('proof/work')
@@ -15,13 +19,17 @@ def typed(t, text):
     return dict(t=t, type='type', text=text, every=.02)
 
 
-def run(name, initial, events, end, expected, ghost=None, snap=None):
+def run(name, initial, events, end, expected, ghost=None, snap=None, measured=None):
     draft, script, tree = (work / (name + ext) for ext in ('.md', '.json', '.tree'))
     draft.write_text(initial)
     script.write_text(json.dumps(dict(events=events)))
-    subprocess.run(['target/release/train-o-thought', draft, '--fake-suggest', ' river',
+    result = subprocess.run(['target/release/train-o-thought', draft, '--fake-suggest', ' river',
                     '--script', script, '--at', str(end), '--tree', tree,
-                    *(['--snap', snap] if snap else [])], check=True)
+                    *(['--snap', snap] if snap else [])], check=True, stderr=subprocess.PIPE, text=True)
+    if measured is not None:
+        actual = [line.removeprefix('tot-event ') for line in result.stderr.splitlines()
+                  if line.startswith('tot-event ')]
+        assert actual == measured, (name, actual, measured)
     nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
     assert nodes['editor']['text'] == draft.read_text() == expected, name
     assert nodes.get('ghost', {}).get('text') == ghost, name
@@ -79,4 +87,62 @@ n = run('outside',sentence,down+[dict(t=.8,type='click',x=590,y=150)],1.,sentenc
 assert 'word-list' not in n
 n = run('unicode', 'Über déjà-vu', [dict(t=.3,type='click',x=263,y=126)], .6, 'Über déjà-vu')
 assert n['label-0']['text'] == 'déjà-vu'
-print('23 headless checks passed')
+# Fixed 60 Hz replay clock: check duration as well as ordering and cardinality.
+fast = [typed(.1, 'A')]
+display = 'displayed fake-1'
+for name, action, expected, feedback in [
+    ('tab', key(.5, 'Tab'), 'A river', 'tab 183'),
+    ('typed', typed(.5, ' river'), 'A river', 'typed 283'),
+    ('escape', key(.5, 'Escape'), 'A', 'escape 183'),
+    ('deviated', typed(.5, 'X'), 'AX', 'deviated 183'),
+    ('caret', key(.5, 'Left'), 'A', 'deviated 183'),
+]:
+    run('measure-' + name, '', fast + [action], .65, expected,
+        measured=[display, 'feedback fake-1 ' + feedback])
+run('measure-slow', '', fast + [key(.5, 'Enter', cmd=True), key(.8, 'Escape')], .9, 'A',
+    measured=[display, 'feedback fake-1 superseded 183', 'displayed fake-2',
+              'feedback fake-2 escape 283'])
+run('measure-word', sentence, [key(.1, 'Enter', cmd=True), click], .65, sentence,
+    measured=[display, 'feedback fake-1 superseded 283'])
+
+run('measure-blur', '', fast + [dict(t=.5, focus=False)], .7, 'A',
+    measured=[display, 'feedback fake-1 superseded 183'])
+run('measure-quit', '', fast + [dict(t=.5, quit_request=True)], .7, 'A',
+    measured=[display, 'feedback fake-1 superseded 167'])
+
+# Exercise the real background request/cancellation path, not just the debounce.
+# This isolated HTTP fixture returns a non-empty offer after the writer has moved.
+requests = []
+class LateReply(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        requests.append((self.path, body))
+        if self.path == '/suggest':
+            time.sleep(.45)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"id":"stale","suggestion":" river","model":"stub","ms":450}')
+        else:
+            self.send_response(204)
+            self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+with HTTPServer(('127.0.0.1', 0), LateReply) as server:
+    thread = Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        draft, script, tree = [work / ('measure-stale' + ext) for ext in ('.md', '.json', '.tree')]
+        draft.write_text('AB')
+        script.write_text(json.dumps(dict(events=[key(.1, 'Enter', cmd=True), key(.3, 'Left')])))
+        subprocess.run(['target/release/train-o-thought', draft, '--realtime', '--script', script,
+                        '--at', '1', '--tree', tree], check=True,
+                       env=dict(os.environ, TOT_ENGINE_URL=f'http://127.0.0.1:{server.server_port}'))
+    finally:
+        server.shutdown()
+        thread.join()
+assert requests == [('/suggest', {'text': 'AB', 'tier': 'slow'})], requests
+nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
+assert 'ghost' not in nodes and nodes['editor']['selection'] == [1, 1]
+print('33 headless checks passed')

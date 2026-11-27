@@ -29,6 +29,16 @@ fn ink(hex: &str) -> Color {
     rune::color::hex(hex).unwrap()
 }
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Outcome {
+    Tab,
+    Typed,
+    Escape,
+    Deviated,
+    Superseded,
+}
+
 enum Phase {
     Idle,
     Debounce(f64),
@@ -41,6 +51,11 @@ struct State {
     saver: storage::Saver,
     engine: Option<Engine>,
     fake: Option<String>,
+    fake_seq: u64,
+    events: engine::Events,
+    word_press: bool,
+    // A word press moves the caret on down, but only opens its list on release.
+    word_feedback: Option<(Offer, u64)>,
     debug: bool,
     models: Option<Models>,
     model_reply: Latest<Option<Models>>,
@@ -62,11 +77,16 @@ impl State {
     fn new(path: PathBuf, draft: String, fake: Option<String>) -> Self {
         let n = draft.len();
         let spans = markdown::spans(&draft);
+        let engine = fake.is_none().then(Engine::new).flatten();
         Self {
             words: Default::default(),
             edit: TextEdit::new(draft),
             saver: storage::Saver::new(path),
-            engine: fake.is_none().then(Engine::new).flatten(),
+            events: engine::Events::new(engine.clone(), fake.is_some()),
+            engine,
+            fake_seq: 0,
+            word_press: false,
+            word_feedback: None,
             models: fake.as_ref().map(|_| Models {
                 models: vec!["fake-a".into(), "fake-b".into()],
                 fast: "fake-a".into(),
@@ -98,15 +118,39 @@ impl State {
             && !e.is_composing()
             && (e.focus == e.text.len() || e.text[e.focus..].starts_with(['\n', '\r']))
     }
-    fn clear(&mut self, accepted: bool) {
+    fn clear(&mut self, outcome: Outcome, now: Option<f64>) {
         self.latest.cancel();
         if let Phase::Showing(o) = std::mem::replace(&mut self.phase, Phase::Idle)
-            && let Some(engine) = &self.engine
+            && let Some((start, instant)) = o.displayed
         {
-            engine.feedback(o, accepted);
+            let seconds = now.map_or_else(|| instant.elapsed().as_secs_f64(), |end| end - start);
+            let ms = (seconds * 1000.).round() as u64;
+            if self.word_press && matches!(outcome, Outcome::Deviated) {
+                self.word_feedback = Some((o, ms));
+            } else {
+                self.feedback(o, outcome, ms);
+            }
+        }
+        self.word_press = false;
+    }
+    fn finish_word_press(&mut self, outcome: Outcome) {
+        self.word_press = false;
+        if let Some((o, ms)) = self.word_feedback.take() {
+            self.feedback(o, outcome, ms);
         }
     }
+    fn feedback(&self, o: Offer, outcome: Outcome, ms: u64) {
+        self.events.send(
+            "feedback",
+            serde_json::json!({
+                "id": o.id, "suggestion": o.text, "model": o.model, "tier": o.tier,
+                "outcome": outcome, "accepted": matches!(outcome, Outcome::Tab | Outcome::Typed),
+                "visible_ms": ms,
+            }),
+        );
+    }
     fn changed(&mut self, tx: &mut Tx) {
+        self.finish_word_press(Outcome::Deviated);
         self.words_changed(tx.clock());
         let e = &self.edit;
         let (a, p) = self.selection;
@@ -127,12 +171,12 @@ impl State {
             false
         };
         if !kept {
-            self.clear(false);
+            self.clear(Outcome::Deviated, Some(tx.clock()));
             if self.eligible() {
                 self.phase = Phase::Debounce(tx.clock() + 0.2);
             }
         } else if matches!(&self.phase,Phase::Showing(o) if o.rest().is_empty()) {
-            self.clear(true);
+            self.clear(Outcome::Typed, Some(tx.clock()));
         }
         self.follow_caret = true;
         self.selection = (self.edit.anchor, self.edit.focus);
@@ -142,8 +186,8 @@ impl State {
         self.active_at = tx.clock();
         tx.instant();
     }
-    fn request(&mut self, tier: &'static str) {
-        self.clear(false);
+    fn request(&mut self, tier: &'static str, now: f64) {
+        self.clear(Outcome::Superseded, Some(now));
         if !self.eligible() {
             return;
         }
@@ -156,7 +200,10 @@ impl State {
             };
             self.last = format!("{tier}  {model}  0 ms");
             if !fake.is_empty() {
+                self.fake_seq += 1;
                 self.phase = Phase::Showing(Offer {
+                    id: format!("fake-{}", self.fake_seq),
+                    displayed: None,
                     text: fake.clone(),
                     used: 0,
                     model: model.clone(),
@@ -194,6 +241,7 @@ impl State {
         }
     }
     fn key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
+        self.finish_word_press(Outcome::Deviated);
         if self.edit.is_composing() {
             return false;
         }
@@ -213,12 +261,12 @@ impl State {
         }
         match k.key {
             Key::Enter if k.mods.cmd => {
-                self.request("slow");
+                self.request("slow", tx.clock());
                 tx.instant();
                 true
             }
             Key::Escape if !matches!(self.phase, Phase::Idle) => {
-                self.clear(false);
+                self.clear(Outcome::Escape, Some(tx.clock()));
                 tx.instant();
                 true
             }
@@ -227,7 +275,7 @@ impl State {
                     unreachable!()
                 };
                 let insertion = o.rest().to_owned();
-                self.clear(true);
+                self.clear(Outcome::Tab, Some(tx.clock()));
                 self.edit.undo_group(|edit| edit.insert(&insertion));
                 self.changed(tx);
                 true
@@ -237,9 +285,14 @@ impl State {
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_words(now, tx);
+        // IME preedit can hide the ghost without a committed text change.
+        if !matches!(self.phase, Phase::Idle) && self.edit.is_composing() {
+            self.clear(Outcome::Deviated, Some(now));
+            changed = true;
+        }
         if let Phase::Debounce(at) = self.phase {
             if now + 0.0001 >= at {
-                self.request("fast");
+                self.request("fast", now);
                 changed = true;
             } else {
                 tx.wake_after(Duration::from_secs_f64(at - now));
@@ -249,6 +302,7 @@ impl State {
             if let Some(o) = &reply {
                 self.last = format!("{}  {}  {} ms", o.tier, o.model, o.ms);
             }
+            self.clear(Outcome::Superseded, Some(now));
             self.phase = reply
                 .filter(|o| !o.text.is_empty() && self.eligible())
                 .map_or(Phase::Idle, Phase::Showing);
@@ -283,6 +337,13 @@ impl State {
     }
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        self.finish_word_press(Outcome::Deviated);
+        self.clear(Outcome::Superseded, None);
+    }
+}
+
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let [w, h] = cx.layout_size("ground").unwrap_or([1080., 720.]);
     let left = (w / 6.).max(32.);
@@ -308,17 +369,19 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_input_selection(|s: &mut State, tx| {
             let pos = (s.edit.anchor, s.edit.focus);
             if pos != s.selection {
-                s.clear(false);
+                if pos.0 != pos.1 {
+                    s.finish_word_press(Outcome::Deviated);
+                }
+                s.clear(Outcome::Deviated, Some(tx.clock()));
                 s.follow_caret = true;
                 s.selection = pos;
                 s.active_at = tx.clock();
                 tx.instant();
             }
         })
-        .on_focus_change(|s: &mut State, focused, tx| {
-            if !focused {
-                s.clear(false);
-            }
+        .on_focus_lost(|s: &mut State, tx| {
+            s.finish_word_press(Outcome::Deviated);
+            s.clear(Outcome::Superseded, Some(tx.clock()));
             tx.instant();
         })
         .on_input_key(State::key)
@@ -329,7 +392,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let field = s.word_field(field);
     let list = cx.window_layout("word-list");
     let mut root = col()
-        .on_any_press(move |s: &mut State, _, p, tx| s.outside(p.window_x, p.window_y, list, tx))
+        .on_any_press(move |s: &mut State, button, p, tx| {
+            s.finish_word_press(Outcome::Deviated);
+            s.word_press =
+                button == rune::PointerButton::Primary && s.over_word(p.window_x, p.window_y);
+            s.outside(p.window_x, p.window_y, list, tx);
+        })
         .key("ground")
         .on_layout_tx(|s: &mut State, _, tx| {
             if s.needs_focus {
@@ -365,15 +433,35 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         if let Phase::Showing(o) = &s.phase
             && !s.edit.is_composing()
         {
+            // A replacement at identical coordinates still needs its own first-draw callback.
+            let id = o.id.clone();
             root = root.child(
-                text(o.rest().to_owned())
-                    .key("ghost")
-                    .font(FONT)
-                    .color(ink("#5C5C5C"))
-                    .wrap()
-                    .w(width)
-                    .text_indent((x - left).max(0.))
-                    .absolute(left, top),
+                col().key(format!("offer-{id}")).absolute(left, top).child(
+                    text(o.rest().to_owned())
+                        .key("ghost")
+                        .font(FONT)
+                        .color(ink("#5C5C5C"))
+                        .wrap()
+                        .w(width)
+                        .text_indent((x - left).max(0.))
+                        .on_drawn_layout_tx(move |s: &mut State, [_, y, _, height], tx| {
+                            if let Phase::Showing(o) = &mut s.phase
+                                && o.id == id
+                            {
+                                if y < h && y + height > 0. {
+                                    if o.displayed.is_none() {
+                                        o.displayed = Some((tx.clock(), std::time::Instant::now()));
+                                        s.events.send("displayed", serde_json::json!({"id": id}));
+                                    }
+                                } else if o.displayed.is_some() {
+                                    s.clear(Outcome::Superseded, Some(tx.clock()));
+                                    tx.instant();
+                                    return;
+                                }
+                            }
+                            tx.live_only();
+                        }),
+                ),
             );
         }
         let size = if matches!(s.phase, Phase::Waiting("slow")) {
@@ -482,6 +570,10 @@ fn main() {
         }),
         poll: Some(State::poll),
         ..AppSpec::new("Train of Thought", (1080., 720.), init, view)
+    })
+    .on_quit_request(|s, tx| {
+        s.clear(Outcome::Superseded, Some(tx.clock()));
+        rune::QuitResponse::Quit
     })
     .titlebar(Titlebar::new(32.).controls(false))
     .run();
