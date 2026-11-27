@@ -58,7 +58,9 @@ impl Menu {
     }
 }
 fn percent(p: f64) -> String {
-    if p >= 0.01 {
+    if p < 0. {
+        String::new() // the engine has no probability for this entry
+    } else if p >= 0.01 {
         format!("{:.0}%", p * 100.)
     } else {
         format!("{:.1}%", p * 100.).trim_start_matches('0').into()

@@ -1,14 +1,33 @@
 """Word tools on the fast base model, in-process: alternatives with probabilities, and surprisal."""
 
+import copy
 import math
 import re
 import threading
 
 import mlx.core as mx
 from mlx_lm import load
+from mlx_lm.models.cache import make_prompt_cache
 
 WORD = re.compile(r"[^\W\d_](?:[\w'’-]*\w)?", re.UNICODE)
 MAX_BEFORE_CHARS = 1500
+HEAD_EN = """Thesaurus. Each line gives a word, then words in the SAME language and grammatical form that can replace it.
+
+happy: glad, pleased, delighted, cheerful, content, joyful, elated, thrilled
+stopped: halted, paused, stalled, ceased, waited, braked, rested, lingered
+quickly: swiftly, rapidly, briskly, hastily, promptly, speedily, hurriedly, fast
+said: mentioned, told, reported, remarked, explained, stressed, claimed, noted
+house: home, building, dwelling, residence, cottage, place, abode, villa
+"""
+HEAD_DE = """Synonymwörterbuch. Jede Zeile nennt ein deutsches Wort und deutsche Wörter in derselben grammatischen Form, die es ersetzen können.
+
+glücklich: froh, zufrieden, heiter, fröhlich, beglückt, selig, vergnügt, erfreut
+hielt: stoppte, stand, bremste, verharrte, wartete, parkte, ruhte, verweilte
+schnell: rasch, zügig, flink, eilig, hastig, fix, geschwind, prompt
+gesagt: erwähnt, erzählt, berichtet, geäußert, erklärt, betont, gemeint, behauptet
+Haus: Gebäude, Heim, Wohnung, Bau, Zuhause, Anwesen, Hütte, Villa
+"""
+DE_HINT = set("der die das und ist nicht ich ein eine sie es mit auf für von zu dem den des auch wie aber noch nach wenn dass habe hat war bin sind wir uns".split())
 STOP = set("a an the of to in on at by for from with about around into onto over under and or but nor so yet as than that this these those it its he she they we you i me him her them us my his their our your is was were be been are am do did does has had have not no der die das den dem des ein eine einen einem einer und oder aber im in an auf aus bei mit nach von vor zu zum zur für über unter um ist war sind hat habe ich du er sie es wir ihr nicht auch so als wie".split())
 MAX_SURPRISE_CHARS = 6000
 
@@ -22,6 +41,81 @@ class Words:
         # tokens that start a new word ("▁word") and contain letters
         self.word_start = mx.array([bool(t) and t.startswith("▁") and any(c.isalpha() for c in t) for t in vocab])
         self.vocab = vocab
+        self.lm = self.model.language_model if hasattr(self.model, "language_model") else self.model
+        self.heads = {}
+        for lang, head in (("en", HEAD_EN), ("de", HEAD_DE)):
+            ids = self.tok.encode(head)
+            cache = make_prompt_cache(self.lm)
+            mx.eval(self.lm(mx.array([ids]), cache=cache))
+            self.heads[lang] = (head, ids, cache)
+
+    def language(self, before: str, word: str) -> str:
+        if re.search(r"[äöüßÄÖÜ]", word):
+            return "de"
+        toks = re.findall(r"\w+", before[-400:].lower())
+        de = sum(t in DE_HINT for t in toks)
+        en = sum(t in STOP and t not in DE_HINT for t in toks)
+        return "de" if de > en else "en"
+
+    def thesaurus(self, word: str, lang: str, k: int = 8, pool: int = 24) -> dict:
+        """Word-based alternatives: what a thesaurus line for this word continues with. One cached prompt, ~80 ms."""
+        head, head_ids, head_cache = self.heads[lang]
+        full = self.tok.encode(head + word + ":")
+        cache = copy.deepcopy(head_cache)
+        if full[: len(head_ids)] != head_ids:  # tokenizer merged across the boundary: no cache reuse
+            cache = make_prompt_cache(self.lm)
+            rest = full
+        else:
+            rest = full[len(head_ids):]
+        lp = self._lp(self.lm(mx.array([rest]), cache=cache)[0, -1])
+        top = mx.argsort(-mx.where(self.word_start, lp, -mx.inf))[:pool].tolist()
+        n = len(top)
+        for c in cache:
+            if getattr(c, "keys", None) is not None:
+                c.keys = mx.repeat(c.keys, n, 0)
+                c.values = mx.repeat(c.values, n, 0)
+        seqs = [[t] for t in top]
+        score = [float(lp[t]) for t in top]
+        done = [False] * n
+        cur = mx.array(top)[:, None]
+        for _ in range(3):
+            nl = self._lp(self.lm(cur, cache=cache)[:, -1])
+            nxt = mx.argmax(nl, -1).tolist()
+            for i, t in enumerate(nxt):
+                piece = self.vocab[t]
+                if not done[i] and (piece.startswith("▁") or not any(ch.isalpha() for ch in piece)):
+                    done[i] = True
+                if not done[i]:
+                    seqs[i].append(t)
+                    score[i] += float(nl[i, t])
+            if all(done):
+                break
+            cur = mx.array(nxt)[:, None]
+        out, seen = [], {word.lower()}
+        stem = word.lower()[: max(4, len(word) - 3)]
+        for s, l in zip(seqs, score):
+            cand = self.hf.decode(s).strip()
+            if not WORD.fullmatch(cand) or cand.lower() in seen or cand.lower().startswith(stem):
+                continue
+            seen.add(cand.lower())
+            out.append((cand, l))
+        out.sort(key=lambda x: -x[1])
+        out = out[:k]
+        if not out:
+            return {"alternatives": [], "p_original": -1}
+        m = max(l for _, l in out)
+        z = sum(math.exp(l - m) for _, l in out)
+        alts = []
+        for cand, l in out:
+            if word[:1].isupper() and not cand[:1].isupper():
+                cand = cand[:1].upper() + cand[1:]
+            alts.append({"word": cand, "p": round(math.exp(l - m) / z, 4)})
+        return {"alternatives": alts, "p_original": -1}
+
+    @staticmethod
+    def _lp(x):
+        x = x.astype(mx.float32)
+        return x - mx.logsumexp(x, axis=-1, keepdims=True)
 
     def _logprobs(self, ids: list[int]) -> mx.array:
         logits = self.model(mx.array([ids]))[0].astype(mx.float32)

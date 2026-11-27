@@ -60,7 +60,7 @@ A black macOS squircle holds a single white pen line. The line starts calm on th
 - **Hover:** a word under the pointer gets a 1 px Ghost underline, 3 px below the baseline, exactly as wide as the word. No glow, no colour, no animation.
 - **Click a word:** a column of choices opens directly below the word, left-aligned with it. It has a black ground, so text underneath does not show through, and no border. It closes when you press Esc, click outside it, or type.
 - **Each choice** is set in body type (Geist Mono 17/28). Its probability sits at its top right as a small index in Geist Mono 9 px, Ghost grey, like a footnote mark: `waiting¹⁶%`. Use whole percent from 1% up and one decimal below (`.4%`). This small number is the brutalist detail. It is data, not decoration.
-- **Order:** the original word first, then the alternatives from most to least likely. Metaphors from the slow model arrive a few seconds later at the bottom, after one empty 28 px line. They carry a `~` index instead of a percentage, because they are invented, not predicted.
+- **Order:** the original word first (without an index), then the alternatives from most to least likely. Metaphors from the slow model arrive a few seconds later at the bottom, after one empty 28 px line. They carry a `~` index instead of a percentage, because they are invented, not predicted.
 - **Selected choice** in Ink, others in Ghost. Up and Down move the selection, and the word in the text changes live so you read it in its sentence. Enter or a click keeps it as one undo step. Esc puts the original back.
 - **While waiting** for the first list (about 0.2 to 0.4 s), the underline stays and nothing else is drawn.
 
