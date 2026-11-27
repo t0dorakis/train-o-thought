@@ -11,6 +11,8 @@ pub struct Models {
     pub models: Vec<String>,
     pub fast: String,
     pub slow: String,
+    pub voices: Option<Vec<String>>,
+    pub voice: Option<String>,
 }
 
 #[derive(Debug)]
@@ -83,7 +85,7 @@ impl Engine {
         let url = format!("{}/models", self.base);
         let mut response = match switch {
             None => self.agent.get(url).call(),
-            Some((tier, id)) => self.agent.post(url).send_json(json!({(tier): id})),
+            Some((field, value)) => self.agent.post(url).send_json(json!({(field): value})),
         }
         .ok()?;
         response

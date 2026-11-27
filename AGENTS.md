@@ -23,6 +23,8 @@ The app only talks to the engine over HTTP on loopback. Default URL: `http://127
 - `POST /metaphors` with the same body returns `{"metaphors": ["first light", ...], "model": "...", "ms": 3000}`. Up to 3 short figurative phrases from the slow model. Slow: 3 to 6 s.
 - `POST /surprise` with `{"text": "<whole document>"}` returns `{"words": [{"start": 4, "end": 9, "p": 0.0001}, ...], "model": "...", "ms": 80}`. `start` and `end` are UTF-8 byte offsets into the text sent. `p` is how likely the model found that word given everything before it. The first word has no entry.
 
+- `GET /models` and `POST /models` also carry `"voices": ["none", "thesis", ...]` and `"voice": "<name>"`. A voice is a subfolder of `~/Documents/Train of Thought/samples/` (loose files there form `default`). `POST /models {"voice": "<name>"}` switches it. Build a voice from a long text with `cd engine && uv run python voice.py <file.pdf|md|txt> --name <name>`.
+
 The app never builds prompts. It shows model ids only in the debug panel and treats them as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
 
 ## Rune rules

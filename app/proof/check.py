@@ -45,6 +45,11 @@ assert n['editor']['focused']
 assert n['fast-0']['color'] == n['slow-1']['color'] == '#e6e6e6ff'
 assert n['slow-0']['color'] == n['fast-1']['color'] == '#5c5c5cff'
 assert n['last-response']['text'] == 'slow  fake-b  0 ms'
+assert [n[f'voice-{i}']['text'] for i in range(2)] == ['none', 'thesis']
+assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#5c5c5cff', '#e6e6e6ff']
+n = run('voice', '', panel_events + [dict(t=1., type='click', key='voice-0')],
+        1.1, 'The train slows', ' river')
+assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#e6e6e6ff', '#5c5c5cff']
 n = run('hide', '', panel_events + [key(1., 'd', cmd=True), typed(1.1, '.')],
         1.15, 'The train slows.')
 assert 'debug' not in n
@@ -74,4 +79,4 @@ n = run('outside',sentence,down+[dict(t=.8,type='click',x=590,y=150)],1.,sentenc
 assert 'word-list' not in n
 n = run('unicode', 'Über déjà-vu', [dict(t=.3,type='click',x=263,y=126)], .6, 'Über déjà-vu')
 assert n['label-0']['text'] == 'déjà-vu'
-print('22 headless checks passed')
+print('23 headless checks passed')
