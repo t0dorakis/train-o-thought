@@ -1,8 +1,8 @@
 # Rust engine
 
 The Python engine remains the default launcher (`engine/run.sh`). This binary is a separate
-Cargo root with no Rune or MLX dependency. It borrows an already running stock
-`mlx_lm.server` (tested with 0.32.2) and never starts, restarts or stops it.
+Cargo root with no Rune or MLX dependency. It can borrow a stock `mlx_lm.server`
+(tested with 0.32.2) or launch and manage its own.
 
 ## Run on a private port
 
@@ -21,7 +21,8 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 ```
 
 `GET /health` returns the full `/models` state plus `"ok":true` (200) if the base
-worker's health endpoint returns 2xx, otherwise `"ok":false` (503). The model menu
+worker is ready and its health endpoint returns 2xx, otherwise `"ok":false` (503).
+The model menu
 remains available even when the worker is offline. Both tiers can select any
 advertised model and keep separate budgets (12/48 tokens, one/two sentences).
 `POST /suggest` failures return empty suggestion/model and zero ms with a new ID.
@@ -31,6 +32,31 @@ Blank successful generations keep the selected model ID.
 `POST /models` can update `fast`, `slow`, and `voice`; an invalid mixed update
 returns 400 with the unchanged selections. Choices take effect on the next
 request; an in-flight request keeps its original choices.
+
+## Optional managed fast worker
+
+After `cd engine && uv sync --locked`, run from `engine-rs/` with `TOT_FAST_URL`
+unset and a free IPv6 loopback port (the app-facing IPv4 port can have the same number):
+
+```sh
+TOT_ENGINE_PORT=8801 TOT_FAST_MANAGED_PORT=8801 TOT_FAST_MODEL_DIR="$GEMMA_DIR" \
+  cargo run --release --locked
+```
+
+The engine launches `engine/.venv/bin/mlx_lm.server` directly; set
+`TOT_FAST_EXECUTABLE` to an absolute path to that entry point for a relocated uv
+environment. `TOT_FAST_MODEL_DIR` must point to a local model with `config.json`.
+Without a managed port, the default upstream or an explicit `TOT_FAST_URL` is
+borrowed: no spawn, retry, or kill. Setting both URL and managed port is an error.
+
+Managed `/health` stays unavailable until a synthetic one-token completion
+succeeds. Startup is capped at 120 s. When a request discovers a dead process,
+unhealthy generation loop, or inference timeout, only the admitted request can
+replace the worker; if the first generation attempt failed it is retried at most
+once after replacement. An HTTP error with healthy `/health` alone does not
+trigger a restart. Failed startups or failed replacements that must be retired
+back off for 1 s. Overlap returns empty rather than queuing. Ctrl+C or SIGTERM
+cancels managed inference and kills and reaps only the owned fast child.
 
 ## Optional Inkling worker
 
@@ -67,7 +93,7 @@ window, with a minimum of one character. It is not a count of edits.
 - `Config::from_env()` reads typed settings at startup. `TOT_ENGINE_PORT` defaults to
   8765 on IPv4 loopback; `TOT_FAST_URL` defaults to
   `http://127.0.0.1:8081/v1/completions`. Only literal loopback HTTP endpoints are
-  accepted; no proxies, redirects or automatic retries. `TOT_FAST_MODEL` is the
+  accepted; no proxies or redirects. `TOT_FAST_MODEL` is the
   app-facing ID (default `gemma-4-E2B-4bit`). `TOT_FAST_MODEL_DIR`, if set, must
   resolve to a local directory with `config.json`; otherwise omit `model` upstream
   and use the worker default for that ID. Additional IDs are the immediate
@@ -93,7 +119,7 @@ window, with a minimum of one character. It is not a count of edits.
   shared mutable metadata. The adapter sends greedy non-streaming completions,
   bounds response size to 256 KiB and applies a 60 s request deadline. One
   inference is admitted at a time, with no queue; overlap falls back empty.
-  Health is a separate probe with a 1 s deadline. D owns lifecycle and restart.
+  Health is a separate probe with a 1 s deadline.
 - `prompt::base_prompt(samples, text)` joins the sample block with a 6,000-scalar
   document tail with trailing ASCII spaces/tabs removed. `suggest.rs` sets the
   tier-specific stop (`\n` for fast, `\n\n` for slow) and sentence limit. On a token

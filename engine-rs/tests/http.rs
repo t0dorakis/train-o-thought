@@ -98,6 +98,7 @@ fn config(port: u16, dir: &Path) -> Config {
         fast_url: worker_url(port),
         fast_model: "gemma-fixture".into(),
         fast_model_dir: None,
+        managed_fast: None,
         models_dir: dir.join("models"),
         samples_dir: dir.join("samples"),
         sample_chars: 12000,

@@ -1,3 +1,4 @@
+mod child_io;
 mod config;
 mod events;
 pub mod fast;
@@ -6,6 +7,7 @@ mod models;
 pub mod prompt;
 pub mod stats;
 mod suggest;
+pub mod supervisor;
 mod voice;
 mod words;
 
@@ -35,7 +37,7 @@ struct Engine {
 
 impl State {
     pub fn new(mut config: Config) -> Result<Self, Box<dyn std::error::Error>> {
-        let fast = fast::FastWorker::new(&config.fast_url)?;
+        let fast = fast::FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
         let models = models::Models::new(&config)?;
         let words = config.words.take().map(words::WordsWorker::new);
         let events = events::EventLog::new(config.event_log.clone());
@@ -50,6 +52,14 @@ impl State {
             events,
             inkling,
         })))
+    }
+
+    pub async fn start_fast(&self) {
+        self.0.fast.start().await;
+    }
+
+    pub async fn shutdown_fast(&self) {
+        self.0.fast.shutdown().await;
     }
 
     pub async fn shutdown_words(&self) {

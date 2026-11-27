@@ -9,6 +9,7 @@ use url::{Host, Url};
 pub struct Config {
     pub listen: SocketAddrV4,
     pub fast_url: Url,
+    pub managed_fast: Option<crate::supervisor::ManagedFast>,
     pub fast_model: String,
     pub fast_model_dir: Option<String>,
     pub words: Option<crate::words::WordsConfig>,
@@ -24,10 +25,6 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
         let port = var("TOT_ENGINE_PORT", "8765")?.parse()?;
-        let fast_url = loopback_url(&var(
-            "TOT_FAST_URL",
-            "http://127.0.0.1:8081/v1/completions",
-        )?)?;
         let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-4bit")?;
         let dir = var("TOT_FAST_MODEL_DIR", "")?;
         let fast_model_dir = if dir.is_empty() {
@@ -67,9 +64,11 @@ impl Config {
         );
         let sample_chars = var("TOT_SAMPLE_CHARS", "12000")?.parse()?;
         let voice = var("TOT_VOICE", "")?;
+        let (fast_url, managed_fast) = fast_endpoint(fast_model_dir.as_deref())?;
         Ok(Self {
             listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
             fast_url,
+            managed_fast,
             fast_model,
             fast_model_dir,
             words: crate::words::WordsConfig::from_env()?,
@@ -102,6 +101,39 @@ fn var(name: &str, default: &str) -> Result<String, env::VarError> {
         Err(env::VarError::NotPresent) => Ok(default.into()),
         value => value,
     }
+}
+
+fn fast_endpoint(
+    model_dir: Option<&str>,
+) -> Result<(Url, Option<crate::supervisor::ManagedFast>), Box<dyn std::error::Error>> {
+    use crate::supervisor::ManagedFast;
+
+    let borrowed = env::var("TOT_FAST_URL")
+        .map(Some)
+        .or_else(|err| match err {
+            env::VarError::NotPresent => Ok(None),
+            _ => Err(err),
+        })?;
+    let Some(port) = env::var_os("TOT_FAST_MANAGED_PORT") else {
+        let url = borrowed
+            .as_deref()
+            .unwrap_or("http://127.0.0.1:8081/v1/completions");
+        return Ok((loopback_url(url)?, None));
+    };
+    if borrowed.is_some() {
+        return Err(io::Error::other("set TOT_FAST_URL or TOT_FAST_MANAGED_PORT, not both").into());
+    }
+    let port = port.to_str().unwrap_or_default().parse()?;
+    let model_dir = model_dir.ok_or_else(|| {
+        io::Error::other("TOT_FAST_MODEL_DIR is required with TOT_FAST_MANAGED_PORT")
+    })?;
+    let executable = env::var_os("TOT_FAST_EXECUTABLE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/.venv/bin/mlx_lm.server")
+        });
+    let managed = ManagedFast::new(executable, model_dir, port)?;
+    Ok((managed.url(), Some(managed)))
 }
 
 pub(crate) fn loopback_url(value: &str) -> Result<Url, io::Error> {

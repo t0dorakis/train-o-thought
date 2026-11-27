@@ -1,4 +1,7 @@
-use crate::config::loopback_url;
+use crate::{
+    config::loopback_url,
+    supervisor::{ManagedFast, Supervisor},
+};
 use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -44,6 +47,7 @@ pub enum GenerationError {
     Status(StatusCode),
     ReplyTooLarge,
     Malformed,
+    Unavailable,
 }
 
 pub struct FastWorker {
@@ -51,11 +55,33 @@ pub struct FastWorker {
     completions: Url,
     health: Url,
     lane: Semaphore,
+    managed: Option<Supervisor>,
 }
 
 impl FastWorker {
     pub fn new(completions: &Url) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::build(completions, None, Duration::from_secs(60))
+    }
+
+    pub(crate) fn with_management(
+        completions: &Url,
+        managed: Option<ManagedFast>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::build(completions, managed, Duration::from_secs(60))
+    }
+
+    fn build(
+        completions: &Url,
+        managed: Option<ManagedFast>,
+        deadline: Duration,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let completions = loopback_url(completions.as_str())?;
+        if managed
+            .as_ref()
+            .is_some_and(|config| config.url() != completions)
+        {
+            return Err(std::io::Error::other("managed fast endpoint mismatch").into());
+        }
         let mut health = completions.clone();
         health.set_path("/health");
         let client = Client::builder()
@@ -64,17 +90,46 @@ impl FastWorker {
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .connect_timeout(Duration::from_secs(1))
-            .timeout(Duration::from_secs(60))
+            .timeout(deadline)
             .build()?;
         Ok(Self {
             client,
             completions,
             health,
             lane: Semaphore::new(1),
+            managed: managed.map(Supervisor::new),
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(config: ManagedFast, startup: Duration, inference: Duration) -> Self {
+        let mut worker = Self::build(&config.url(), Some(config), inference).unwrap();
+        worker.managed.as_mut().unwrap().startup = startup;
+        worker
+    }
+
+    pub(crate) async fn start(&self) {
+        if let Some(managed) = &self.managed
+            && let Ok(_permit) = self.lane.try_acquire()
+        {
+            managed.ensure(self).await;
+        }
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        if let Some(managed) = &self.managed {
+            managed.shutdown().await;
+        }
+    }
+
     pub async fn healthy(&self) -> bool {
+        match &self.managed {
+            Some(managed) => managed.healthy(self).await,
+            None => self.probe().await,
+        }
+    }
+
+    pub(crate) async fn probe(&self) -> bool {
         self.client
             .get(self.health.clone())
             .timeout(Duration::from_secs(1))
@@ -88,6 +143,40 @@ impl FastWorker {
         request: GenerationRequest<'_>,
     ) -> Result<GenerationResult, GenerationError> {
         let _permit = self.lane.try_acquire().map_err(|_| GenerationError::Busy)?;
+        let Some(managed) = &self.managed else {
+            return self.infer(request).await;
+        };
+        tokio::select! {
+            biased;
+            () = managed.stopped() => Err(GenerationError::Unavailable),
+            result = self.generate_managed(managed, request) => result,
+        }
+    }
+
+    async fn generate_managed(
+        &self,
+        managed: &Supervisor,
+        request: GenerationRequest<'_>,
+    ) -> Result<GenerationResult, GenerationError> {
+        if !managed.ensure(self).await {
+            return Err(GenerationError::Unavailable);
+        }
+        match self.infer(request).await {
+            Err(error) if managed.recover(self, &error, true).await => {
+                let retry = self.infer(request).await;
+                if let Err(error) = &retry {
+                    managed.recover(self, error, false).await;
+                }
+                retry
+            }
+            result => result,
+        }
+    }
+
+    pub(crate) async fn infer(
+        &self,
+        request: GenerationRequest<'_>,
+    ) -> Result<GenerationResult, GenerationError> {
         let bytes = read_reply(
             self.client
                 .post(self.completions.clone())

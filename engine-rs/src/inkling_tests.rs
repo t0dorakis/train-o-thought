@@ -88,6 +88,7 @@ async fn http_slow_and_metaphors_route_to_inkling_and_disabled_metaphors_are_emp
                 .unwrap(),
             fast_model: "base-fixture".into(),
             fast_model_dir: None,
+            managed_fast: None,
             words: None,
             event_log: home.path().join("events.jsonl"),
             slow_model_dir: enabled.then(|| home.path().join("unused-model-path")),
