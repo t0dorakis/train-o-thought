@@ -2,13 +2,23 @@
 
 Train of Thought is a personal writing app for the Mac. It suggests the next words as you type, in your own style. A local model makes every suggestion. Your text never leaves your Mac.
 
-Status: draft. Nothing is built yet. The docs below describe what we plan to build and why.
+Status: first working version.
+
+## Run it
+
+```sh
+engine/run.sh                                    # models + engine on 127.0.0.1:8765
+app/target/release/train-o-thought notes.md      # the editor
+```
+
+Put a few of your own texts as `.md` or `.txt` files into `~/Documents/Train of Thought/samples/`. The engine uses them to match your voice.
 
 ## Read next
 
 - [PRODUCT.md](PRODUCT.md): who it is for and what it must do.
 - [VISION.md](VISION.md): where it is heading.
-- [ARCHITECTURE.md](ARCHITECTURE.md): how we plan to build it, and the first experiments.
+- [DESIGN.md](DESIGN.md): how it looks.
+- [ARCHITECTURE.md](ARCHITECTURE.md): how it works and what we measured.
 
 ## Name
 
