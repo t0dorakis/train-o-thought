@@ -6,10 +6,18 @@ pub struct Engine {
     base: String,
     agent: ureq::Agent,
 }
+#[derive(serde::Deserialize)]
+pub struct Models {
+    pub models: Vec<String>,
+    pub fast: String,
+    pub slow: String,
+}
+
 #[derive(Debug)]
 pub struct Offer {
     pub text: String,
     pub used: usize,
+    pub ms: u64,
     pub model: String,
     pub tier: &'static str,
 }
@@ -56,8 +64,23 @@ impl Engine {
             text: body["suggestion"].as_str()?.into(),
             model: body["model"].as_str()?.into(),
             used: 0,
+            ms: body["ms"].as_u64()?,
             tier,
         })
+    }
+    pub fn models(&self, switch: Option<(&str, String)>) -> Option<Models> {
+        let url = format!("{}/models", self.base);
+        let mut response = match switch {
+            None => self.agent.get(url).call(),
+            Some((tier, id)) => self.agent.post(url).send_json(json!({(tier): id})),
+        }
+        .ok()?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(1024 * 1024)
+            .read_json()
+            .ok()
     }
     pub fn feedback(&self, offer: Offer, accepted: bool) {
         let this = self.clone();
