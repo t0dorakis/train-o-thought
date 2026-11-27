@@ -16,7 +16,10 @@ The app only talks to the engine over HTTP on loopback. Default URL: `http://127
 - `POST /suggest` with JSON `{"text": "<document text before the caret>", "tier": "fast" | "slow"}` returns `{"suggestion": "<text to insert after the caret>", "model": "<id>", "ms": <int>}`. An empty suggestion means "show nothing".
 - `POST /feedback` with JSON `{"suggestion": "...", "accepted": true|false, "tier": "...", "model": "..."}` returns 204. The app sends it when a suggestion is accepted or dismissed.
 
-The app never builds prompts and never knows model names. Change this contract only on purpose, in both sides and this file in the same commit.
+- `GET /models` returns `{"models": ["<id>", ...], "fast": "<id>", "slow": "<id>"}`: every model the engine can use, and the one each tier uses now.
+- `POST /models` with JSON `{"fast": "<id>"}`, `{"slow": "<id>"}` or both sets the model for a tier and returns the same shape as `GET /models`. Unknown ids return 400. Switching can take a few seconds the first time a model loads.
+
+The app never builds prompts. It shows model ids only in the debug panel and treats them as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
 
 ## Rune rules
 

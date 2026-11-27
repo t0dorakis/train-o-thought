@@ -12,7 +12,7 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 
 1. **Only the text.** The app draws no text of its own. Everything visible is writing or a suggestion. Feedback uses form and colour, never words.
 2. **One typeface.** Geist Mono, from the Geist family by Vercel (v1.9.2, SIL Open Font License). The app ships the font in `design/fonts/`. It never falls back to a system font.
-3. **One accent.** Swiss red marks the caret and nothing else.
+3. **No accent colour.** Everything is black, white and grey. The caret is white.
 4. **Dark only.** The app has no light mode.
 5. **No ornament.** It uses no borders, shadows, gradients, blur, rounded panels or icons inside the window.
 
@@ -21,10 +21,9 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 | Role | Value | Use |
 |---|---|---|
 | Ground | `#000000` | Window background, edge to edge |
-| Ink | `#E6E6E6` | Your text. It is not pure white, so glare stays low on black. |
+| Ink | `#E6E6E6` | Your text and the caret. It is not pure white, so glare stays low on black. |
 | Ghost | `#5C5C5C` | Suggested text after the caret |
 | Quiet | `#2A2A2A` | Selection background |
-| Signal | `#FF3B1F` | Caret only |
 
 ## Typography
 
@@ -47,14 +46,23 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 
 ## Caret and suggestions
 
-- **Caret:** a red bar, 2 px wide and the full line height. It blinks slowly (1 s period) while idle and stays solid while you type.
+- **Caret:** an Ink bar, 2 px wide and the full line height. It blinks slowly (1 s period) while idle and stays solid while you type.
 - **Fast suggestion:** grey Ghost text continues directly after the caret on the same line, in the same face and size. It appears with no animation. Tab accepts it. Esc or any other key clears it.
-- **Slow suggestion (Cmd+Enter):** while the model thinks, the caret turns from a bar into a red block (one character wide) and breathes slowly. When the suggestion arrives, it appears as Ghost text and the caret returns to a bar.
+- **Slow suggestion (Cmd+Enter):** while the model thinks, the caret turns from a bar into an Ink block (one character wide) and breathes slowly. When the suggestion arrives, it appears as Ghost text and the caret returns to a bar.
 - **Accepted text** turns into Ink at once. Nothing marks which words came from a model.
 
 ## App icon
 
-A black macOS squircle holds a single white pen line. The line starts calm on the left, tangles into a run of uneven loops, then runs out straight to the right and ends in the red caret. This is the train of thought: messy in the middle, clear at the end. Draft: `design/icon.svg`.
+A black macOS squircle holds a single white pen line. The line starts calm on the left, tangles into a run of uneven loops, then runs out straight to the right and ends in a white caret. This is the train of thought: messy in the middle, clear at the end. Draft: `design/icon.svg`.
+
+## Debug panel
+
+A developer tool, hidden by default. Cmd+D shows and hides it. It is the only place where the app draws its own text.
+
+- It sits in the bottom-left corner, aligned to the text column's left edge, 32 px above the window bottom.
+- Geist Mono 12 px on 20 px leading. Labels and unselected models in Ghost grey, the selected model in Ink. No background, no border.
+- Two rows: `fast` and `slow`, each followed by every model id the engine offers. Clicking an id selects it for that tier.
+- A third row shows the last suggestion: tier, model and time in ms.
 
 ## Not in this design
 
