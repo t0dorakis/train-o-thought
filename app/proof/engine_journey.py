@@ -72,26 +72,28 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('mode', choices=['fake', 'small', 'full'])
     ap.add_argument('--models-dir', type=Path)
-    ap.add_argument('--app', type=Path, default=APP, help='Rune editor binary (defaults to this worktree release build)')
     ap.add_argument('--owner-window', action='store_true')
+    ap.add_argument('--private', action='store_true', help='run the full journey on :8804 instead of :8765')
     opt = ap.parse_args()
     if opt.mode == 'full' and not opt.owner_window:
-        ap.error('full mode requires the owner window')
+        ap.error('full mode requires explicit approval for the model memory')
+    if opt.private and opt.mode != 'full':
+        ap.error('--private is only needed in full mode')
     # Full mode uses the owner-granted window in place of the shared extra-model slot.
     with model_slot(opt.mode == 'small'):
         prove(opt)
 
 
 def prove(opt):
-    port = 8765 if opt.mode == 'full' else 8804
+    port = 8765 if opt.mode == 'full' and not opt.private else 8804
     assert_free(port)
-    proof = ROOT / '.mephisto-proof' / opt.mode
+    proof = ROOT / '.mephisto-proof' / ('full-private' if opt.private else opt.mode)
     proof.mkdir(parents=True, exist_ok=True)
     url = f'http://127.0.0.1:{port}'
     env = {k: v for k, v in os.environ.items() if not k.startswith('TOT_')}
     env.update(TOT_ENGINE_URL=url, TOT_HOME=str(proof / 'home'), TOT_VOICE='none')
     # Full mode exercises the launcher defaults. The one-model check disables words.
-    if opt.mode != 'full':
+    if port != 8765:
         env['TOT_ENGINE_PORT'] = str(port)
     if opt.mode == 'small':
         env['TOT_WORDS_PYTHON'] = ''
@@ -160,7 +162,7 @@ def prove(opt):
         draft.write_text(SENTENCE)
         script.write_text(json.dumps({'events': events}, indent=2))
         with (proof / f'{name}.rune.log').open('w') as log:
-            subprocess.run([opt.app.resolve(strict=True), draft, '--realtime', '--script', script, '--at', str(at),
+            subprocess.run([APP, draft, '--realtime', '--script', script, '--at', str(at),
                             '--tree', tree, '--snap', snap, '--scale', '1',
                             *(['--video', proof / f'{name}.mp4', '--duration', str(at), '--fps', '24'] if video else [])],
                            env=env, stdout=log, stderr=log, check=True, timeout=at + 30)
@@ -177,8 +179,9 @@ def prove(opt):
                 ['generated'], ['generated', 'displayed'], ['generated', 'displayed', 'feedback'],
             ), linked
         for outcome, model, voice in expected:
-            feedback = next(row for row in rows if row['kind'] == 'feedback' and
-                            (row['outcome'], row['model']) == (outcome, model))
+            feedback = next((row for row in rows if row['kind'] == 'feedback' and
+                             (row['outcome'], row['model']) == (outcome, model)), None)
+            assert feedback is not None, f'missing {outcome} feedback for {model}; see {events_log}'
             linked = by_id[feedback['id']]
             assert linked[0]['voice'] == voice and linked[0]['tier'] == 'fast', linked
             assert linked[0]['suggestion'] == feedback['suggestion'], linked
@@ -214,7 +217,7 @@ def prove(opt):
         events = json.loads(Path(__file__).with_name('engine-journey.json').read_text())['events']
         written, nodes = replay('journey', 16, events, video=True)
         replacement = alternatives['alternatives'][0]['word']
-        assert written.startswith(f'We were {replacement} '), (replacement, written)
+        assert written.startswith(f'We were {replacement} ') and written.endswith(' a moment later'), written
         assert nodes['voice-1']['color'] == '#e6e6e6ff' and nodes['fast-1']['color'] == '#e6e6e6ff'
         assert any(k and k.startswith('surprise-') for k in nodes), 'no Cmd+P scores'
         rows = lifecycle([('tab', BASE, 'none'), ('escape', OTHER, 'ferry')])
