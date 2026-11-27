@@ -14,6 +14,7 @@ import json
 import os
 import re
 import threading
+import subprocess
 import time
 import uuid
 import urllib.request
@@ -148,10 +149,20 @@ def mlx_lm_suggest(path: str | None, text: str, tier: str) -> str:
            "stop": ["\n"] if tier == "fast" else ["\n\n"], "logprobs": True, "top_logprobs": 2}
     if path:
         req["model"] = path
+    if not prompt.strip():
+        return ""
     body = json.dumps(req).encode()
-    r = urllib.request.Request(FAST_URL, body, {"Content-Type": "application/json"})
-    with urllib.request.urlopen(r, timeout=60) as resp:
-        j = json.load(resp)
+    j = None
+    for attempt in range(2):
+        try:
+            r = urllib.request.Request(FAST_URL, body, {"Content-Type": "application/json"})
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                j = json.load(resp)
+            break
+        except Exception as e:
+            if attempt == 0 and FAST_SERVER.restart_if_broken(e):
+                continue
+            raise
     raw = j["choices"][0]["text"]
     LAST_CONF.clear()
     LAST_CONF.update(confidence(j))
@@ -269,6 +280,57 @@ def metaphors(before: str, word: str, after: str) -> list[str]:
     return [l for l in lines if l and len(l.split()) <= 6][:3]
 
 
+class FastServer:
+    """Runs mlx_lm.server and restarts it when its generation thread dies (it then answers 404 forever)."""
+
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+
+    def start(self, model_dir: str):
+        self.model_dir = model_dir
+        self.proc = subprocess.Popen(
+            ["uv", "run", "mlx_lm.server", "--model", model_dir, "--host", "127.0.0.1", "--port", "8081",
+             "--prompt-cache-size", "4"],
+            cwd=Path(__file__).parent,
+        )
+        for _ in range(240):
+            try:
+                urllib.request.urlopen("http://127.0.0.1:8081/health", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.5)
+        try:  # warm up
+            urllib.request.urlopen(urllib.request.Request(FAST_URL, json.dumps({"prompt": "Hello", "max_tokens": 1}).encode(),
+                                                          {"Content-Type": "application/json"}), timeout=60).read()
+        except Exception:
+            pass
+
+    def healthy(self) -> bool:
+        try:
+            urllib.request.urlopen("http://127.0.0.1:8081/health", timeout=1)
+            return True
+        except Exception:
+            return False
+
+    def restart_if_broken(self, err: Exception) -> bool:
+        with self.lock:
+            if self.healthy():
+                return False
+            log_event({"kind": "restart", "what": "mlx_lm.server", "error": repr(err)})
+            if self.proc:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(10)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+            self.start(self.model_dir)
+            return True
+
+
+FAST_SERVER = FastServer()
+
+
 class Handler(BaseHTTPRequestHandler):
     def _json(self, code: int, payload=None):
         data = b"" if payload is None else json.dumps(payload, ensure_ascii=False).encode()
@@ -355,6 +417,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    FAST_SERVER.start(os.environ.get("TOT_FAST_MODEL_DIR", str(MODELS_DIR / FAST_MODEL)))
+    import atexit
+
+    atexit.register(lambda: FAST_SERVER.proc and FAST_SERVER.proc.terminate())
     SLOW = on_mlx(Slow, SLOW_MODEL_PATH) if SLOW_MODEL_PATH else None
     from words import Words
     WORDS_ID = os.environ.get("TOT_WORDS_MODEL", "gemma-4-E2B-4bit")
