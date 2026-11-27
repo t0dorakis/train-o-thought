@@ -120,6 +120,11 @@ impl State {
         self.words.scores.clear();
         self.words.due = self.words.surprise.then_some(now + 0.6);
     }
+    pub fn over_word(&self, x: f32, y: f32) -> bool {
+        self.words
+            .hover
+            .is_some_and(|[a, b, w, h]| x >= a && x < a + w && y >= b && y < b + h)
+    }
     fn open_word(&mut self, id: &str, tx: &mut Tx) {
         let Some((a, b)) = id
             .split_once(':')
@@ -131,7 +136,8 @@ impl State {
         if self.edit.anchor != self.edit.focus {
             return;
         }
-        self.clear(false);
+        self.finish_word_press(Outcome::Superseded);
+        self.clear(Outcome::Superseded, Some(tx.clock()));
         self.close_words();
         let t = &self.edit.text;
         let Some(word) = t.get(a..b) else { return };
