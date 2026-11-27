@@ -3,7 +3,9 @@ mod engine;
 mod markdown;
 mod storage;
 
-use engine::{Engine, Offer};
+use engine::{Engine, Models, Offer};
+use std::collections::VecDeque;
+type Switch = Option<(&'static str, String)>;
 use rune::{
     App, AppSpec, Color, Cx, El, Key, KeyEvent, Latest, ScrollSpec, Span, TextEdit, TextStyle,
     Titlebar, Tx, col, el, text, text_input,
@@ -37,6 +39,12 @@ struct State {
     saver: storage::Saver,
     engine: Option<Engine>,
     fake: Option<String>,
+    debug: bool,
+    models: Option<Models>,
+    model_reply: Latest<Option<Models>>,
+    model_queue: VecDeque<Switch>,
+    model_busy: bool,
+    last: String,
     phase: Phase,
     latest: Latest<Option<Offer>>,
     selection: (usize, usize),
@@ -56,7 +64,17 @@ impl State {
             edit: TextEdit::new(draft),
             saver: storage::Saver::new(path),
             engine: fake.is_none().then(Engine::new).flatten(),
+            models: fake.as_ref().map(|_| Models {
+                models: vec!["fake-a".into(), "fake-b".into()],
+                fast: "fake-a".into(),
+                slow: "fake-a".into(),
+            }),
             fake,
+            debug: false,
+            model_reply: Latest::default(),
+            model_queue: VecDeque::new(),
+            model_busy: false,
+            last: String::new(),
             phase: Phase::Idle,
             latest: Latest::default(),
             selection: (n, n),
@@ -124,11 +142,19 @@ impl State {
             return;
         }
         if let Some(fake) = &self.fake {
+            let models = self.models.as_ref().unwrap();
+            let model = if tier == "fast" {
+                &models.fast
+            } else {
+                &models.slow
+            };
+            self.last = format!("{tier}  {model}  0 ms");
             if !fake.is_empty() {
                 self.phase = Phase::Showing(Offer {
                     text: fake.clone(),
                     used: 0,
-                    model: String::new(),
+                    model: model.clone(),
+                    ms: 0,
                     tier,
                 });
             }
@@ -140,9 +166,40 @@ impl State {
             );
         }
     }
+    // Serialize mutations so two rapid clicks cannot reach the engine out of order.
+    // Only publish the newest response, including a fresh GET on reopen.
+    fn request_models(&mut self, switch: Switch) {
+        if self.fake.is_some() {
+            if let Some((tier, id)) = switch {
+                let m = self.models.as_mut().unwrap();
+                if tier == "fast" {
+                    m.fast = id
+                } else {
+                    m.slow = id
+                }
+            }
+        } else if self.model_busy {
+            self.model_queue.push_back(switch);
+        } else if let Some(engine) = self.engine.clone() {
+            self.model_busy = true;
+            self.model_reply
+                .request(switch, move |switch| engine.models(switch));
+        }
+    }
     fn key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         if self.edit.is_composing() {
             return false;
+        }
+        if k.is_command('d') && !k.mods.shift && !k.mods.alt && !k.mods.ctrl {
+            self.debug = !self.debug;
+            if self.debug {
+                if self.fake.is_none() {
+                    self.models = None;
+                }
+                self.request_models(None);
+            }
+            tx.instant();
+            return true;
         }
         match k.key {
             Key::Enter if k.mods.cmd => {
@@ -179,9 +236,21 @@ impl State {
             }
         }
         if let Some(reply) = self.latest.take() {
+            if let Some(o) = &reply {
+                self.last = format!("{}  {}  {} ms", o.tier, o.model, o.ms);
+            }
             self.phase = reply
                 .filter(|o| !o.text.is_empty() && self.eligible())
                 .map_or(Phase::Idle, Phase::Showing);
+            changed = true;
+        }
+        if let Some(reply) = self.model_reply.take() {
+            self.model_busy = false;
+            if let Some(next) = self.model_queue.pop_front() {
+                self.request_models(next);
+            } else {
+                self.models = reply;
+            }
             changed = true;
         }
         let age = (now - self.active_at).max(0.);
@@ -296,7 +365,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(
             el().key("caret")
                 .size(size, LINE)
-                .fill(ink("#FF3B1F").alpha(s.caret_alpha))
+                .fill(ink("#E6E6E6").alpha(s.caret_alpha))
                 .absolute(x, top)
                 .on_layout_tx(move |s: &mut State, _, tx| {
                     if s.follow_caret && (top > h / 3. - LINE + 1. || top < 32.) {
@@ -308,6 +377,43 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }
                 }),
         );
+    }
+    if s.debug {
+        let label = |value: &str, selected| {
+            text(value.to_owned())
+                .font(TextStyle::new(12., 400.).mono().lh(20.))
+                .color(ink(if selected { "#E6E6E6" } else { "#5C5C5C" }))
+        };
+        if let Some(m) = &s.models {
+            let mut panel = col().key("debug").absolute(left, h - 92.);
+            for (tier, current) in [("fast", &m.fast), ("slow", &m.slow)] {
+                let mut row = rune::row().gap(12.).h(20.).child(label(tier, false));
+                for (i, id) in m.models.iter().enumerate() {
+                    let choice = id.clone();
+                    row = row.child(
+                        label(id, current == id)
+                            .key(format!("{tier}-{i}"))
+                            .on_press_tx(move |s: &mut State, tx| {
+                                s.request_models(Some((tier, choice.clone())));
+                                tx.focus("editor", false);
+                                tx.instant();
+                            }),
+                    );
+                }
+                panel = panel.child(row);
+            }
+            root = root.child(
+                panel.child(
+                    rune::row()
+                        .gap(12.)
+                        .h(20.)
+                        .child(label("last", false))
+                        .child(label(&s.last, false).key("last-response")),
+                ),
+            );
+        } else if !s.model_busy {
+            root = root.child(label("engine offline", false).absolute(left, h - 52.));
+        }
     }
     root.child(
         el().key("titlebar")
@@ -344,7 +450,10 @@ fn main() {
     App::new(AppSpec {
         fonts: FONTS,
         families: ("Geist Mono", "Geist Mono"),
-        setup: Some(|s: &mut State, w| s.latest.set_waker(w)),
+        setup: Some(|s: &mut State, w| {
+            s.model_reply.set_waker(w.clone());
+            s.latest.set_waker(w);
+        }),
         poll: Some(State::poll),
         ..AppSpec::new("Train of Thought", (1080., 720.), init, view)
     })
