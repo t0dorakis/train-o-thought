@@ -78,8 +78,25 @@ async fn cancellation_does_not_release_lane_or_leave_stale_reply() {
 async fn http_slow_and_metaphors_route_to_inkling_and_disabled_metaphors_are_empty() {
     for enabled in [true, false] {
         let home = tempfile::tempdir().unwrap();
-        let mut config = Config::from_env().unwrap();
-        config.event_log = home.path().join("events.jsonl");
+        // Keep this fixture entirely independent of the live engine and its settings.
+        let closed = tokio::net::TcpSocket::new_v4().unwrap();
+        closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let config = Config {
+            listen: "127.0.0.1:0".parse().unwrap(),
+            fast_url: format!("http://{}/v1/completions", closed.local_addr().unwrap())
+                .parse()
+                .unwrap(),
+            fast_model: "base-fixture".into(),
+            fast_model_dir: None,
+            words: None,
+            event_log: home.path().join("events.jsonl"),
+            slow_model_dir: enabled.then(|| home.path().join("unused-model-path")),
+            inkling_python: "python3".into(),
+            models_dir: home.path().join("models"),
+            samples_dir: home.path().join("samples"),
+            sample_chars: 12000,
+            voice: None,
+        };
         let mut state = State::new(config).unwrap();
         Arc::get_mut(&mut state.0).unwrap().inkling = enabled.then(fixture);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

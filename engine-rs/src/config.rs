@@ -15,6 +15,10 @@ pub struct Config {
     pub event_log: PathBuf,
     pub slow_model_dir: Option<PathBuf>,
     pub inkling_python: PathBuf,
+    pub models_dir: PathBuf,
+    pub samples_dir: PathBuf,
+    pub sample_chars: usize,
+    pub voice: Option<String>,
 }
 
 impl Config {
@@ -54,27 +58,43 @@ impl Config {
             || Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/.venv/bin/python"),
             PathBuf::from,
         );
+        let home = engine_home()?;
+        let samples_dir =
+            env::var_os("TOT_SAMPLES").map_or_else(|| home.join("samples"), PathBuf::from);
+        let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"),
+            PathBuf::from,
+        );
+        let sample_chars = var("TOT_SAMPLE_CHARS", "12000")?.parse()?;
+        let voice = var("TOT_VOICE", "")?;
         Ok(Self {
             listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
             fast_url,
             fast_model,
             fast_model_dir,
             words: crate::words::WordsConfig::from_env()?,
-            event_log: event_log_path()?,
             slow_model_dir,
             inkling_python,
+            event_log: home.join(".train-o-thought/events.jsonl"),
+            models_dir,
+            samples_dir,
+            sample_chars,
+            voice: (!voice.is_empty()).then_some(voice),
         })
     }
 }
 
 pub(crate) fn event_log_path() -> io::Result<PathBuf> {
-    let home = match env::var_os("TOT_HOME") {
-        Some(path) => PathBuf::from(path),
-        None => env::home_dir()
+    Ok(engine_home()?.join(".train-o-thought/events.jsonl"))
+}
+
+fn engine_home() -> io::Result<PathBuf> {
+    match env::var_os("TOT_HOME") {
+        Some(path) => Ok(PathBuf::from(path)),
+        None => Ok(env::home_dir()
             .ok_or_else(|| io::Error::other("cannot determine home directory; set TOT_HOME"))?
-            .join("Documents/Train of Thought"),
-    };
-    Ok(home.join(".train-o-thought/events.jsonl"))
+            .join("Documents/Train of Thought")),
+    }
 }
 
 fn var(name: &str, default: &str) -> Result<String, env::VarError> {

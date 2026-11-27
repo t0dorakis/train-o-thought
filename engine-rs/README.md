@@ -1,4 +1,4 @@
-# Rust engine: slice A
+# Rust engine
 
 The Python engine remains the default launcher (`engine/run.sh`). This binary is a separate
 Cargo root with no Rune or MLX dependency. It borrows an already running stock
@@ -20,30 +20,33 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 # Point the editor at http://127.0.0.1:8798 with TOT_ENGINE_URL.
 ```
 
-`GET /health` returns `{"ok":true}` (200) if the worker's health endpoint returns
-2xx, otherwise `{"ok":false}` (503). This is worker readiness, not a claim that all
-engine routes are implemented. `POST /suggest` has the existing app response
-fields; failures return empty suggestion/model and zero ms with a new ID. Blank
-successful generations keep the configured model ID. Without a configured Inkling worker,
-slow requests give no offer and `/metaphors` returns an empty list. See below for the word routes.
+`GET /health` returns the full `/models` state plus `"ok":true` (200) if the base
+worker's health endpoint returns 2xx, otherwise `"ok":false` (503). The model menu
+remains available even when the worker is offline. Both tiers can select any
+advertised model and keep separate budgets (12/48 tokens, one/two sentences).
+`POST /suggest` failures return empty suggestion/model and zero ms with a new ID.
+Blank successful generations keep the selected model ID.
+
+`GET /models` lists models and voices along with the current selections. A single
+`POST /models` can update `fast`, `slow`, and `voice`; an invalid mixed update
+returns 400 with the unchanged selections. Choices take effect on the next
+request; an in-flight request keeps its original choices.
 
 ## Optional Inkling worker
 
 Set `TOT_SLOW_MODEL` to a local Inkling MLX directory containing `config.json`.
-The first slow or metaphor request starts one `engine/inkling_worker.py` child
-and loads the model. It uses the Python from `cd engine && uv sync --locked`
-(`engine/.venv/bin/python`), overridable via `TOT_INKLING_PYTHON`. Leave
-`TOT_SLOW_MODEL` unset to avoid loading an additional model. With Inkling configured,
-slow defaults to Inkling; explicitly setting `TOT_FAST_MODEL=inkling-2-mini-4bit`
-also sends fast requests to the same child, with the fast budget and shaping.
+If set, Inkling is advertised and is the default for the slow tier. Otherwise
+both tiers default to the configured base model. The first request selecting
+Inkling (in either tier) or asking for metaphors starts one `engine/inkling_worker.py`
+child. It uses the Python from `cd engine && uv sync --locked`
+(`engine/.venv/bin/python`), overridable via `TOT_INKLING_PYTHON`.
 
-The JSON Lines child loads and generates on the same thread and sends untrimmed text and
-its generated token count. Rust builds the raw open-turn prompts and strips Inkling's
-end marker before shaping. `/metaphors` always uses Inkling, not the tier's model.
-Slow suggestions and metaphors share one in-flight slot; if occupied, the next
-request returns an empty result. A bad frame, EOF or timeout retires the child;
-the next request can start a fresh one. Timeout limits are 120 s for readiness
-and 60 s per exchange. This does not change the fast worker's `/health` semantics.
+Rust builds the raw open-turn prompts and strips Inkling's end marker before
+shaping. `/metaphors` always uses Inkling, regardless of tier selection, and
+returns an empty list if disabled. The child loads and generates on the same
+thread; concurrent requests return empty rather than queue. A bad frame, EOF or
+timeout retires the child so the next request can start a fresh one. Limits are
+120 s for readiness and 60 s per exchange. `/health` probes only the base worker.
 
 ## Measurement
 
@@ -67,7 +70,16 @@ window, with a minimum of one character. It is not a count of edits.
   accepted; no proxies, redirects or automatic retries. `TOT_FAST_MODEL` is the
   app-facing ID (default `gemma-4-E2B-4bit`). `TOT_FAST_MODEL_DIR`, if set, must
   resolve to a local directory with `config.json`; otherwise omit `model` upstream
-  and use the worker default. Samples and other Python settings are deferred.
+  and use the worker default for that ID. Additional IDs are the immediate
+  subdirectories of `TOT_MODELS_DIR` (default: repo `models/`) with `config.json`,
+  discovered at startup. Restart to discover new model directories.
+- `TOT_SAMPLES` defaults to `samples/` under `TOT_HOME` (default:
+  `~/Documents/Train of Thought`). `TOT_VOICE` selects `none`, `default` (loose
+  `.md`/`.txt` files) or a named directory (read recursively). Without a setting,
+  the first non-`none` voice is used if available; an unknown startup voice falls
+  back to `none`. Voice listings and sample content are read on request. Samples
+  are newest first and capped at `TOT_SAMPLE_CHARS` Unicode scalars (default
+  12,000), excluding separators. Symlink entries are not read as samples.
 - `State::new(config)` builds the shared state and one reusable client;
   `router(state)` mounts the app-facing routes. Add routes through this router;
   snapshot model and voice choices before inference, never holding a state lock
@@ -77,16 +89,16 @@ window, with a minimum of one character. It is not a count of edits.
   not an app model ID. It returns `Result<GenerationResult, GenerationError>`:
   raw text, finish reason, completion token count and optional request-local
   MLX token logprobs. The first top-N entry's logprob is not necessarily that
-  of a sampled token. Use this result for shaping and future measurement, not
+  of a sampled token. Use this result for shaping and measurement, not
   shared mutable metadata. The adapter sends greedy non-streaming completions,
   bounds response size to 256 KiB and applies a 60 s request deadline. One
   inference is admitted at a time, with no queue; overlap falls back empty.
   Health is a separate probe with a 1 s deadline. D owns lifecycle and restart.
-- `prompt::base_prompt(samples, text)` takes an already joined sample block (empty
-  in A) and a 6,000-scalar document tail with trailing ASCII spaces/tabs removed.
-  `suggest.rs` sets the 12-token fast budget, newline stop and one-sentence shaping;
-  on a token cap it drops an incomplete final word when a whole word precedes it,
-  matching Python's heuristic rather than promising a linguistic parse.
+- `prompt::base_prompt(samples, text)` joins the sample block with a 6,000-scalar
+  document tail with trailing ASCII spaces/tabs removed. `suggest.rs` sets the
+  tier-specific stop (`\n` for fast, `\n\n` for slow) and sentence limit. On a token
+  cap it drops an incomplete final word when a whole word precedes it, matching
+  Python's heuristic rather than promising a linguistic parse.
 
 Tests use loopback fixtures, need no model, and run with `cargo test --locked`.
 

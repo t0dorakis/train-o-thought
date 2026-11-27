@@ -2,9 +2,11 @@ mod config;
 mod events;
 pub mod fast;
 mod inkling;
+mod models;
 pub mod prompt;
 pub mod stats;
 mod suggest;
+mod voice;
 mod words;
 
 use axum::{
@@ -24,7 +26,7 @@ pub use words::WordsConfig;
 pub struct State(Arc<Engine>);
 
 struct Engine {
-    config: Config,
+    models: models::Models,
     fast: fast::FastWorker,
     words: Option<words::WordsWorker>,
     events: events::EventLog,
@@ -34,6 +36,7 @@ struct Engine {
 impl State {
     pub fn new(mut config: Config) -> Result<Self, Box<dyn std::error::Error>> {
         let fast = fast::FastWorker::new(&config.fast_url)?;
+        let models = models::Models::new(&config)?;
         let words = config.words.take().map(words::WordsWorker::new);
         let events = events::EventLog::new(config.event_log.clone());
         let inkling = config
@@ -41,7 +44,7 @@ impl State {
             .as_deref()
             .map(|dir| inkling::Inkling::new(&config.inkling_python, dir));
         Ok(Self(Arc::new(Engine {
-            config,
+            models,
             fast,
             words,
             events,
@@ -70,6 +73,7 @@ pub fn router(state: State) -> Router {
         .route("/feedback", post(events::feedback))
         .route("/metaphors", post(inkling::metaphors))
         .route("/health", get(health))
+        .route("/models", get(models::get).post(models::post))
         .route("/alternatives", post(words::alternatives))
         .route("/surprise", post(words::surprise))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
@@ -79,6 +83,8 @@ pub fn router(state: State) -> Router {
 #[derive(Serialize)]
 struct Health {
     ok: bool,
+    #[serde(flatten)]
+    models: models::ModelState,
 }
 
 async fn health(
@@ -90,5 +96,6 @@ async fn health(
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    (status, Json(Health { ok }))
+    let models = state.0.models.status().await;
+    (status, Json(Health { ok, models }))
 }
