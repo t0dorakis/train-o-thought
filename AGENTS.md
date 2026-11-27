@@ -19,6 +19,10 @@ The app only talks to the engine over HTTP on loopback. Default URL: `http://127
 - `GET /models` returns `{"models": ["<id>", ...], "fast": "<id>", "slow": "<id>"}`: every model the engine can use, and the one each tier uses now.
 - `POST /models` with JSON `{"fast": "<id>"}`, `{"slow": "<id>"}` or both sets the model for a tier and returns the same shape as `GET /models`. Unknown ids return 400. Switching can take a few seconds the first time a model loads.
 
+- `POST /alternatives` with `{"before": "<text before the word>", "word": "<the word>", "after": "<text after it>"}` returns `{"alternatives": [{"word": "...", "p": 0.16}, ...], "p_original": 0.02, "model": "...", "ms": 300}`. Up to 8 words, most likely first. `p` is a probability between 0 and 1. Fast: about 150 to 400 ms.
+- `POST /metaphors` with the same body returns `{"metaphors": ["first light", ...], "model": "...", "ms": 3000}`. Up to 3 short figurative phrases from the slow model. Slow: 3 to 6 s.
+- `POST /surprise` with `{"text": "<whole document>"}` returns `{"words": [{"start": 4, "end": 9, "p": 0.0001}, ...], "model": "...", "ms": 80}`. `start` and `end` are UTF-8 byte offsets into the text sent. `p` is how likely the model found that word given everything before it. The first word has no entry.
+
 The app never builds prompts. It shows model ids only in the debug panel and treats them as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
 
 ## Rune rules

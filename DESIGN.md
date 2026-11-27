@@ -55,6 +55,19 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 
 A black macOS squircle holds a single white pen line. The line starts calm on the left, tangles into a run of uneven loops, then runs out straight to the right and ends in a white caret. This is the train of thought: messy in the middle, clear at the end. Draft: `design/icon.svg`.
 
+## Word choice
+
+- **Hover:** a word under the pointer gets a 1 px Ghost underline, 3 px below the baseline, exactly as wide as the word. No glow, no colour, no animation.
+- **Click a word:** a column of choices opens directly below the word, left-aligned with it. It has a black ground, so text underneath does not show through, and no border. It closes when you press Esc, click outside it, or type.
+- **Each choice** is set in body type (Geist Mono 17/28). Its probability sits at its top right as a small index in Geist Mono 9 px, Ghost grey, like a footnote mark: `waiting¹⁶%`. Use whole percent from 1% up and one decimal below (`.4%`). This small number is the brutalist detail. It is data, not decoration.
+- **Order:** the original word first, then the alternatives from most to least likely. Metaphors from the slow model arrive a few seconds later at the bottom, after one empty 28 px line. They carry a `~` index instead of a percentage, because they are invented, not predicted.
+- **Selected choice** in Ink, others in Ghost. Up and Down move the selection, and the word in the text changes live so you read it in its sentence. Enter or a click keeps it as one undo step. Esc puts the original back.
+- **While waiting** for the first list (about 0.2 to 0.4 s), the underline stays and nothing else is drawn.
+
+## Surprise view
+
+Cmd+P shows how expected each word was. Every word gets its probability as the same 9 px Ghost index at its top right. Words above 20% probability, the predictable ones, turn Ghost grey. Everything else stays Ink. The view refreshes about 0.6 s after typing stops. Cmd+P again hides it.
+
 ## Debug panel
 
 A developer tool, hidden by default. Cmd+D shows and hides it. It is the only place where the app draws its own text.
