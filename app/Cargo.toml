@@ -5,6 +5,13 @@ resolver = "3"
 name = "train-o-thought"
 version = "0.1.0"
 edition = "2024"
+publish = false
+
+[lints.clippy]
+dbg_macro = "warn"
+doc_markdown = "warn"
+manual_let_else = "warn"
+todo = "warn"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "048528dc35f0a7499887f334330fd9704cdd8e51", features = ["tooling"] }

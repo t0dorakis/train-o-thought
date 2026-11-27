@@ -36,6 +36,16 @@ The app never builds prompts. It shows model ids only in the debug panel and tre
 - Verify UI changes headlessly: `--snap` renders a PNG, `--tree` dumps the element tree, `--script` replays input. Keep proof artifacts under `app/proof/`.
 - Rune is pre-release. Read its source and examples before guessing an API. A local read-only checkout lives at `~/dev/_scratch/rune`.
 
+## Rust
+
+Run these before opening a PR, from `app/` (and `engine-rs/` once it exists). Use the crate's pinned Rust toolchain and install `rustfmt`, `clippy` and `cargo-deny` (CI uses cargo-deny 0.22.2).
+
+- `cargo fmt --check` checks standard formatting; `cargo fmt` fixes it.
+- `cargo clippy --locked --all-targets -- -D warnings` catches common mistakes, including in tests. The manifest opts into a few extra readability lints, not all of Clippy's pedantic group.
+- `cargo test --locked` runs the crate's tests. `--locked` makes builds use the committed dependency versions.
+- `cargo deny --config ../deny.toml --locked check` checks the dependency graph for advisories, licenses, bans and sources.
+- From `app/`, `cargo build --release --locked && python3 proof/check.py` replays the editor without models. It needs a Metal device even without a window; run it locally if hosted CI has no Metal device.
+
 ## Working rules
 
 - Smallest working version first. No speculative abstractions.
