@@ -53,7 +53,9 @@ The window shows only two things: your text and a suggestion. It shows no menus 
 
 ## App icon
 
-A black macOS squircle holds a single white pen line. The line starts calm on the left, tangles into a run of uneven loops, then runs out straight to the right and ends in a white caret. This is the train of thought: messy in the middle, clear at the end. Draft: `design/icon.svg`.
+The owner's pen sketch is the mark: a loose black line doubles back through uneven loops and trails off below. The grey paper was removed and Potrace smoothed the scan noise without redrawing the line. The trace sits centered on a white rounded square, inset 100 px on a transparent 1024 px canvas. The mark stays inside the 824 px macOS icon field with clear space on all sides.
+
+`design/icon.svg` is the source. Run `design/render-icon.sh` on macOS with ImageMagick to rebuild `design/AppIcon.icns` at all five Apple icon sizes (16, 32, 128, 256 and 512 pt at 1× and 2×). Run `scripts/bundle-app.sh` to build `dist/Train of Thought.app` with the checked-in icon. The bundle is for local use and does not include the suggestion engine.
 
 ## Word choice
 
