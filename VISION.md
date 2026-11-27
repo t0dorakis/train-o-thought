@@ -6,7 +6,7 @@ Status: draft for discussion.
 
 **Target shape.**
 
-1. **Tab completion for prose.** Programmers got fast, local tab completion years ago. Writers deserve the same. The app starts here, because my father has already shown that it works.
+1. **Tab completion for prose, at two speeds.** Programmers got fast, local tab completion years ago. Writers deserve the same. A small, fast model gives a few words on every pause. A larger model gives a longer suggestion when I ask for it. The app starts here, because my father has already shown that tab completion works.
 2. **A model that learns me.** The app starts with examples of my own text in the prompt. Later it may train a small personal layer on my writing. Each step must beat the one before in a blind test.
 3. **A mirror for my style.** The app shows me how I write: rhythm, word choice, and repeated habits. It describes and does not judge. I decide what to change.
 4. **Deliberate growth.** I can pick a goal, for example "shorter sentences" or "fewer filler words". The suggestions then lean toward that goal while they stay in my voice.

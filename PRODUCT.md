@@ -34,8 +34,15 @@ Status: draft for discussion.
 - Not a cloud product and not a team product.
 - Not a grammar checker. Other tools do that well.
 
+**Answers so far (2026-11-27).**
+
+- Language: mostly English, sometimes German. English quality comes first. German must still work.
+- My own writing: I have enough to learn from. I will collect it later.
+- Baseline: my father uses Cotypist. It runs Gemma 4 E2B or E4B locally and completes text in every app.
+- Two speeds: a fast model makes the instant Tab suggestions. A slower, better model writes a longer suggestion when I press a key.
+- Success bar: today I have no good tool for writing in my own voice. The app succeeds if I prefer writing with it over two things: writing alone, and letting a chat model generate the text.
+
 **Open questions.**
 
-- What do I write most: essays, fiction, notes, or work text? In which language: German, English, or both?
-- How much of my own writing exists to learn from, and where does it live?
-- What exactly does my father use today: which editor, which model, which setup? That is our proven baseline.
+- What do I write most: essays, fiction, notes, or work text?
+- Which key asks for the slower suggestion, and how long should that suggestion be?
