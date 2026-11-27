@@ -1,0 +1,93 @@
+use std::{env, io, net::SocketAddrV4, path::Path};
+use url::{Host, Url};
+
+/// Startup settings only. Requests never supply a worker URL or model path.
+pub struct Config {
+    pub listen: SocketAddrV4,
+    pub fast_url: Url,
+    pub fast_model: String,
+    pub fast_model_dir: Option<String>,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
+        let port = var("TOT_ENGINE_PORT", "8765")?.parse()?;
+        let fast_url = loopback_url(&var(
+            "TOT_FAST_URL",
+            "http://127.0.0.1:8081/v1/completions",
+        )?)?;
+        let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-4bit")?;
+        let dir = var("TOT_FAST_MODEL_DIR", "")?;
+        let fast_model_dir = if dir.is_empty() {
+            None
+        } else {
+            let local = Path::new(&dir).canonicalize()?;
+            if !local.join("config.json").is_file() {
+                return Err(io::Error::other("TOT_FAST_MODEL_DIR must contain config.json").into());
+            }
+            Some(
+                local
+                    .into_os_string()
+                    .into_string()
+                    .map_err(|_| io::Error::other("TOT_FAST_MODEL_DIR must be valid UTF-8"))?,
+            )
+        };
+        Ok(Self {
+            listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
+            fast_url,
+            fast_model,
+            fast_model_dir,
+        })
+    }
+}
+
+fn var(name: &str, default: &str) -> Result<String, env::VarError> {
+    match env::var(name) {
+        Err(env::VarError::NotPresent) => Ok(default.into()),
+        value => value,
+    }
+}
+
+pub(crate) fn loopback_url(value: &str) -> Result<Url, io::Error> {
+    let invalid = || io::Error::other("TOT_FAST_URL must be a loopback HTTP /v1/completions URL");
+    let url = Url::parse(value).map_err(|_| invalid())?;
+    let loopback = match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        _ => false,
+    };
+    if url.scheme() == "http"
+        && loopback
+        && url.path() == "/v1/completions"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+    {
+        Ok(url)
+    } else {
+        Err(invalid())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_literal_loopback_completions_urls() {
+        for host in ["127.0.0.1", "[::1]"] {
+            assert!(loopback_url(&format!("http://{host}:8798/v1/completions")).is_ok());
+        }
+        for url in [
+            "http://localhost/v1/completions",
+            "http://192.168.1.1/v1/completions",
+            "http://127.0.0.1@192.168.1.1/v1/completions",
+            "https://127.0.0.1/v1/completions",
+            "http://127.0.0.1/health",
+            "http://127.0.0.1/v1/completions?debug=1",
+        ] {
+            assert!(loopback_url(url).is_err());
+        }
+    }
+}

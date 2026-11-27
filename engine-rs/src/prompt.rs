@@ -1,0 +1,74 @@
+/// The separator is shared with voice assembly; shape also catches partial separators.
+pub const SEPARATOR: &str = "\n\n* * *\n\n";
+const DOC_CHARS: usize = 6000;
+
+pub fn base_prompt(samples: &str, text: &str) -> String {
+    let tail = doc_tail(text);
+    if samples.is_empty() {
+        tail.to_owned()
+    } else {
+        format!("{samples}{SEPARATOR}{tail}")
+    }
+}
+
+pub fn doc_tail(text: &str) -> &str {
+    let text = text.trim_end_matches([' ', '\t']);
+    let mut chars = text.char_indices().rev();
+    if let Some((start, _)) = chars.nth(DOC_CHARS - 1)
+        && start != 0
+    {
+        let tail = &text[start..];
+        return tail.split_once(' ').map_or(tail, |(_, rest)| rest);
+    }
+    text
+}
+
+// Python's str.strip / re \s include these four separators in addition to Unicode White_Space.
+pub(crate) fn is_space(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
+}
+
+/// Shape raw output as in the Python engine (not a linguistic sentence parser).
+pub fn shape(raw: &str, text: &str, max_sentences: usize, hit_limit: bool) -> String {
+    let stop = if max_sentences == 1 { "\n" } else { "\n\n" };
+    let line = raw.split_once(stop).map_or(raw, |(line, _)| line);
+    let line = line.replace('\n', " ");
+    let mut s = &line[..];
+    for (i, _) in line.match_indices('*') {
+        let mut after = line[i + 1..].chars();
+        let next = after.next();
+        if next == Some('*') || (next.is_some_and(is_space) && after.next() == Some('*')) {
+            // The separator regex also consumes at most one whitespace before the first asterisk.
+            let mut before = line[..i].char_indices().rev();
+            s = &line[..before
+                .next()
+                .filter(|&(_, c)| is_space(c))
+                .map_or(i, |(i, _)| i)];
+            break;
+        }
+    }
+    if hit_limit
+        && s.trim_matches(is_space).contains(' ')
+        && let Some((whole, _)) = s.trim_end_matches(is_space).rsplit_once(' ')
+    {
+        s = whole;
+    }
+    let mut ends = s
+        .match_indices(['.', '!', '?', '…'])
+        .filter_map(|(i, punct)| {
+            let after = &s[i + punct.len()..];
+            let after = after.trim_start_matches(['"', '\'', '”', '’', ')']);
+            match after.chars().next() {
+                None | Some('A'..='Z' | 'Ä' | 'Ö' | 'Ü') => Some(s.len() - after.len()),
+                Some(c) if is_space(c) => Some(s.len() - after.len()),
+                _ => None,
+            }
+        });
+    if let Some(end) = ends.nth(max_sentences.max(1) - 1) {
+        s = &s[..end];
+    }
+    if text.ends_with([' ', '\t', '\n']) {
+        s = s.trim_start_matches(is_space);
+    }
+    s.trim_end_matches(is_space).to_owned()
+}

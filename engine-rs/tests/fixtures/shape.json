@@ -1,0 +1,93 @@
+[
+  [
+    " am frühen Morgen. Danach",
+    "Dann ging es",
+    1,
+    true,
+    " am frühen Morgen."
+  ],
+  [
+    " Straße…”)Äpfel",
+    "Über die \t",
+    1,
+    false,
+    "Straße…”)"
+  ],
+  [
+    " it’s e.g. a test! More",
+    "Well",
+    1,
+    false,
+    " it’s e.g."
+  ],
+  [
+    " am See * * * more",
+    "Alle waren",
+    1,
+    false,
+    " am See"
+  ],
+  [
+    " am See * * more",
+    "Alle waren",
+    1,
+    false,
+    " am See"
+  ],
+  [
+    " am See** more",
+    "Alle waren",
+    1,
+    false,
+    " am See"
+  ],
+  [
+    " literal *asterisk",
+    "A",
+    1,
+    false,
+    " literal *asterisk"
+  ],
+  [
+    " right now incomple \t",
+    "A",
+    1,
+    true,
+    " right now"
+  ],
+  [
+    " fragment",
+    "A",
+    1,
+    true,
+    " fragment"
+  ],
+  [
+    " near\naway",
+    "A\n",
+    1,
+    false,
+    "near"
+  ],
+  [
+    " one.\nTwo lasts\n\nThree",
+    "A",
+    2,
+    false,
+    " one. Two lasts"
+  ],
+  [
+    " one.\nTwo ends! Three",
+    "A",
+    2,
+    false,
+    " one. Two ends!"
+  ],
+  [
+    " \t",
+    "A",
+    1,
+    false,
+    ""
+  ]
+]

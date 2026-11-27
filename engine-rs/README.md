@@ -1,0 +1,59 @@
+# Rust engine: slice A
+
+The Python engine remains the default launcher (`engine/run.sh`). This binary is a separate
+Cargo root with no Rune or MLX dependency. It borrows an already running stock
+`mlx_lm.server` (tested with 0.32.2) and never starts, restarts or stops it.
+
+## Run on a private port
+
+With an MLX environment already installed and a local model directory:
+
+```sh
+# Terminal 1: stock worker, with its default model and warm prefix cache.
+mlx_lm.server --host ::1 --port 8798 --model "$GEMMA_DIR" --prompt-cache-size 4
+
+# Terminal 2, in engine-rs/: both listeners use port 8798, on different loopback addresses.
+TOT_ENGINE_PORT=8798 TOT_FAST_URL='http://[::1]:8798/v1/completions' cargo run --release --locked
+curl -fsS http://127.0.0.1:8798/health
+curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
+  -d '{"text":"On the other side of the river, we could see","tier":"fast"}'
+# Point the editor at http://127.0.0.1:8798 with TOT_ENGINE_URL.
+```
+
+`GET /health` returns `{"ok":true}` (200) if the worker's health endpoint returns
+2xx, otherwise `{"ok":false}` (503). This is worker readiness, not a claim that all
+engine routes are implemented. `POST /suggest` has the existing app response
+fields; failures return empty suggestion/model and zero ms with a new ID. Blank
+successful generations keep the configured model ID. A slow request gives no
+offer. Models, voices, measurement and word routes are not yet wired.
+
+## Wiring for B–F
+
+- `Config::from_env()` reads typed settings at startup. `TOT_ENGINE_PORT` defaults to
+  8765 on IPv4 loopback; `TOT_FAST_URL` defaults to
+  `http://127.0.0.1:8081/v1/completions`. Only literal loopback HTTP endpoints are
+  accepted; no proxies, redirects or automatic retries. `TOT_FAST_MODEL` is the
+  app-facing ID (default `gemma-4-E2B-4bit`). `TOT_FAST_MODEL_DIR`, if set, must
+  resolve to a local directory with `config.json`; otherwise omit `model` upstream
+  and use the worker default. Samples and other Python settings are deferred.
+- `State::new(config)` builds the shared state and one reusable client;
+  `router(state)` mounts the app-facing routes. Add routes through this router;
+  snapshot model and voice choices before inference, never holding a state lock
+  across worker I/O. The HTTP request body limit is 8 MiB.
+- `fast::FastWorker::generate(GenerationRequest { prompt, model, max_tokens, stop })`
+  takes a ready-to-send raw prompt and an optional vetted local model path,
+  not an app model ID. It returns `Result<GenerationResult, GenerationError>`:
+  raw text, finish reason, completion token count and optional request-local
+  MLX token logprobs. The first top-N entry's logprob is not necessarily that
+  of a sampled token. Use this result for shaping and future measurement, not
+  shared mutable metadata. The adapter sends greedy non-streaming completions,
+  bounds response size to 256 KiB and applies a 60 s request deadline. One
+  inference is admitted at a time, with no queue; overlap falls back empty.
+  Health is a separate probe with a 1 s deadline. D owns lifecycle and restart.
+- `prompt::base_prompt(samples, text)` takes an already joined sample block (empty
+  in A) and a 6,000-scalar document tail with trailing ASCII spaces/tabs removed.
+  `suggest.rs` sets the 12-token fast budget, newline stop and one-sentence shaping;
+  on a token cap it drops an incomplete final word when a whole word precedes it,
+  matching Python's heuristic rather than promising a linguistic parse.
+
+Tests use loopback fixtures, need no model, and run with `cargo test --locked`.

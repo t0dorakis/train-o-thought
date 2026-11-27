@@ -1,0 +1,12 @@
+{
+  "choices": [
+    {
+      "text": " \t",
+      "finish_reason": "stop",
+      "logprobs": null
+    }
+  ],
+  "usage": {
+    "completion_tokens": 1
+  }
+}
