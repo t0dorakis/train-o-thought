@@ -25,7 +25,7 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 engine routes are implemented. `POST /suggest` has the existing app response
 fields; failures return empty suggestion/model and zero ms with a new ID. Blank
 successful generations keep the configured model ID. A slow request gives no
-offer. Models, voices, measurement and word routes are not yet wired.
+offer. See below for the word routes.
 
 ## Wiring for B–F
 
@@ -57,3 +57,21 @@ offer. Models, voices, measurement and word routes are not yet wired.
   matching Python's heuristic rather than promising a linguistic parse.
 
 Tests use loopback fixtures, need no model, and run with `cargo test --locked`.
+
+## Word tools
+
+Set `TOT_WORDS_PYTHON` to the engine uv environment's Python executable
+(e.g. `../engine/.venv/bin/python` from `engine-rs/`). The Rust engine starts
+`engine/words_worker.py` on first use and reuses that child. `TOT_WORDS_MODEL`
+selects the independent word model (default `gemma-4-E2B-4bit`) from
+`TOT_MODELS_DIR` (default `models/` beside the Cargo root). `TOT_WORDS_SCRIPT`
+can override the script for relocated installs. Without the opt-in executable,
+the routes return empty lists. Only one request uses this child at a time;
+overlapping requests fall back empty rather than queuing. Ctrl+C stops it.
+
+`/alternatives` uses the selected word and English/German language hints, not
+the surrounding sentence as generation context. `/surprise` scores only the last
+6,000 Unicode scalars, omits the document's first word and any clipped word,
+and reports byte ranges into the original document. The child handles only
+tokenization, token probability and KV caching. For the cache/offset fixtures:
+`cd engine && uv run --locked python -m unittest discover -s fixtures -p test_words_worker.py`.

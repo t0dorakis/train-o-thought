@@ -7,6 +7,7 @@ pub struct Config {
     pub fast_url: Url,
     pub fast_model: String,
     pub fast_model_dir: Option<String>,
+    pub words: Option<crate::words::WordsConfig>,
 }
 
 impl Config {
@@ -37,6 +38,7 @@ impl Config {
             fast_url,
             fast_model,
             fast_model_dir,
+            words: crate::words::WordsConfig::from_env()?,
         })
     }
 }

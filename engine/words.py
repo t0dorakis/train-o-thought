@@ -32,6 +32,16 @@ STOP = set("a an the of to in on at by for from with about around into onto over
 MAX_SURPRISE_CHARS = 6000
 
 
+def byte_spans(text, offsets, scores):
+    # The fast tokenizer returns Unicode character indices, not UTF-8 offsets.
+    byte_at = [0]
+    for char in text:
+        byte_at.append(byte_at[-1] + len(char.encode("utf-8")))
+    return [(byte_at[s], byte_at[e], lp)
+            for (s, e), lp in zip(offsets, scores, strict=True)
+            if 0 <= s < e < len(byte_at)]
+
+
 class Words:
     def __init__(self, path: str, lock: threading.Lock):
         self.model, self.tok = load(path)
@@ -43,11 +53,21 @@ class Words:
         self.vocab = vocab
         self.lm = self.model.language_model if hasattr(self.model, "language_model") else self.model
         self.heads = {}
-        for lang, head in (("en", HEAD_EN), ("de", HEAD_DE)):
-            ids = self.tok.encode(head)
+    def _candidate_prompt(self, prefix: str, suffix: str):
+        full = self.tok.encode(prefix + suffix)
+        # Keep at most the two language heads. An exact token prefix, not a text
+        # prefix, is the condition for reuse. Never extend a cached KV in place.
+        if prefix not in self.heads:
+            ids = self.tok.encode(prefix)
             cache = make_prompt_cache(self.lm)
             mx.eval(self.lm(mx.array([ids]), cache=cache))
-            self.heads[lang] = (head, ids, cache)
+            if len(self.heads) == 2:
+                del self.heads[next(iter(self.heads))]
+            self.heads[prefix] = (ids, cache)
+        ids, cache = self.heads[prefix]
+        if len(full) <= len(ids) or full[:len(ids)] != ids:
+            return full, make_prompt_cache(self.lm)
+        return full[len(ids):], copy.deepcopy(cache)
 
     def language(self, before: str, word: str) -> str:
         if re.search(r"[äöüßÄÖÜ]", word):
@@ -59,14 +79,30 @@ class Words:
 
     def thesaurus(self, word: str, lang: str, k: int = 8, pool: int = 24) -> dict:
         """Word-based alternatives: what a thesaurus line for this word continues with. One cached prompt, ~80 ms."""
-        head, head_ids, head_cache = self.heads[lang]
-        full = self.tok.encode(head + word + ":")
-        cache = copy.deepcopy(head_cache)
-        if full[: len(head_ids)] != head_ids:  # tokenizer merged across the boundary: no cache reuse
-            cache = make_prompt_cache(self.lm)
-            rest = full
-        else:
-            rest = full[len(head_ids):]
+        rows = self.candidates(HEAD_DE if lang == "de" else HEAD_EN, word + ":", pool)
+        out, seen = [], {word.lower()}
+        stem = word.lower()[: max(4, len(word) - 3)]
+        for cand, l in rows:
+            cand = cand.strip()
+            if not WORD.fullmatch(cand) or cand.lower() in seen or cand.lower().startswith(stem):
+                continue
+            seen.add(cand.lower())
+            out.append((cand, l))
+        out.sort(key=lambda x: -x[1])
+        out = out[:k]
+        if not out:
+            return {"alternatives": [], "p_original": -1}
+        m = max(l for _, l in out)
+        z = sum(math.exp(l - m) for _, l in out)
+        alts = []
+        for cand, l in out:
+            if word[:1].isupper() and not cand[:1].isupper():
+                cand = cand[:1].upper() + cand[1:]
+            alts.append({"word": cand, "p": round(math.exp(l - m) / z, 4)})
+        return {"alternatives": alts, "p_original": -1}
+
+    def candidates(self, prefix: str, suffix: str, pool: int) -> list:
+        rest, cache = self._candidate_prompt(prefix, suffix)
         lp = self._lp(self.lm(mx.array([rest]), cache=cache)[0, -1])
         top = mx.argsort(-mx.where(self.word_start, lp, -mx.inf))[:pool].tolist()
         n = len(top)
@@ -91,26 +127,22 @@ class Words:
             if all(done):
                 break
             cur = mx.array(nxt)[:, None]
-        out, seen = [], {word.lower()}
-        stem = word.lower()[: max(4, len(word) - 3)]
-        for s, l in zip(seqs, score):
-            cand = self.hf.decode(s).strip()
-            if not WORD.fullmatch(cand) or cand.lower() in seen or cand.lower().startswith(stem):
-                continue
-            seen.add(cand.lower())
-            out.append((cand, l))
-        out.sort(key=lambda x: -x[1])
-        out = out[:k]
-        if not out:
-            return {"alternatives": [], "p_original": -1}
-        m = max(l for _, l in out)
-        z = sum(math.exp(l - m) for _, l in out)
-        alts = []
-        for cand, l in out:
-            if word[:1].isupper() and not cand[:1].isupper():
-                cand = cand[:1].upper() + cand[1:]
-            alts.append({"word": cand, "p": round(math.exp(l - m) / z, 4)})
-        return {"alternatives": alts, "p_original": -1}
+        return [(self.hf.decode(s), l) for s, l in zip(seqs, score)]
+
+    def score(self, text: str) -> list:
+        """Token spans in UTF-8 bytes, with each token scored by its predecessor."""
+        enc = self.hf(text, return_offsets_mapping=True, add_special_tokens=True)
+        ids = enc["input_ids"]
+        cache = make_prompt_cache(self.model)
+        scores = []
+        # Bound the logits buffer (Gemma has a large vocabulary); retain KV
+        # across chunks so a boundary does not change the conditioning context.
+        for i in range(0, len(ids) - 1, 256):
+            targets = ids[i + 1:i + 257]
+            logits = self.model(mx.array([ids[i:i + len(targets)]]), cache=cache)[0].astype(mx.float32)
+            selected = mx.take_along_axis(logits, mx.array(targets)[:, None], axis=-1)[:, 0]
+            scores.extend((selected - mx.logsumexp(logits, axis=-1)).tolist())
+        return byte_spans(text, enc["offset_mapping"][1:], scores)
 
     @staticmethod
     def _lp(x):

@@ -72,6 +72,7 @@ async fn engine(port: u16) -> Server {
             fast_url: worker_url(port),
             fast_model: "gemma-fixture".into(),
             fast_model_dir: None,
+            words: None,
         })
         .unwrap(),
     ))

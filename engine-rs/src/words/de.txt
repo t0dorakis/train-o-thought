@@ -1,0 +1,7 @@
+Synonymwörterbuch. Jede Zeile nennt ein deutsches Wort und deutsche Wörter in derselben grammatischen Form, die es ersetzen können.
+
+glücklich: froh, zufrieden, heiter, fröhlich, beglückt, selig, vergnügt, erfreut
+hielt: stoppte, stand, bremste, verharrte, wartete, parkte, ruhte, verweilte
+schnell: rasch, zügig, flink, eilig, hastig, fix, geschwind, prompt
+gesagt: erwähnt, erzählt, berichtet, geäußert, erklärt, betont, gemeint, behauptet
+Haus: Gebäude, Heim, Wohnung, Bau, Zuhause, Anwesen, Hütte, Villa

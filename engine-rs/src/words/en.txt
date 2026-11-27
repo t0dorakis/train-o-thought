@@ -1,0 +1,7 @@
+Thesaurus. Each line gives a word, then words in the SAME language and grammatical form that can replace it.
+
+happy: glad, pleased, delighted, cheerful, content, joyful, elated, thrilled
+stopped: halted, paused, stalled, ceased, waited, braked, rested, lingered
+quickly: swiftly, rapidly, briskly, hastily, promptly, speedily, hurriedly, fast
+said: mentioned, told, reported, remarked, explained, stressed, claimed, noted
+house: home, building, dwelling, residence, cottage, place, abode, villa
