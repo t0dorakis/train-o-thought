@@ -1,0 +1,73 @@
+name: Rust
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rust:
+    name: Rust checks (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust components
+        run: |
+          for crate in app engine-rs; do
+            if [[ -f "$crate/Cargo.toml" ]]; then
+              (cd "$crate" && rustup show && rustup component add rustfmt clippy)
+            fi
+          done
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app
+      - name: Install cargo-deny
+        run: |
+          archive=cargo-deny-0.22.2-aarch64-apple-darwin.tar.gz
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --remote-name \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.2/$archive"
+          echo "901e729e66a544985d85762b75d6e109e06a67372c8176a4faf7ef30ec2468cd  $archive" | shasum -a 256 -c -
+          tar xzf "$archive"
+          echo "$RUNNER_TEMP/${archive%.tar.gz}" >> "$GITHUB_PATH"
+      - name: Format, lint, test and check dependencies
+        run: |
+          for crate in app engine-rs; do
+            if [[ ! -f "$crate/Cargo.toml" ]]; then
+              echo "Skipping $crate (no Cargo.toml)"
+              continue
+            fi
+            echo "::group::$crate"
+            (
+              cd "$crate"
+              cargo fmt --check
+              cargo clippy --locked --all-targets -- -D warnings
+              cargo test --locked
+              cargo deny --config ../deny.toml --locked check
+            )
+            echo "::endgroup::"
+          done
+      - name: Check for a Metal device
+        id: metal
+        run: |
+          available=$(swift -e 'import Metal; print(MTLCreateSystemDefaultDevice() != nil)')
+          echo "available=$available" >> "$GITHUB_OUTPUT"
+          if [[ "$available" == false ]]; then
+            echo '::notice::Skipping Rune replay: this runner has no Metal device for offscreen rendering.'
+          fi
+      - name: Replay editor interactions
+        if: steps.metal.outputs.available == 'true'
+        working-directory: app
+        run: |
+          cargo build --release --locked
+          python3 proof/check.py

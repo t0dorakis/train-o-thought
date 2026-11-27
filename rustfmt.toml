@@ -1,0 +1,1 @@
+# Use rustfmt defaults; the pinned crate toolchain sets the formatter version.
