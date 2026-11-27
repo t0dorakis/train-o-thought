@@ -2,6 +2,7 @@
 .env.*
 models/
 target/
+/dist/
 .DS_Store
 app/build.log
 app/proof/work/
