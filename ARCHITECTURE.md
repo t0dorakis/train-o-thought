@@ -1,4 +1,4 @@
-# Handschrift: Architecture
+# Train of Thought: Architecture
 
 Status: draft. Most of this is a plan and needs proof. The section "First experiments" lists what we must test before we build.
 

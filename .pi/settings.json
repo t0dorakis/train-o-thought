@@ -1,0 +1,9 @@
+{
+  "defaultModel": "gpt-6.2-astra",
+  "defaultThinkingLevel": "medium",
+  "retry": {
+    "maxRetries": 15,
+    "baseDelayMs": 2000,
+    "maxAgentDelayMs": 60000
+  }
+}
