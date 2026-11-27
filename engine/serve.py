@@ -227,7 +227,7 @@ def metaphors(before: str, word: str, after: str) -> list[str]:
         out = SLOW.generate(SLOW.model, SLOW.processor, prompt=prompt, max_tokens=40, temperature=0.7, verbose=False)
     raw = out.text.split("<|end_message|>")[0]
     log_event({"kind": "metaphors_raw", "raw": raw})
-    lines = [re.sub(r"^\s*(\d+[.)]|[-•*])\s*", "", l).strip(" \"'“”").strip() for l in raw.splitlines()]
+    lines = [re.sub(r"^\s*(\d+[.)]|[-•*])\s*", "", l).strip(" \"'“”,;.").strip() for l in raw.splitlines()]
     return [l for l in lines if l and len(l.split()) <= 6][:3]
 
 
@@ -268,7 +268,8 @@ class Handler(BaseHTTPRequestHandler):
             t0 = time.perf_counter()
             try:
                 if self.path == "/alternatives":
-                    res = on_words(WORDS.alternatives, body.get("before", ""), body.get("word", ""), 8, body.get("after", ""))
+                    word = body.get("word", "")
+                    res = on_words(WORDS.thesaurus, word, WORDS.language(body.get("before", ""), word))
                     model = WORDS_ID
                 elif self.path == "/metaphors":
                     time.sleep(0.05)  # let a parallel /alternatives start first
