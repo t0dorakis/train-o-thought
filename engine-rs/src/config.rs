@@ -13,6 +13,8 @@ pub struct Config {
     pub fast_model_dir: Option<String>,
     pub words: Option<crate::words::WordsConfig>,
     pub event_log: PathBuf,
+    pub slow_model_dir: Option<PathBuf>,
+    pub inkling_python: PathBuf,
 }
 
 impl Config {
@@ -38,6 +40,20 @@ impl Config {
                     .map_err(|_| io::Error::other("TOT_FAST_MODEL_DIR must be valid UTF-8"))?,
             )
         };
+        let dir = var("TOT_SLOW_MODEL", "")?;
+        let slow_model_dir = if dir.is_empty() {
+            None
+        } else {
+            let local = Path::new(&dir).canonicalize()?;
+            if !local.join("config.json").is_file() {
+                return Err(io::Error::other("TOT_SLOW_MODEL must contain config.json").into());
+            }
+            Some(local)
+        };
+        let inkling_python = env::var_os("TOT_INKLING_PYTHON").map_or_else(
+            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/.venv/bin/python"),
+            PathBuf::from,
+        );
         Ok(Self {
             listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
             fast_url,
@@ -45,6 +61,8 @@ impl Config {
             fast_model_dir,
             words: crate::words::WordsConfig::from_env()?,
             event_log: event_log_path()?,
+            slow_model_dir,
+            inkling_python,
         })
     }
 }

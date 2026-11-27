@@ -2,6 +2,7 @@ use crate::{
     State,
     events::{Confidence, Event},
     fast::GenerationRequest,
+    inkling,
     prompt::{base_prompt, is_space, shape},
 };
 use axum::{Json, extract::State as ExtractState};
@@ -38,11 +39,35 @@ pub(crate) async fn suggest(
         ms: 0,
         id: Uuid::new_v4().simple().to_string(),
     };
-    // Python treats missing and unknown tiers as fast. Slow is recognized but not wired in A.
-    if body.tier == "slow" {
+    let cfg = &state.0.config;
+    // Python treats missing and unknown tiers as fast. Voice/model snapshots are added by B.
+    let slow = body.tier == "slow";
+    if slow || cfg.fast_model == inkling::MODEL_ID {
+        let Some(worker) = &state.0.inkling else {
+            return Json(offer);
+        };
+        let tier = if slow { "slow" } else { "fast" };
+        if let Some(suggestion) = worker.suggest("", &body.text, slow).await {
+            offer.suggestion = suggestion;
+            offer.model = inkling::MODEL_ID.into();
+            offer.ms = (start.elapsed().as_secs_f64() * 1000.0).round() as u64;
+            state
+                .0
+                .events
+                .append(Event::generated(&offer, tier, "none", &body.text, None))
+                .await;
+        } else {
+            state
+                .0
+                .events
+                .append(Event::Error {
+                    tier,
+                    error: "Inkling generation failed",
+                })
+                .await;
+        }
         return Json(offer);
     }
-    let cfg = &state.0.config;
     let prompt = base_prompt("", &body.text);
     let mut confidence = None;
     if !prompt.trim_matches(is_space).is_empty() {

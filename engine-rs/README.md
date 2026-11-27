@@ -24,8 +24,26 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 2xx, otherwise `{"ok":false}` (503). This is worker readiness, not a claim that all
 engine routes are implemented. `POST /suggest` has the existing app response
 fields; failures return empty suggestion/model and zero ms with a new ID. Blank
-successful generations keep the configured model ID. A slow request gives no
-offer. See below for the word routes.
+successful generations keep the configured model ID. Without a configured Inkling worker,
+slow requests give no offer and `/metaphors` returns an empty list. See below for the word routes.
+
+## Optional Inkling worker
+
+Set `TOT_SLOW_MODEL` to a local Inkling MLX directory containing `config.json`.
+The first slow or metaphor request starts one `engine/inkling_worker.py` child
+and loads the model. It uses the Python from `cd engine && uv sync --locked`
+(`engine/.venv/bin/python`), overridable via `TOT_INKLING_PYTHON`. Leave
+`TOT_SLOW_MODEL` unset to avoid loading an additional model. With Inkling configured,
+slow defaults to Inkling; explicitly setting `TOT_FAST_MODEL=inkling-2-mini-4bit`
+also sends fast requests to the same child, with the fast budget and shaping.
+
+The JSON Lines child loads and generates on the same thread and sends untrimmed text and
+its generated token count. Rust builds the raw open-turn prompts and strips Inkling's
+end marker before shaping. `/metaphors` always uses Inkling, not the tier's model.
+Slow suggestions and metaphors share one in-flight slot; if occupied, the next
+request returns an empty result. A bad frame, EOF or timeout retires the child;
+the next request can start a fresh one. Timeout limits are 120 s for readiness
+and 60 s per exchange. This does not change the fast worker's `/health` semantics.
 
 ## Measurement
 

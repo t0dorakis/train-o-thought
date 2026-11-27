@@ -19,5 +19,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .await;
     state.shutdown_words().await;
+    state.shutdown_inkling().await;
     Ok(result?)
 }

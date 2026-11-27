@@ -100,6 +100,8 @@ async fn engine(port: u16) -> Server {
             fast_model_dir: None,
             words: None,
             event_log: home.path().join(".train-o-thought/events.jsonl"),
+            slow_model_dir: None,
+            inkling_python: "python3".into(),
         })
         .unwrap(),
     ))
