@@ -319,14 +319,21 @@ impl State {
         }
         let age = (now - self.active_at).max(0.);
         let alpha = if matches!(self.phase, Phase::Waiting("slow")) {
+            // Keep the existing pulse rate (radians per second).
+            #[expect(clippy::approx_constant, reason = "preserve the caret pulse rate")]
+            const PULSE_RATE: f64 = 3.14;
             tx.wake_after(Duration::from_millis(50));
-            (0.66 + 0.34 * (now * 3.14).cos()) as f32
+            (0.66 + 0.34 * (now * PULSE_RATE).cos()) as f32
         } else {
             let half = (age * 2.).floor();
             tx.wake_after(Duration::from_secs_f64(
                 ((half + 1.) * 0.5 - age).max(0.001),
             ));
-            if half as u64 % 2 == 0 { 1. } else { 0. }
+            if (half as u64).is_multiple_of(2) {
+                1.
+            } else {
+                0.
+            }
         };
         changed |= alpha != self.caret_alpha;
         self.caret_alpha = alpha;
