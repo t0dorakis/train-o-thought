@@ -1,8 +1,8 @@
-# Handschrift: Vision
+# Train of Thought: Vision
 
 Status: draft for discussion.
 
-**North star.** Handschrift becomes a writing partner that knows my voice better than any general model. It helps me write more like myself, and it helps me grow as a writer.
+**North star.** Train of Thought becomes a writing partner that knows my voice better than any general model. It helps me write more like myself, and it helps me grow as a writer.
 
 **Target shape.**
 

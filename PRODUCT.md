@@ -1,4 +1,4 @@
-# Handschrift: Product
+# Train of Thought: Product
 
 Status: draft for discussion.
 
@@ -28,7 +28,7 @@ Status: draft for discussion.
 - New stack on purpose. I avoid frameworks that are older than about five months. Today that means Rune for the app and Inkling 2 Mini for the model.
 - Plain files. My texts live as Markdown files in a folder I choose. I can leave the app at any time.
 
-**Handschrift is not.**
+**Train of Thought is not.**
 
 - Not a chat assistant and not a "write this for me" tool.
 - Not a cloud product and not a team product.
