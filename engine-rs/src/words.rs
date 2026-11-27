@@ -57,7 +57,7 @@ impl WordsConfig {
             .canonicalize()?;
         let model = env::var("TOT_WORDS_MODEL").unwrap_or_else(|_| "gemma-4-E2B-4bit".into());
         let path = models.join(&model).canonicalize()?;
-        if !path.starts_with(&models) || !path.join("config.json").is_file() {
+        if !path.starts_with(&models) || !crate::models::is_base_model(&path) {
             return Err(io::Error::other(
                 "TOT_WORDS_MODEL must select a local model in TOT_MODELS_DIR",
             )

@@ -42,6 +42,5 @@ With no subcommand, start the loopback engine."
     state.shutdown_fast().await;
     startup.await?;
     state.shutdown_words().await;
-    state.shutdown_inkling().await;
     Ok(result?)
 }

@@ -18,7 +18,7 @@ FIXTURES = ROOT / 'engine-rs/tests/fixtures'
 BIN = ROOT / 'engine-rs/target/release/tot-engine'
 APP = ROOT / 'app/target/release/train-o-thought'
 SENTENCE = 'We were walkin'
-INKLING = 'inkling-2-mini-4bit'
+OTHER = 'gemma-4-E4B-4bit'
 BASE = 'gemma-4-E2B-4bit'
 
 
@@ -72,11 +72,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('mode', choices=['fake', 'small', 'full'])
     ap.add_argument('--models-dir', type=Path)
+    ap.add_argument('--app', type=Path, default=APP, help='Rune editor binary (defaults to this worktree release build)')
     ap.add_argument('--owner-window', action='store_true')
     opt = ap.parse_args()
     if opt.mode == 'full' and not opt.owner_window:
         ap.error('full mode requires the owner window')
-    with model_slot(opt.mode != 'fake'):
+    # Full mode uses the owner-granted window in place of the shared extra-model slot.
+    with model_slot(opt.mode == 'small'):
         prove(opt)
 
 
@@ -88,15 +90,16 @@ def prove(opt):
     url = f'http://127.0.0.1:{port}'
     env = {k: v for k, v in os.environ.items() if not k.startswith('TOT_')}
     env.update(TOT_ENGINE_URL=url, TOT_HOME=str(proof / 'home'), TOT_VOICE='none')
-    # Full mode exercises the launcher's default port, Inkling and words settings.
+    # Full mode exercises the launcher defaults. The one-model check disables words.
     if opt.mode != 'full':
-        env.update(TOT_ENGINE_PORT=str(port), TOT_SLOW_MODEL='', TOT_WORDS_PYTHON='')
+        env['TOT_ENGINE_PORT'] = str(port)
+    if opt.mode == 'small':
+        env['TOT_WORDS_PYTHON'] = ''
     if opt.models_dir:
         env['TOT_MODELS_DIR'] = str(opt.models_dir.resolve(strict=True))
     if opt.mode == 'fake':
         model_root = proof / 'models'
-        slow_dir = proof / 'inkling-fixture'
-        for path in [model_root / BASE, slow_dir]:
+        for path in [model_root / BASE, model_root / OTHER]:
             path.mkdir(parents=True, exist_ok=True)
             (path / 'config.json').write_text('{}')
             (path / 'children').unlink(missing_ok=True)
@@ -105,8 +108,7 @@ def prove(opt):
             (proof / dest).chmod(0o755)
         shutil.copyfile(FIXTURES / 'mlx-success.json', proof / 'mlx-success.json')
         env.update(TOT_MODELS_DIR=str(model_root), TOT_FAST_EXECUTABLE=str(proof / 'fast'),
-                   TOT_SLOW_MODEL=str(slow_dir),
-                   TOT_INKLING_PYTHON=str(proof / 'stdio'), TOT_WORDS_PYTHON=str(proof / 'stdio'))
+                   TOT_WORDS_PYTHON=str(proof / 'stdio'))
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -158,7 +160,7 @@ def prove(opt):
         draft.write_text(SENTENCE)
         script.write_text(json.dumps({'events': events}, indent=2))
         with (proof / f'{name}.rune.log').open('w') as log:
-            subprocess.run([APP, draft, '--realtime', '--script', script, '--at', str(at),
+            subprocess.run([opt.app.resolve(strict=True), draft, '--realtime', '--script', script, '--at', str(at),
                             '--tree', tree, '--snap', snap, '--scale', '1',
                             *(['--video', proof / f'{name}.mp4', '--duration', str(at), '--fps', '24'] if video else [])],
                            env=env, stdout=log, stderr=log, check=True, timeout=at + 30)
@@ -174,11 +176,12 @@ def prove(opt):
             assert [row['kind'] for row in linked] in (
                 ['generated'], ['generated', 'displayed'], ['generated', 'displayed', 'feedback'],
             ), linked
-        for outcome, tier, model, voice in expected:
+        for outcome, model, voice in expected:
             feedback = next(row for row in rows if row['kind'] == 'feedback' and
-                            (row['outcome'], row['tier'], row['model']) == (outcome, tier, model))
+                            (row['outcome'], row['model']) == (outcome, model))
             linked = by_id[feedback['id']]
-            assert linked[0]['voice'] == voice and linked[0]['suggestion'] == feedback['suggestion'], linked
+            assert linked[0]['voice'] == voice and linked[0]['tier'] == 'fast', linked
+            assert linked[0]['suggestion'] == feedback['suggestion'], linked
             assert feedback['visible_ms'] > 0 and feedback['accepted'] == (outcome == 'tab'), feedback
         return rows
 
@@ -195,51 +198,39 @@ def prove(opt):
             with (proof / 'bench.md').open('w') as output:
                 subprocess.run([BIN, 'bench', '--port', str(port)], stdout=output, env=env, check=True)
         if opt.mode == 'small':
-            # Exercise the editor with the one allowed real worker, without any words or Inkling child.
+            # Exercise the editor with the one allowed real worker, without a words child.
             events = json.loads((Path(__file__).with_name('engine-journey.json')).read_text())['events'][:3]
             written, _ = replay('gemma-tab', 2.5, events)
             assert written.startswith('We were walking') and len(written) > len('We were walking'), written
-            lifecycle([('tab', 'fast', BASE, 'none')])
+            lifecycle([('tab', BASE, 'none')])
             assert len(children(engine.pid)) == 1
             return
 
-        assert state['slow'] == INKLING and state['models'][0] == BASE, state
-        for route, body, field in [
-            ('/suggest', {'text': 'The dark clouds began to', 'tier': 'slow'}, 'suggestion'),
-            ('/alternatives', {'before': 'We were ', 'word': 'walking', 'after': ' at the river.'}, 'alternatives'),
-            ('/metaphors', {'before': 'We were ', 'word': 'walking', 'after': ' at the river.'}, 'metaphors'),
-        ]:
-            result = http(route, body)
-            assert result[field], (route, result)
-            print(f'Warmup {route}: {result}', flush=True)
+        assert state['models'][:2] == [BASE, OTHER] and 'slow' not in state, state
+        menu_input = {'before': 'We were ', 'word': 'walking', 'after': ' at the river.'}
+        alternatives = http('/alternatives', menu_input)
+        assert alternatives['alternatives'], alternatives
+        print(f"Warmup /alternatives: {alternatives}", flush=True)
         events = json.loads(Path(__file__).with_name('engine-journey.json').read_text())['events']
-        inkling_key = f"slow-{state['models'].index(INKLING)}"
-        next(e for e in events if e.get('key') == 'slow-inkling')['key'] = inkling_key
-        written, nodes = replay('journey', 26, events, video=True)
-        assert written.startswith('We were ') and not written.startswith('We were walking'), written
-        assert nodes['voice-1']['color'] == '#e6e6e6ff' and nodes[inkling_key]['color'] == '#e6e6e6ff'
-        assert nodes['last-response']['text'].startswith(f'slow  {INKLING}  '), nodes['last-response']
-        assert any(k and k.startswith('surprise-') for k in nodes), 'no Cmd+P scores'
-        rows = lifecycle([('tab', 'fast', BASE, 'none'), ('escape', 'slow', BASE, 'ferry'),
-                          ('escape', 'slow', INKLING, 'ferry')])
-        # Reopen the exact pre-substitution text, so the menu snapshot shows both lanes.
-        menu_events = events[:3] + [dict(t=2.8, type='move', x=282, y=126),
-                                    dict(t=3.1, type='click', x=282, y=126)]
-        _, menu = replay('word-menu', 12, menu_events)
-        assert menu['label-0']['text'] == 'walking', menu.get('label-0')
-        assert any(k and k.startswith('index-') and n.get('text') == '~' for k, n in menu.items())
-        replacement = menu['label-1']['text']
+        written, nodes = replay('journey', 16, events, video=True)
+        replacement = alternatives['alternatives'][0]['word']
         assert written.startswith(f'We were {replacement} '), (replacement, written)
+        assert nodes['voice-1']['color'] == '#e6e6e6ff' and nodes['fast-1']['color'] == '#e6e6e6ff'
+        assert any(k and k.startswith('surprise-') for k in nodes), 'no Cmd+P scores'
+        rows = lifecycle([('tab', BASE, 'none'), ('escape', OTHER, 'ferry')])
+        _, menu = replay('word-menu', 13.5, events)
+        assert menu['label-0']['text'] == 'walking', menu.get('label-0')
+        assert menu['label-1']['text'] == replacement
         print(f'Editor: {written!r}; first alternative: {replacement!r}; lifecycle: {len(rows)} rows', flush=True)
-        assert len(children(engine.pid)) == 3, children(engine.pid)
+        assert len(children(engine.pid)) == 2, children(engine.pid)
         with (proof / 'stats.txt').open('w') as output:
             subprocess.run([BIN, 'stats', '--since', '1'], stdout=output, env=env, check=True)
 
     with launch('restarted') as engine:
         state = ready(engine)
-        assert state['slow'] == INKLING, state
-        assert http('/suggest', {'text': 'The last ferry cast off', 'tier': 'fast'})['suggestion']
-        assert len(children(engine.pid)) == 1, 'words and Inkling should be lazy after restart'
+        assert state['fast'] == BASE, state
+        assert http('/suggest', {'text': 'The last ferry cast off'})['suggestion']
+        assert len(children(engine.pid)) == 1, 'words should be lazy after restart'
         print('Engine restart healthy; workers are lazy again.', flush=True)
 
 

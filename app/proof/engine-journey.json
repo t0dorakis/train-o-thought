@@ -3,15 +3,12 @@
   {"t":0.8,"type":"type","text":"g"},
   {"t":2.2,"type":"key","name":"Tab"},
   {"t":2.6,"type":"click","key":"voice-1"},
-  {"t":3.2,"type":"click","key":"slow-0"},
-  {"t":3.8,"type":"key","name":"Enter","cmd":true},
-  {"t":5.0,"type":"key","name":"Escape"},
-  {"t":5.4,"type":"click","key":"slow-inkling"},
-  {"t":6.0,"type":"key","name":"Enter","cmd":true},
-  {"t":12.8,"type":"key","name":"Escape"},
-  {"t":13.4,"type":"move","x":282,"y":126},
-  {"t":13.8,"type":"click","x":282,"y":126},
-  {"t":23.0,"type":"key","name":"Down"},
-  {"t":23.3,"type":"key","name":"Enter"},
-  {"t":24.0,"type":"key","name":"p","cmd":true}
+  {"t":3.2,"type":"click","key":"fast-1"},
+  {"t":3.8,"type":"type","text":" the"},
+  {"t":11.0,"type":"key","name":"Escape"},
+  {"t":11.4,"type":"move","x":282,"y":126},
+  {"t":11.8,"type":"click","x":282,"y":126},
+  {"t":13.8,"type":"key","name":"Down"},
+  {"t":14.1,"type":"key","name":"Enter"},
+  {"t":14.6,"type":"key","name":"p","cmd":true}
 ]}

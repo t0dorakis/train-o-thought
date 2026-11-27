@@ -105,8 +105,6 @@ fn config(port: u16, dir: &Path) -> Config {
         voice: None,
         words: None,
         event_log: dir.join(".train-o-thought/events.jsonl"),
-        slow_model_dir: None,
-        inkling_python: "python3".into(),
     }
 }
 
@@ -256,7 +254,7 @@ async fn health(engine: &Server, status: StatusCode) {
     assert_eq!(
         r.json::<Value>().await.unwrap(),
         json!({"ok": status.is_success(), "models": ["gemma-fixture"],
-            "fast": "gemma-fixture", "slow": "gemma-fixture", "voices": ["none"], "voice": "none"})
+            "fast": "gemma-fixture", "voices": ["none"], "voice": "none"})
     );
 }
 
@@ -281,20 +279,13 @@ async fn fast_offer_preserves_spaces_and_has_unique_id() {
 }
 
 #[tokio::test]
-async fn blank_prompt_skips_the_worker_and_slow_uses_its_own_budget() {
+async fn blank_prompt_skips_the_worker() {
     let (worker, calls) = worker(StatusCode::OK, GOOD).await;
     let engine = engine(worker.port).await;
     let blank = suggest(&engine, json!({"text": "\t\n\u{2003}"})).await;
-    let slow = suggest(&engine, json!({"text": "Dann ging es", "tier": "slow"})).await;
     assert_eq!(blank["suggestion"], "");
     assert_eq!(blank["model"], "gemma-fixture");
-    assert_eq!(slow["suggestion"], " am frühen Morgen angek");
-    assert_eq!(slow["model"], "gemma-fixture");
-    assert_eq!(
-        *calls.lock().unwrap(),
-        [json!({"prompt": "Dann ging es", "max_tokens": 48,
-        "stop": ["\n\n"], "temperature": 0.0, "stream": false, "logprobs": true, "top_logprobs": 2})]
-    );
+    assert!(calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -375,6 +366,12 @@ async fn mixed_updates_are_atomic_and_only_advertised_choices_are_accepted() {
     let mut cfg = config(worker.port, dir.path());
     let other = model_dir(&cfg.models_dir, "Älternativ");
     model_dir(&cfg.models_dir, "inkling-2-mini-4bit");
+    let alias = model_dir(&cfg.models_dir, "alias");
+    fs::write(
+        Path::new(&alias).join("config.json"),
+        r#"{"model_type":"inkling2_loop"}"#,
+    )
+    .unwrap();
     fs::create_dir_all(cfg.models_dir.join("incomplete")).unwrap();
     let default = model_dir(dir.path(), "explicit-worker-model");
     cfg.fast_model_dir = Some(default.clone());
@@ -382,11 +379,13 @@ async fn mixed_updates_are_atomic_and_only_advertised_choices_are_accepted() {
     cfg.voice = Some("none".into());
     let engine = engine_with(cfg).await;
     let initial = json!({"models": ["gemma-fixture", "Älternativ"], "fast": "gemma-fixture",
-        "slow": "gemma-fixture", "voices": ["none", "Stimme"], "voice": "none"});
+        "voices": ["none", "Stimme"], "voice": "none"});
     assert_eq!(models(&engine, None, StatusCode::OK).await, initial);
     for invalid in [
-        json!({"voice": "Stimme", "fast": "Älternativ", "slow": "inkling-2-mini-4bit"}),
-        json!({"voice": "../Stimme", "slow": "Älternativ"}),
+        json!({"voice": "Stimme", "fast": "Älternativ", "slow": "gemma-fixture"}),
+        json!({"voice": "Stimme", "fast": "inkling-2-mini-4bit"}),
+        json!({"voice": "Stimme", "fast": "alias"}),
+        json!({"voice": "../Stimme", "fast": "Älternativ"}),
         json!({"fast": other, "voice": "Stimme"}),
         json!({"fast": "Älternativ", "voice": 12}),
     ] {
@@ -395,9 +394,13 @@ async fn mixed_updates_are_atomic_and_only_advertised_choices_are_accepted() {
         assert_eq!(result, initial);
         assert_eq!(models(&engine, None, StatusCode::OK).await, initial);
     }
+    assert_eq!(
+        suggest(&engine, json!({"text": "A"})).await["model"],
+        "gemma-fixture"
+    );
     let next = models(
         &engine,
-        Some(json!({"fast": "Älternativ", "slow": "gemma-fixture", "voice": "Stimme"})),
+        Some(json!({"fast": "Älternativ", "voice": "Stimme"})),
         StatusCode::OK,
     )
     .await;
@@ -406,68 +409,21 @@ async fn mixed_updates_are_atomic_and_only_advertised_choices_are_accepted() {
         suggest(&engine, json!({"tier": "fast", "text": "A"})).await["model"],
         "Älternativ"
     );
-    assert_eq!(
-        suggest(&engine, json!({"tier": "slow", "text": "A"})).await["model"],
-        "gemma-fixture"
-    );
     let calls = calls.lock().unwrap();
-    assert_eq!(calls[0]["model"], other);
-    assert_eq!(calls[1]["model"], default);
+    assert_eq!(calls[0]["model"], default);
+    assert_eq!(calls[1]["model"], other);
 }
 
-#[cfg(unix)]
 #[tokio::test]
-async fn configured_inkling_is_selectable_in_both_tiers_and_uses_the_voice() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (worker, calls) = worker(StatusCode::OK, GOOD).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut cfg = config(worker.port, dir.path());
-    let model = model_dir(dir.path(), "inkling-fixture");
-    cfg.slow_model_dir = Some(model.into());
-    cfg.inkling_python = dir.path().join("fake-inkling");
-    fs::write(
-        &cfg.inkling_python,
-        r#"#!/usr/bin/env python3
-import json, sys
-print(json.dumps({'ready': True}), flush=True)
-for line in sys.stdin:
-    req = json.loads(line)
-    if 'Fixture voice' in req['prompt']:
-        reply = f" Budget {req['max_tokens']}. Extra sentence!"
-        print(json.dumps({'text': reply, 'generation_tokens': 5}), flush=True)
-    else:
-        print(json.dumps({'error': 'voice missing'}), flush=True)
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(&cfg.inkling_python, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::create_dir_all(&cfg.samples_dir).unwrap();
-    sample(&cfg.samples_dir.join("voice.md"), "Fixture voice", 1);
-    let state = State::new(cfg).unwrap();
-    let engine = Server::start(router(state.clone())).await;
-    let initial = models(&engine, None, StatusCode::OK).await;
-    let inkling = "inkling-2-mini-4bit";
-    assert_eq!(initial["models"], json!(["gemma-fixture", inkling]));
-    assert_eq!(initial["slow"], inkling);
-    let slow = suggest(&engine, json!({"tier": "slow", "text": "Draft"})).await;
-    assert_eq!(slow["model"], inkling);
-    assert_eq!(slow["suggestion"], " Budget 48. Extra sentence!");
-    models(
-        &engine,
-        Some(json!({"fast": inkling, "slow": "gemma-fixture"})),
-        StatusCode::OK,
-    )
-    .await;
-    let fast = suggest(&engine, json!({"tier": "fast", "text": "Draft"})).await;
-    assert_eq!(fast["model"], inkling);
-    assert_eq!(fast["suggestion"], " Budget 12.");
-    assert_eq!(
-        suggest(&engine, json!({"tier": "slow", "text": "Draft"})).await["model"],
-        "gemma-fixture"
-    );
-    state.shutdown_inkling().await;
-    assert_eq!(calls.lock().unwrap().len(), 1);
+async fn retired_metaphor_route_is_not_served() {
+    let engine = engine(1).await;
+    let response = client()
+        .post(format!("http://127.0.0.1:{}/metaphors", engine.port))
+        .json(&json!({"word": "ferry"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 fn sample(path: &Path, body: impl AsRef<[u8]>, seconds: u64) {
@@ -557,30 +513,27 @@ async fn in_flight_offer_keeps_model_and_voice_during_update() {
     engine.home = Some(dir);
     let engine = Arc::new(engine);
     let active = Arc::clone(&engine);
-    let first =
-        tokio::spawn(
-            async move { suggest(&active, json!({"tier": "slow", "text": "First"})).await },
-        );
+    let first = tokio::spawn(async move { suggest(&active, json!({"text": "First"})).await });
     let call = requests.recv().await.unwrap();
     assert_eq!(call["prompt"], format!("old voice{SEPARATOR}First"));
     assert!(call.get("model").is_none());
     models(
         &engine,
-        Some(json!({"voice": "none", "slow": "other"})),
+        Some(json!({"voice": "none", "fast": "other"})),
         StatusCode::OK,
     )
     .await;
     release.notify_one();
     assert_eq!(first.await.unwrap()["model"], "gemma-fixture");
     assert_eq!(
-        suggest(&engine, json!({"tier": "slow", "text": "Next"})).await["model"],
+        suggest(&engine, json!({"text": "Next"})).await["model"],
         "other"
     );
     let call = requests.recv().await.unwrap();
     assert_eq!(call["prompt"], "Next");
     assert_eq!(call["model"], other);
     let events = engine.events();
-    assert_eq!(events[0]["tier"], "slow");
+    assert_eq!(events[0]["tier"], "fast");
     assert_eq!(events[0]["voice"], "old");
     assert_eq!(events[0]["model"], "gemma-fixture");
     assert_eq!(events[1]["voice"], "none");

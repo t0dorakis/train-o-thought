@@ -19,13 +19,4 @@ if [ -n "${TOT_FAST_MODEL_DIR:-}" ]; then
     export TOT_FAST_MODEL="${TOT_FAST_MODEL:-$(basename "$TOT_FAST_MODEL_DIR")}"
 fi
 export TOT_WORDS_PYTHON="${TOT_WORDS_PYTHON-$ROOT/engine/.venv/bin/python}"
-if [ "${TOT_SLOW_MODEL+x}" != x ]; then
-    cache="${HF_HUB_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}/hub}"
-    for snapshot in "$cache"/models--VisualInference--Inkling-2-Mini-MLX-4bit/snapshots/*; do
-        if [ -f "$snapshot/config.json" ]; then
-            export TOT_SLOW_MODEL="$snapshot"
-            break
-        fi
-    done
-fi
 exec "$BIN"

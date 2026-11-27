@@ -3,7 +3,6 @@ mod child_io;
 mod config;
 mod events;
 pub mod fast;
-mod inkling;
 mod models;
 pub mod prompt;
 pub mod stats;
@@ -34,7 +33,6 @@ struct Engine {
     fast: fast::FastWorker,
     words: Option<words::WordsWorker>,
     events: events::EventLog,
-    inkling: Option<inkling::Inkling>,
 }
 
 impl State {
@@ -43,16 +41,11 @@ impl State {
         let models = models::Models::new(&config)?;
         let words = config.words.take().map(words::WordsWorker::new);
         let events = events::EventLog::new(config.event_log.clone());
-        let inkling = config
-            .slow_model_dir
-            .as_deref()
-            .map(|dir| inkling::Inkling::new(&config.inkling_python, dir));
         Ok(Self(Arc::new(Engine {
             models,
             fast,
             words,
             events,
-            inkling,
         })))
     }
 
@@ -69,13 +62,6 @@ impl State {
             words.shutdown().await;
         }
     }
-
-    /// Reap Inkling after the HTTP server has stopped accepting requests.
-    pub async fn shutdown_inkling(&self) {
-        if let Some(worker) = &self.0.inkling {
-            worker.shutdown().await;
-        }
-    }
 }
 
 pub fn router(state: State) -> Router {
@@ -83,7 +69,6 @@ pub fn router(state: State) -> Router {
         .route("/suggest", post(suggest::suggest))
         .route("/displayed", post(events::displayed))
         .route("/feedback", post(events::feedback))
-        .route("/metaphors", post(inkling::metaphors))
         .route("/health", get(health))
         .route("/models", get(models::get).post(models::post))
         .route("/alternatives", post(words::alternatives))

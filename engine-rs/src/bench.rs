@@ -9,7 +9,7 @@ use std::{
 };
 
 const CUTS: usize = 20;
-const USAGE: &str = "Usage: tot-engine bench [--port PORT] [--tier fast|slow] [text files...]\n\nDrive a running local engine. Defaults: :8765, fast, bundled ferry text.\nReport first request and warm-prefix timings separately; Markdown on stdout.";
+const USAGE: &str = "Usage: tot-engine bench [--port PORT] [text files...]\n\nDrive a running local engine. Defaults: :8765, bundled ferry text.\nReport first request and warm-prefix timings separately; Markdown on stdout.";
 
 #[derive(Deserialize)]
 struct Offer {
@@ -23,7 +23,6 @@ pub async fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn E
     let mut port: u16 = std::env::var("TOT_ENGINE_PORT")
         .unwrap_or_else(|_| "8765".into())
         .parse()?;
-    let mut tier = "fast".to_owned();
     let mut texts = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -32,12 +31,6 @@ pub async fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn E
                 return Ok(());
             }
             "--port" => port = args.next().ok_or_else(invalid)?.parse()?,
-            "--tier" => {
-                tier = args
-                    .next()
-                    .filter(|t| matches!(t.as_str(), "fast" | "slow"))
-                    .ok_or_else(invalid)?
-            }
             flag if flag.starts_with('-') => return Err(invalid().into()),
             path => texts.push(fs::read_to_string(path)?),
         }
@@ -60,7 +53,7 @@ pub async fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn E
         let start = Instant::now();
         let offer: Offer = client
             .post(&url)
-            .json(&serde_json::json!({"text":text,"tier":tier}))
+            .json(&serde_json::json!({"text":text}))
             .send()
             .await?
             .error_for_status()?
@@ -98,7 +91,7 @@ pub async fn run(mut args: impl Iterator<Item = String>) -> Result<(), Box<dyn E
     let (wall50, wall90) = percentiles(&mut wall);
     let (engine50, engine90) = percentiles(&mut engine);
     println!(
-        "# Suggestion benchmark\n\nModel: `{}` ({tier} tier). {} text(s), up to {CUTS} deterministic cuts per text.\n\nFirst request (before priming): {:.1} ms HTTP wall, {} ms engine. This includes a model load only if the selected worker was cold.\n\n| Warm prefix | Cuts | Wall p50 | Wall p90 | Engine p50 | Engine p90 | First word match | First 3 words match |\n|---|---:|---:|---:|---:|---:|---:|---:|\n| `{}` | {n} | {wall50:.1} ms | {wall90:.1} ms | {engine50:.1} ms | {engine90:.1} ms | {:.0}% | {:.0}% |",
+        "# Suggestion benchmark\n\nModel: `{}`. {} text(s), up to {CUTS} deterministic cuts per text.\n\nFirst request (before priming): {:.1} ms HTTP wall, {} ms engine. This includes a model load only if the selected worker was cold.\n\n| Warm prefix | Cuts | Wall p50 | Wall p90 | Engine p50 | Engine p90 | First word match | First 3 words match |\n|---|---:|---:|---:|---:|---:|---:|---:|\n| `{}` | {n} | {wall50:.1} ms | {wall90:.1} ms | {engine50:.1} ms | {engine90:.1} ms | {:.0}% | {:.0}% |",
         first.model,
         texts.len(),
         first_wall,

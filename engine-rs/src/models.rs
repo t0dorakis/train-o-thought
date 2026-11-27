@@ -1,6 +1,5 @@
 use crate::{
     Config, State,
-    inkling::MODEL_ID as INKLING_ID,
     voice::{NONE, Samples},
 };
 use axum::{
@@ -15,7 +14,6 @@ use std::{collections::BTreeMap, fs, io, sync::Mutex};
 pub(crate) struct Models {
     // App-facing IDs map only to startup-vetted paths; None selects the worker default.
     base: BTreeMap<String, Option<String>>,
-    inkling_enabled: bool,
     choices: Mutex<Choices>,
     samples: Samples,
 }
@@ -23,7 +21,6 @@ pub(crate) struct Models {
 #[derive(Clone, Serialize)]
 struct Choices {
     fast: String,
-    slow: String,
     voice: String,
 }
 
@@ -36,9 +33,9 @@ pub(crate) struct ModelState {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Update {
     fast: Option<String>,
-    slow: Option<String>,
     voice: Option<String>,
 }
 
@@ -50,11 +47,8 @@ pub(crate) struct Selection {
 
 impl Models {
     pub(crate) fn new(config: &Config) -> io::Result<Self> {
-        let inkling_enabled = config.slow_model_dir.is_some();
-        if config.fast_model == INKLING_ID && !inkling_enabled {
-            return Err(io::Error::other(
-                "TOT_FAST_MODEL selects Inkling but TOT_SLOW_MODEL is not configured",
-            ));
+        if config.fast_model == RETIRED_ID {
+            return Err(io::Error::other("TOT_FAST_MODEL must select a base model"));
         }
         let mut base = BTreeMap::new();
         if let Ok(entries) = fs::read_dir(&config.models_dir) {
@@ -62,11 +56,11 @@ impl Models {
                 let Ok(id) = entry.file_name().into_string() else {
                     continue;
                 };
-                if id == INKLING_ID {
+                if id == RETIRED_ID {
                     continue;
                 }
                 if let Ok(path) = entry.path().canonicalize()
-                    && path.join("config.json").is_file()
+                    && is_base_model(&path)
                     && let Ok(path) = path.into_os_string().into_string()
                 {
                     base.insert(id, Some(path));
@@ -74,9 +68,16 @@ impl Models {
             }
         }
         // Preserve the borrowed worker's default unless explicitly overridden.
-        if config.fast_model != INKLING_ID {
-            base.insert(config.fast_model.clone(), config.fast_model_dir.clone());
+        if config
+            .fast_model_dir
+            .as_deref()
+            .is_some_and(|path| !is_base_model(std::path::Path::new(path)))
+        {
+            return Err(io::Error::other(
+                "TOT_FAST_MODEL_DIR must select a base model",
+            ));
         }
+        base.insert(config.fast_model.clone(), config.fast_model_dir.clone());
         let samples = Samples {
             dir: config.samples_dir.clone(),
             chars: config.sample_chars,
@@ -89,24 +90,18 @@ impl Models {
         };
         let choices = Choices {
             fast: config.fast_model.clone(),
-            slow: if inkling_enabled {
-                INKLING_ID.into()
-            } else {
-                config.fast_model.clone()
-            },
             voice,
         };
         Ok(Self {
             base,
-            inkling_enabled,
             choices: Mutex::new(choices),
             samples,
         })
     }
 
-    pub(crate) fn snapshot(&self, slow: bool) -> Selection {
+    pub(crate) fn snapshot(&self) -> Selection {
         let choices = self.choices.lock().unwrap();
-        let model = if slow { &choices.slow } else { &choices.fast };
+        let model = &choices.fast;
         Selection {
             model: model.clone(),
             path: self.base.get(model).cloned().flatten(),
@@ -151,18 +146,15 @@ impl Models {
         {
             return Err("unknown voice");
         }
-        if [&update.fast, &update.slow]
-            .into_iter()
-            .flatten()
-            .any(|id| !(self.base.contains_key(id) || self.inkling_enabled && id == INKLING_ID))
+        if update
+            .fast
+            .as_ref()
+            .is_some_and(|id| !self.base.contains_key(id))
         {
             return Err("unknown model");
         }
         if let Some(fast) = update.fast {
             choices.fast = fast;
-        }
-        if let Some(slow) = update.slow {
-            choices.slow = slow;
         }
         if let Some(voice) = update.voice {
             choices.voice = voice;
@@ -172,16 +164,25 @@ impl Models {
 
     fn view(&self, voices: Vec<String>, choices: Choices) -> ModelState {
         ModelState {
-            models: self
-                .base
-                .keys()
-                .cloned()
-                .chain(self.inkling_enabled.then(|| INKLING_ID.into()))
-                .collect(),
+            models: self.base.keys().cloned().collect(),
             voices,
             choices,
         }
     }
+}
+
+// Exclude the retired chat snapshot even when it is stored under a local alias.
+const RETIRED_ID: &str = "inkling-2-mini-4bit";
+
+pub(crate) fn is_base_model(path: &std::path::Path) -> bool {
+    fs::read(path.join("config.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|config| {
+            !config["model_type"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("inkling"))
+        })
 }
 
 pub(crate) async fn get(ExtractState(state): ExtractState<State>) -> Json<ModelState> {

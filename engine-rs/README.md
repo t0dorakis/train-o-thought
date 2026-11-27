@@ -4,9 +4,8 @@
 Build with `cargo build --release --locked` here and install the Python inference
 adapters with `cd ../engine && uv sync --locked`. The Cargo root has no Rune or MLX
 dependency. The launcher starts a stock `mlx_lm.server` on IPv6 loopback (same port
-by default) and enables the lazy words and Inkling children. Inkling requires a
-local cache snapshot or `TOT_SLOW_MODEL`. Set `TOT_WORDS_PYTHON=` or
-`TOT_SLOW_MODEL=` to disable the corresponding worker. An explicit
+by default) and enables the lazy words child. Set `TOT_WORDS_PYTHON=` to disable
+word tools. An explicit
 `TOT_FAST_URL` borrows a base server instead; do not also set `TOT_FAST_MANAGED_PORT`.
 See [the project README](../README.md#run-it) for first-time setup.
 
@@ -29,13 +28,13 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 `GET /health` returns the full `/models` state plus `"ok":true` (200) if the base
 worker is ready and its health endpoint returns 2xx, otherwise `"ok":false` (503).
 The model menu
-remains available even when the worker is offline. Both tiers can select any
-advertised model and keep separate budgets (12/48 tokens, one/two sentences).
+remains available even when the worker is offline. Suggestions use a 12-token,
+one-sentence budget.
 `POST /suggest` failures return empty suggestion/model and zero ms with a new ID.
 Blank successful generations keep the selected model ID.
 
 `GET /models` lists models and voices along with the current selections. A single
-`POST /models` can update `fast`, `slow`, and `voice`; an invalid mixed update
+`POST /models` can update `fast` and `voice`; an invalid mixed update
 returns 400 with the unchanged selections. Choices take effect on the next
 request; an in-flight request keeps its original choices.
 
@@ -64,22 +63,6 @@ trigger a restart. Failed startups or failed replacements that must be retired
 back off for 1 s. Overlap returns empty rather than queuing. Ctrl+C or SIGTERM
 cancels managed inference and kills and reaps only the owned fast child.
 
-## Optional Inkling worker
-
-Set `TOT_SLOW_MODEL` to a local Inkling MLX directory containing `config.json`.
-If set, Inkling is advertised and is the default for the slow tier. Otherwise
-both tiers default to the configured base model. The first request selecting
-Inkling (in either tier) or asking for metaphors starts one `engine/inkling_worker.py`
-child. It uses the Python from `cd engine && uv sync --locked`
-(`engine/.venv/bin/python`), overridable via `TOT_INKLING_PYTHON`.
-
-Rust builds the raw open-turn prompts and strips Inkling's end marker before
-shaping. `/metaphors` always uses Inkling, regardless of tier selection, and
-returns an empty list if disabled. The child loads and generates on the same
-thread; concurrent requests return empty rather than queue. A bad frame, EOF or
-timeout retires the child so the next request can start a fresh one. Limits are
-120 s for readiness and 60 s per exchange. `/health` probes only the base worker.
-
 ## Tools
 
 From `engine-rs/`:
@@ -87,7 +70,7 @@ From `engine-rs/`:
 ```sh
 cargo run --release --locked -- voice ~/Downloads/thesis.pdf --name thesis
 cargo run --release --locked -- stats --since 24
-cargo run --release --locked -- bench --port 8804 --tier fast essay.md > essay-bench.md
+cargo run --release --locked -- bench --port 8804 essay.md > essay-bench.md
 ```
 
 Voice import accepts PDF (`pdftotext`, from Poppler), Markdown and plain text. It
@@ -99,7 +82,7 @@ Re-importing the same name replaces that sample atomically.
 Bench drives `/suggest` on a running engine. Use an isolated engine and `TOT_HOME`
 because the requests create generated rows but are never shown. With no files it
 uses the bundled ferry fixture. Compare models by selecting a model via `/models`
-(or starting it as the default) and running again with the same files and tier.
+(or starting it as the default) and running again with the same files.
 It uses up to 20 fixed cuts per text, primes each cut with the prefix 40 characters
 shorter, and reports HTTP wall time, engine time, and first-word/first-three-word
 matches separately. The first unprimed call is reported separately; for a cold
@@ -130,8 +113,8 @@ window, with a minimum of one character. It is not a count of edits.
   app-facing ID (default `gemma-4-E2B-4bit`). `TOT_FAST_MODEL_DIR`, if set, must
   resolve to a local directory with `config.json`; otherwise omit `model` upstream
   and use the worker default for that ID. Additional IDs are the immediate
-  subdirectories of `TOT_MODELS_DIR` (default: repo `models/`) with `config.json`,
-  discovered at startup. Restart to discover new model directories.
+  subdirectories of `TOT_MODELS_DIR` (default: repo `models/`) with a base MLX
+  `config.json`, discovered at startup. Restart to discover new model directories.
 - `TOT_SAMPLES` defaults to `samples/` under `TOT_HOME` (default:
   `~/Documents/Train of Thought`). `TOT_VOICE` selects `none`, `default` (loose
   `.md`/`.txt` files) or a named directory (read recursively). Without a setting,
@@ -154,8 +137,8 @@ window, with a minimum of one character. It is not a count of edits.
   inference is admitted at a time, with no queue; overlap falls back empty.
   Health is a separate probe with a 1 s deadline.
 - `prompt::base_prompt(samples, text)` joins the sample block with a 6,000-scalar
-  document tail with trailing ASCII spaces/tabs removed. `suggest.rs` sets the
-  tier-specific stop (`\n` for fast, `\n\n` for slow) and sentence limit. On a token
+  document tail with trailing ASCII spaces/tabs removed. `suggest.rs` stops on
+  a newline and limits output to one sentence. On a token
   cap it drops an incomplete final word when a whole word precedes it, matching
   Python's heuristic rather than promising a linguistic parse.
 
@@ -170,8 +153,8 @@ selects the independent word model (default `gemma-4-E2B-4bit`) from
 `TOT_MODELS_DIR` (default `models/` beside the Cargo root). `TOT_WORDS_SCRIPT`
 can override the script for relocated installs. Without the opt-in executable,
 the routes return empty lists. Only one request uses this child at a time;
-overlapping requests fall back empty rather than queuing. The engine reaps both
-stdio workers after draining HTTP requests on shutdown.
+overlapping requests fall back empty rather than queuing. The engine reaps the
+words worker after draining HTTP requests on shutdown.
 
 To rehearse the cutover against fake workers, build both release binaries and
 run `python3 app/proof/engine_journey.py fake` from the repo root. This runs Rune

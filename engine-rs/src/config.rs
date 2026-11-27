@@ -14,8 +14,6 @@ pub struct Config {
     pub fast_model_dir: Option<String>,
     pub words: Option<crate::words::WordsConfig>,
     pub event_log: PathBuf,
-    pub slow_model_dir: Option<PathBuf>,
-    pub inkling_python: PathBuf,
     pub models_dir: PathBuf,
     pub samples_dir: PathBuf,
     pub sample_chars: usize,
@@ -41,20 +39,6 @@ impl Config {
                     .map_err(|_| io::Error::other("TOT_FAST_MODEL_DIR must be valid UTF-8"))?,
             )
         };
-        let dir = var("TOT_SLOW_MODEL", "")?;
-        let slow_model_dir = if dir.is_empty() {
-            None
-        } else {
-            let local = Path::new(&dir).canonicalize()?;
-            if !local.join("config.json").is_file() {
-                return Err(io::Error::other("TOT_SLOW_MODEL must contain config.json").into());
-            }
-            Some(local)
-        };
-        let inkling_python = env::var_os("TOT_INKLING_PYTHON").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/.venv/bin/python"),
-            PathBuf::from,
-        );
         let home = engine_home()?;
         let samples_dir = samples_dir(&home);
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(
@@ -71,8 +55,6 @@ impl Config {
             fast_model,
             fast_model_dir,
             words: crate::words::WordsConfig::from_env()?,
-            slow_model_dir,
-            inkling_python,
             event_log: home.join(".train-o-thought/events.jsonl"),
             models_dir,
             samples_dir,

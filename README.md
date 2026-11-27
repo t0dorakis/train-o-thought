@@ -8,7 +8,7 @@ Pause while writing to see a grey inline completion. Press Tab to accept it or E
 
 ## Run it
 
-On Apple silicon, install the pinned Rust toolchain and `uv`. Put local MLX Gemma weights in `models/gemma-4-E2B-4bit/` (or set `TOT_MODELS_DIR` to their parent). For the slow tier and metaphors, install the VisualInference Inkling 2 Mini MLX 4-bit snapshot in the local Hugging Face cache, or set `TOT_SLOW_MODEL` to its local directory. The launcher does not download weights.
+On Apple silicon, install the pinned Rust toolchain and `uv`. Put local MLX Gemma weights in `models/gemma-4-E2B-4bit/` (or set `TOT_MODELS_DIR` to their parent). The launcher does not download weights.
 
 ```sh
 (cd engine && uv sync --locked)

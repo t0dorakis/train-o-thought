@@ -8,11 +8,11 @@ Status: Rust engine with managed MLX workers; the editor uses the same loopback 
 +-----------------------------+   POST /suggest    +------------------------------+
 | app/  (Rust, Rune)          | -----------------> | engine-rs/  (Rust)  :8765    |
 | black editor, ghost text,   | <----------------- | prompt shape, trimming, log |
-| Tab accepts, Cmd+Enter slow |   POST /feedback   +------------------------------+
+| Tab accepts suggestions     |   POST /feedback   +------------------------------+
 +-----------------------------+                            |
-                                         /                 |               \
-                       mlx_lm.server [::1]:8765     words_worker.py    inkling_worker.py
-                         base completion           word tools        slow completion + metaphors
+                                                    /              \
+                                      mlx_lm.server [::1]:8765    words_worker.py
+                                         base completion         word tools
 ```
 
 The contract between app and engine lives in AGENTS.md under "The seam".
@@ -21,11 +21,9 @@ The contract between app and engine lives in AGENTS.md under "The seam".
 
 **Editor app (`app/`).** Native Mac app in Rust on [Rune](https://github.com/anomalyco/rune), pinned to one `dev` revision. It edits one Markdown file, autosaves it, and draws the suggestion as grey text at the caret. It never builds prompts and never knows model names. DESIGN.md defines its look.
 
-**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns prompt policy, model and voice selection, response shaping and JSONL event logging. MLX stays in separate Python workers. The launcher manages the base server over IPv6 loopback and starts the words and Inkling children on demand over JSON Lines. It reaps owned children on shutdown; an explicit external base URL is borrowed, never restarted or stopped by Rust.
+**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns prompt policy, model and voice selection, response shaping and JSONL event logging. MLX stays in separate Python workers. The launcher manages the base server over IPv6 loopback and starts the words child on demand over JSON Lines. It reaps owned children on shutdown; an explicit external base URL is borrowed, never restarted or stopped by Rust.
 
-**Fast tier.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model simply continues text, which is what tab completion needs. The server's prefix cache means a new keystroke only costs the new tokens.
-
-**Slow tier.** Inkling 2 Mini (Thinking Machines, Apache 2.0), the VisualInference MLX 4-bit build, loaded by a long-lived child with `mlx-vlm`. Inkling is a chat model that thinks before it answers. The engine skips thinking by writing the prompt by hand: it opens the model's turn and places the document there, so the model continues the text directly.
+**Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model simply continues text, which is what tab completion needs. The server's prefix cache means a new keystroke only costs the new tokens.
 
 **Style.** No training. The engine puts up to 12,000 characters of the writer's own texts from `~/Documents/Train of Thought/samples/` as context for suggestions. It re-reads the selected voice on each suggestion request. Word alternatives and surprise use a separate Gemma worker and do not use voice samples.
 
@@ -50,5 +48,4 @@ The test text is short and not the writer's own, so treat the match rates as rou
 ## Open questions
 
 - Gemma 4 E4B scored worse than E2B on the test text, with very short answers. This may be a prompt-shape issue rather than the model.
-- Inkling has no prefix cache in the current setup. Adding mlx-vlm's prompt cache could cut the slow tier to under a second.
 - Retrieval of similar passages from the writer's archive, instead of a fixed sample block.
