@@ -7,3 +7,4 @@ app/build.log
 app/proof/work/
 .venv/
 __pycache__/
+node_modules/

@@ -1,0 +1,19 @@
+#!/usr/bin/env bun
+import { Clock, Console, Effect } from "effect"
+import { parseArgs } from "node:util"
+import { emit, invalid, io, main, run } from "./common.ts"
+
+await main(Effect.gen(function* () {
+  const { values, positionals } = yield* io(() => parseArgs({ allowPositionals: true, options: { help: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } }))
+  if (values.help) {
+    yield* Console.log('Usage: track <issue> "<text>" [--dry-run] [--json]\nPosts a UTC clock-stamped tracker comment using gh saved login. Run in the repository.\n--dry-run previews without posting. JSON stdout. Exit: 0 success, 2 input, 1 tool failure.')
+    return
+  }
+  const [issue, text] = positionals
+  if (positionals.length !== 2 || !issue || !/^\d+$/.test(issue) || Number(issue) <= 0 || !text?.trim())
+    return yield* invalid("provide a positive issue number and nonempty text")
+  const now = yield* Clock.currentTimeMillis
+  const body = `${new Date(now).toISOString()}\n\n${text}`
+  if (values["dry-run"]) yield* emit({ dry_run: true, issue, body })
+  else yield* emit({ url: yield* run("gh", "issue", "comment", issue, "--body", body) })
+}))

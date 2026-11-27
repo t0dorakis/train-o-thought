@@ -1,0 +1,33 @@
+#!/usr/bin/env bun
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { emit, input, main, run } from "./common.ts";
+await main(async () => {
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { help: { type: "boolean" }, "dry-run": { type: "boolean" }, json: { type: "boolean" } } });
+  if (values.help) { console.log("Usage: screenshots <url> <output-directory> [--dry-run] [--json]\nNeeds agent-browser and its installed Chrome. Creates an isolated browser session and closes it.\nCaptures desktop 1440x900 and mobile 390x844, light and dark. Checks actual CSS viewport width.\nReview each PNG against the design reference; screenshots alone are not visual review.\n--dry-run previews without browser/filesystem writes. Exit: 0 success, 2 input, 1 browser failure."); return; }
+  input(positionals.length === 2, "provide URL and output directory");
+  const url = new URL(positionals[0]!);
+  input(["http:", "https:", "file:"].includes(url.protocol), "use http, https or file URL");
+  const directory = resolve(positionals[1]!);
+  const session = `mephisto-proof-${process.pid}-${Date.now()}`;
+  const captures = [ { name: "desktop", width: 1440, height: 900 }, { name: "mobile", width: 390, height: 844 } ];
+  if (values["dry-run"]) { emit({ dry_run: true, url: url.href, directory, captures, themes: ["light", "dark"] }); return; }
+  mkdirSync(directory, { recursive: true });
+  const browser = (...args: string[]) => run("agent-browser", "--session", session, "--json", ...args);
+  const files: string[] = [];
+  try {
+    await browser("open", url.href);
+    for (const capture of captures) for (const theme of ["light", "dark"]) {
+      await browser("set", "viewport", String(capture.width), String(capture.height));
+      await browser("set", "media", theme);
+      const measured = JSON.parse(await browser("eval", "window.innerWidth"));
+      input(measured.data?.result === capture.width, `browser did not apply ${capture.width}px viewport: ${JSON.stringify(measured)}`);
+      await browser("eval", "document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))");
+      const file = resolve(directory, `${capture.name}-${theme}.png`);
+      await browser("screenshot", file);
+      files.push(file);
+    }
+    emit({ files });
+  } finally { await browser("close"); }
+});
