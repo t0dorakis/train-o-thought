@@ -7,8 +7,8 @@ import os
 import time
 import subprocess
 
-work = Path('proof/work')
-work.mkdir(exist_ok=True)
+work = Path(os.environ.get('TOT_PROOF_DIR', 'proof/work'))
+work.mkdir(parents=True, exist_ok=True)
 
 
 def key(t, name, **mods):
@@ -27,7 +27,12 @@ def run(name, initial, events, end, expected, ghost=None, snap=None, measured=No
     result = subprocess.run(['target/release/train-o-thought', draft, '--fake-suggest', fake,
                     '--script', script, '--at', str(end), '--tree', tree,
                     *(['--snap', snap] if snap else []), *(['--realtime'] if realtime else [])],
-                    check=True, stderr=subprocess.PIPE, text=True, env=env)
+                    stderr=subprocess.PIPE, text=True, env=env)
+    assert result.returncode == 0, f'{name}: exit {result.returncode}\n{result.stderr}'
+    readiness = [f'tot-grammar-ready voice={json.dumps(e["name"].split(":", 1)[1])} at={e["t"]:.3f}'
+                 for e in events if e.get('type') == 'mark' and e['name'].startswith('grammar-ready:')]
+    actual_readiness = [line for line in result.stderr.splitlines() if line.startswith('tot-grammar-ready ')]
+    assert actual_readiness == readiness, (name, readiness, result.stderr)
     if measured is not None:
         actual = [line.removeprefix('tot-event ') for line in result.stderr.splitlines()
                   if line.startswith('tot-event ')]
@@ -150,8 +155,8 @@ nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
 assert 'ghost' not in nodes and nodes['editor']['selection'] == [1, 1]
 print('33 existing headless checks passed')
 
-# Grammar uses the real Harper worker even in fake-suggestion mode. Give it wall-clock time
-# and an isolated samples directory, rather than making assertions against the writer's files.
+# Fake suggestions still use the real Harper workers. A script mark is a barrier for
+# the current voice and document, not a delay or a retry of the replay.
 samples = work / 'grammar-samples'
 (samples / 'thesis/nested').mkdir(parents=True, exist_ok=True)
 (samples / 'other').mkdir(exist_ok=True)
@@ -160,9 +165,13 @@ samples = work / 'grammar-samples'
 (samples / 'loose.md').write_text('Plixendra')
 grammar_env = dict(os.environ, TOT_SAMPLES=str(samples.resolve()))
 
-def grammar(name, initial, events, end, expected=None, **kwargs):
+def grammar(name, initial, events, end, expected=None, delay_ms=0, **kwargs):
+    env = dict(grammar_env, TOT_PROOF_GRAMMAR_DELAY_MS=str(delay_ms))
     return run('grammar-' + name, initial, events, end, initial if expected is None else expected,
-               fake='', realtime=True, env=grammar_env, **kwargs)
+               fake='', env=env, **kwargs)
+
+def ready(t, voice='thesis'):
+    return dict(t=t, type='mark', name=f'grammar-ready:{voice}')
 
 def marks(nodes):
     return {tuple(map(int, k.split('-')[2:4])) for k in nodes if k and k.startswith('grammar-mark-')}
@@ -177,42 +186,46 @@ expected_marks = {(8, 10), (17, 22), (41, 48)}
 on = [key(.1, 'g', cmd=True)]
 panel = [key(.1, 'd', cmd=True)]
 assert not marks(grammar('default-off', original, panel, .25))
-n = grammar('panel-on', original, panel + [press(.25, 'grammar-1')], 1.6)
+panel_on = panel + [press(.25, 'grammar-1'), ready(1.)]
+checked = on + [ready(.7)]
+n = grammar('panel-on', original, panel_on, 1.1)
 assert marks(n) == expected_marks and n['grammar-1']['color'] == '#e6e6e6ff'
-n = grammar('panel-off', original, panel + [press(.25, 'grammar-1'), press(1.6, 'grammar-0')], 1.8)
+n = grammar('panel-off', original, panel_on + [press(1.1, 'grammar-0')], 1.2)
 assert not marks(n) and n['grammar-0']['color'] == '#e6e6e6ff'
-assert not marks(grammar('shortcut-off', original, on + [key(1.5, 'g', cmd=True)], 1.7))
-assert not marks(grammar('caret-line', errors, on, 1.5))
-assert marks(grammar('caret-leaves', errors, on + [key(.8, 'Enter')], 2.0, original)) == expected_marks
-assert not marks(grammar('caret-returns', original, on + [key(1.5, 'Up')], 1.7))
+assert not marks(grammar('shortcut-off', original, checked + [key(.8, 'g', cmd=True)], 1.))
+assert not marks(grammar('caret-line', errors, checked, .8))
+assert marks(grammar('caret-leaves', errors, checked + [key(.8, 'Enter'), ready(1.5)], 1.6,
+                     original)) == expected_marks
+assert not marks(grammar('caret-returns', original, checked + [key(.8, 'Up')], 1.))
 
-n = grammar('spans', original, on + [key(.2, 'p', cmd=True)], 1.5)
+n = grammar('spans', original, on + [key(.2, 'p', cmd=True), ready(1.)], 1.1)
 assert marks(n) == expected_marks and 'surprise-8' in n
 assert n['grammar-mark-8-10-0']['rect'][3] == 1.
 multilingual = ('Über den Fluss geht sie zu Fuß, und es ist noch dunkel.\n\n'
                 + errors + '\n\n```\nThis is an test.\n```\n')
 start = len(multilingual[:multilingual.index(errors)].encode())
-assert marks(grammar('language-and-markdown', multilingual, on, 1.5)) == {
+assert marks(grammar('language-and-markdown', multilingual, checked, .8)) == {
     (start + a, start + b) for a, b in expected_marks
 }
 
 voice_doc = 'I met Voicelith, Zorquindle and Plixendra.\n'
-voice_on = on + [key(.2, 'd', cmd=True)]
+voice_on = on + [key(.2, 'd', cmd=True), ready(1.5)]
 def voice_marks(nodes):
     return {voice_doc[a:b] for a, b in marks(nodes)}
 
-assert voice_marks(grammar('active-voice', voice_doc, voice_on, 1.5)) == {'Zorquindle', 'Plixendra'}
-assert voice_marks(grammar('voice-change', voice_doc, voice_on + [press(1.55, 'voice-0')], 2.9)) == {
-    'Voicelith', 'Zorquindle', 'Plixendra'
-}
+# The worker alone takes longer than the old 1.5 s capture. Keep the old capture time.
+n = grammar('active-voice', voice_doc, voice_on, 1.5, delay_ms=1600, realtime=True)
+assert voice_marks(n) == {'Zorquindle', 'Plixendra'}, voice_marks(n)
+n = grammar('voice-change', voice_doc, voice_on + [press(1.55, 'voice-0'), ready(2.25, 'none')], 2.9)
+assert voice_marks(n) == {'Voicelith', 'Zorquindle', 'Plixendra'}, voice_marks(n)
 
-open_fix = on + [dict(t=1.5, type='click', x=272, y=126)]
+open_fix = checked + [dict(t=1.5, type='click', x=272, y=126)]
 n = grammar('open', original, open_fix, 1.7)
 assert n['grammar-message']['text'] == 'incorrect indefinite article.'
 assert [n[f'label-{i}']['text'] for i in range(2)] == ['a', 'an']
 assert n['label-1']['color'] == '#e6e6e6ff'
 assert 'word-underline' not in grammar('dotted-hover', original,
-                                     on + [dict(t=1.5, type='move', x=272, y=126)], 1.7)
+                                     checked + [dict(t=1.5, type='move', x=272, y=126)], 1.7)
 preview_fix = open_fix + [key(1.8, 'Down')]
 grammar('preview', original, preview_fix, 2.0, rendered=fixed)
 grammar('escape', original, preview_fix + [key(2.1, 'Escape')], 2.3)

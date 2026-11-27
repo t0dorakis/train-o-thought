@@ -5,12 +5,12 @@ use harper_core::{
 };
 use rune::Latest;
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     fs,
     ops::Range,
     path::{Component, Path, PathBuf},
-    sync::Arc,
-    time::Duration,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
 };
 
 pub struct Mark {
@@ -243,6 +243,15 @@ mod tests {
     }
 }
 
+// Rune scripts have a fixed virtual timeline. An explicit headless mark pauses that
+// timeline until the real workers finish the current check, without replaying any input.
+// Put the mark after the virtual debounce and before input that needs the marks.
+struct Proof {
+    barriers: VecDeque<(f64, String)>,
+    wake: mpsc::Receiver<()>,
+    ready: bool,
+}
+
 #[derive(Default)]
 pub struct Grammar {
     pub enabled: bool,
@@ -252,10 +261,32 @@ pub struct Grammar {
     dict: Option<Arc<MergedDictionary>>,
     load: Latest<Arc<MergedDictionary>>,
     reply: Latest<Vec<Mark>>,
+    proof: Option<Proof>,
 }
 
 impl Grammar {
-    pub fn setup(&mut self, w: rune::Waker, voice: Option<&str>) {
+    pub fn setup(&mut self, mut w: rune::Waker, voice: Option<&str>) {
+        let barriers: VecDeque<_> = rune::tooling::headless_run()
+            .into_iter()
+            .flat_map(|run| run.marks())
+            .filter_map(|(name, t)| Some((t, name.strip_prefix("grammar-ready:")?.to_owned())))
+            .collect();
+        if !barriers.is_empty() {
+            let (send, wake) = mpsc::sync_channel(1);
+            self.proof = Some(Proof {
+                barriers,
+                wake,
+                ready: false,
+            });
+            w = Arc::new(move || {
+                let _ = send.try_send(());
+                w();
+            });
+            if let Ok(delay) = std::env::var("TOT_PROOF_GRAMMAR_DELAY_MS") {
+                let ms = delay.parse().expect("invalid TOT_PROOF_GRAMMAR_DELAY_MS");
+                self.reply = Latest::default().debounce(Duration::from_millis(ms));
+            }
+        }
         self.load.set_waker(w.clone());
         self.reply.set_waker(w);
         self.voice = voice.unwrap_or("none").to_owned();
@@ -290,9 +321,53 @@ impl Grammar {
         self.reply.cancel();
         self.marks.clear();
         self.due = self.enabled.then_some(now + 0.5);
+        if let Some(proof) = &mut self.proof {
+            proof.ready = false;
+        }
     }
 
     pub fn poll(&mut self, now: f64, edit: &rune::TextEdit, tx: &mut rune::Tx) -> bool {
+        let mut changed = self.poll_workers(now, edit, tx);
+        while let Some((at, voice)) = self
+            .proof
+            .as_mut()
+            .and_then(|p| p.barriers.pop_front_if(|(at, _)| now + 0.0001 >= *at))
+        {
+            assert!(
+                self.enabled && self.voice == voice,
+                "grammar-ready:{voice} at {at:.3}: enabled={}, current voice={:?}",
+                self.enabled,
+                self.voice
+            );
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let proof = self.proof.as_mut().unwrap();
+                if proof.ready {
+                    eprintln!("tot-grammar-ready voice={voice:?} at={at:.3}");
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() || proof.wake.recv_timeout(remaining).is_err() {
+                    panic!(
+                        "grammar-ready:{voice} at {at:.3} timed out: dictionary={}, \
+                        load_pending={}, due={:?}, reply_pending={}, marks={:?}",
+                        self.dict.is_some(),
+                        self.load.is_pending(),
+                        self.due,
+                        self.reply.is_pending(),
+                        self.marks
+                            .iter()
+                            .map(|mark| &mark.range)
+                            .collect::<Vec<_>>()
+                    );
+                }
+                changed |= self.poll_workers(now, edit, tx);
+            }
+        }
+        changed
+    }
+
+    fn poll_workers(&mut self, now: f64, edit: &rune::TextEdit, tx: &mut rune::Tx) -> bool {
         if let Some(d) = self.load.take() {
             self.dict = Some(d);
         }
@@ -308,6 +383,9 @@ impl Grammar {
         }
         if let Some(marks) = self.reply.take() {
             self.marks = marks;
+            if let Some(proof) = &mut self.proof {
+                proof.ready = true;
+            }
             true
         } else {
             false
