@@ -14,7 +14,9 @@ Train of Thought is a personal Mac writing app. It shows grey inline suggestions
 The app only talks to the engine over HTTP on loopback. Default URL: `http://127.0.0.1:8765`, overridable with `TOT_ENGINE_URL`.
 
 - `POST /suggest` with JSON `{"text": "<document text before the caret>", "tier": "fast" | "slow"}` returns `{"suggestion": "<text to insert after the caret>", "model": "<id>", "ms": <int>}`. An empty suggestion means "show nothing".
-- `POST /feedback` with JSON `{"suggestion": "...", "accepted": true|false, "tier": "...", "model": "..."}` returns 204. The app sends it when a suggestion is accepted or dismissed.
+- `/suggest` responses also carry `"id"`, a short string unique to that suggestion.
+- `POST /displayed` with `{"id": "..."}` returns 204. The app sends it once, when a suggestion's ghost text is first drawn on screen. Suggestions that arrive stale and are never drawn get no `/displayed`.
+- `POST /feedback` with JSON `{"id": "...", "outcome": "tab"|"typed"|"escape"|"deviated"|"superseded", "accepted": true|false, "visible_ms": <int>, "suggestion": "...", "tier": "...", "model": "..."}` returns 204. The app sends it exactly once per displayed suggestion when it leaves the screen. `tab`: Tab accepted it. `typed`: the writer typed it through to the end. `escape`: Esc. `deviated`: an edit or caret move that did not match it. `superseded`: replaced by another suggestion (e.g. Cmd+Enter) or cleared for any other reason without a writer decision. `accepted` is true exactly for `tab` and `typed`. `visible_ms` is how long it was on screen.
 
 - `GET /models` returns `{"models": ["<id>", ...], "fast": "<id>", "slow": "<id>"}`: every model the engine can use, and the one each tier uses now.
 - `POST /models` with JSON `{"fast": "<id>"}`, `{"slow": "<id>"}` or both sets the model for a tier and returns the same shape as `GET /models`. Unknown ids return 400. Switching can take a few seconds the first time a model loads.

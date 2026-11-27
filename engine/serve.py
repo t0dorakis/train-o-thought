@@ -15,6 +15,7 @@ import os
 import re
 import threading
 import time
+import uuid
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -120,13 +121,31 @@ def shape(raw: str, text: str, max_sentences: int, hit_limit: bool) -> str:
 TIERS = {"fast": {"max_tokens": 12, "sentences": 1}, "slow": {"max_tokens": 48, "sentences": 2}}
 
 
+LAST_CONF: dict = {}  # confidence features of the latest fast completion, logged with its event
+
+
+def confidence(j: dict) -> dict:
+    """Cheap self-judgement from the model's own token log-probabilities (shadow data for a later gate)."""
+    try:
+        content = j["choices"][0]["logprobs"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return {}
+    lps = [c["logprob"] for c in content if c.get("logprob") is not None]
+    if not lps:
+        return {}
+    first = content[0].get("top_logprobs") or []
+    margin = first[0]["logprob"] - first[1]["logprob"] if len(first) > 1 else None
+    return {"lp_first": round(lps[0], 3), "lp_min": round(min(lps), 3), "lp_mean": round(sum(lps) / len(lps), 3),
+            "margin_first": round(margin, 3) if margin is not None else None, "tokens": len(lps)}
+
+
 def mlx_lm_suggest(path: str | None, text: str, tier: str) -> str:
     """Raw continuation from a base model behind mlx_lm.server (which keeps a prefix cache)."""
     samples = load_samples()
     prompt = (samples + SEPARATOR if samples else "") + doc_tail(text)
     cfg = TIERS[tier]
     req = {"prompt": prompt, "max_tokens": cfg["max_tokens"], "temperature": 0.0,
-           "stop": ["\n"] if tier == "fast" else ["\n\n"]}
+           "stop": ["\n"] if tier == "fast" else ["\n\n"], "logprobs": True, "top_logprobs": 2}
     if path:
         req["model"] = path
     body = json.dumps(req).encode()
@@ -134,6 +153,8 @@ def mlx_lm_suggest(path: str | None, text: str, tier: str) -> str:
     with urllib.request.urlopen(r, timeout=60) as resp:
         j = json.load(resp)
     raw = j["choices"][0]["text"]
+    LAST_CONF.clear()
+    LAST_CONF.update(confidence(j))
     hit = j.get("usage", {}).get("completion_tokens", 0) >= cfg["max_tokens"]
     return shape(raw, text, cfg["sentences"], hit)
 
@@ -273,14 +294,22 @@ class Handler(BaseHTTPRequestHandler):
             text, tier = body.get("text", ""), body.get("tier", "fast")
             tier = tier if tier in TIERS else "fast"
             t0 = time.perf_counter()
+            sid = uuid.uuid4().hex[:12]
             try:
+                LAST_CONF.clear()
                 suggestion, model = suggest(text, tier)
             except Exception as e:  # never break the editor
                 log_event({"kind": "error", "tier": tier, "error": repr(e)})
-                return self._json(200, {"suggestion": "", "model": "", "ms": 0})
+                return self._json(200, {"suggestion": "", "model": "", "ms": 0, "id": sid})
             ms = round((time.perf_counter() - t0) * 1000)
-            log_event({"kind": "shown", "tier": tier, "model": model, "ms": ms, "suggestion": suggestion})
-            return self._json(200, {"suggestion": suggestion, "model": model, "ms": ms})
+            tail = text[-1:]
+            log_event({"kind": "generated", "id": sid, "tier": tier, "model": model, "voice": VOICE["name"], "ms": ms,
+                       "suggestion": suggestion, "doc_chars": len(text), "after_space": tail in (" ", "\t"),
+                       "after_newline": tail == "\n", "after_punct": tail in ".,;:!?", **LAST_CONF})
+            return self._json(200, {"suggestion": suggestion, "model": model, "ms": ms, "id": sid})
+        if self.path == "/displayed":
+            log_event({"kind": "displayed", "id": body.get("id")})
+            return self._json(204)
         if self.path in ("/alternatives", "/metaphors", "/surprise"):
             t0 = time.perf_counter()
             try:
@@ -317,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
             log_event({"kind": "models", "fast": CHOICE["fast"], "slow": CHOICE["slow"], "voice": VOICE["name"]})
             return self._json(200, models_state())
         if self.path == "/feedback":
-            log_event({"kind": "feedback", **{k: body.get(k) for k in ("suggestion", "accepted", "tier", "model")}})
+            log_event({"kind": "feedback", **{k: body.get(k) for k in ("id", "outcome", "accepted", "visible_ms", "suggestion", "tier", "model")}})
             return self._json(204)
         self._json(404, {"error": "not found"})
 
