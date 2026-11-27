@@ -3,6 +3,8 @@
 Loopback HTTP service between the editor and local models.
 POST /suggest  {"text": str, "tier": "fast"|"slow"} -> {"suggestion", "model", "ms"}
 POST /feedback {"suggestion", "accepted", "tier", "model"} -> 204
+GET  /models   -> {"models": [ids], "fast": id, "slow": id}
+POST /models   {"fast"?: id, "slow"?: id} -> same as GET
 """
 
 import json
@@ -20,6 +22,7 @@ LOG = HOME / ".train-o-thought" / "events.jsonl"
 PORT = int(os.environ.get("TOT_ENGINE_PORT", "8765"))
 FAST_URL = os.environ.get("TOT_FAST_URL", "http://127.0.0.1:8081/v1/completions")
 FAST_MODEL = os.environ.get("TOT_FAST_MODEL", "gemma-4-E2B-4bit")
+MODELS_DIR = Path(os.environ.get("TOT_MODELS_DIR", Path(__file__).resolve().parent.parent / "models"))
 SLOW_MODEL_PATH = os.environ.get("TOT_SLOW_MODEL", "")
 SAMPLE_CHARS = int(os.environ.get("TOT_SAMPLE_CHARS", "12000"))
 DOC_CHARS = 6000
@@ -94,19 +97,30 @@ def shape(raw: str, text: str, max_sentences: int, hit_limit: bool) -> str:
     return s.rstrip()
 
 
-def fast_suggest(text: str) -> tuple[str, str]:
+TIERS = {"fast": {"max_tokens": 12, "sentences": 1}, "slow": {"max_tokens": 48, "sentences": 2}}
+
+
+def mlx_lm_suggest(path: str | None, text: str, tier: str) -> str:
+    """Raw continuation from a base model behind mlx_lm.server (which keeps a prefix cache)."""
     samples = load_samples()
     prompt = (samples + SEPARATOR if samples else "") + doc_tail(text)
-    max_tokens = 12
-    body = json.dumps(
-        {"prompt": prompt, "max_tokens": max_tokens, "temperature": 0.0, "stop": ["\n"]}
-    ).encode()
-    req = urllib.request.Request(FAST_URL, body, {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        j = json.load(r)
+    cfg = TIERS[tier]
+    req = {"prompt": prompt, "max_tokens": cfg["max_tokens"], "temperature": 0.0,
+           "stop": ["\n"] if tier == "fast" else ["\n\n"]}
+    if path:
+        req["model"] = path
+    body = json.dumps(req).encode()
+    r = urllib.request.Request(FAST_URL, body, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(r, timeout=60) as resp:
+        j = json.load(resp)
     raw = j["choices"][0]["text"]
-    hit = j.get("usage", {}).get("completion_tokens", 0) >= max_tokens
-    return shape(raw, text, 1, hit), FAST_MODEL
+    hit = j.get("usage", {}).get("completion_tokens", 0) >= cfg["max_tokens"]
+    return shape(raw, text, cfg["sentences"], hit)
+
+
+def fast_suggest(text: str) -> tuple[str, str]:
+    """Used by bench.py: the default server model, fast tier."""
+    return mlx_lm_suggest(None, text, "fast"), FAST_MODEL
 
 
 class Slow:
@@ -120,7 +134,7 @@ class Slow:
         self.lock = threading.Lock()
         self.name = "inkling-2-mini-4bit"
 
-    def suggest(self, text: str) -> str:
+    def suggest(self, text: str, tier: str = "slow") -> str:
         samples = load_samples()
         user = "Continue my text."
         if samples:
@@ -131,16 +145,40 @@ class Slow:
             f"<|message_user|><|content_text|>{user}<|end_message|>"
             f"<|message_model|><|content_text|>{doc_tail(text)}"
         )
-        max_tokens = 48
+        cfg = TIERS[tier]
+        max_tokens = cfg["max_tokens"]
         with self.lock:
             out = self.generate(
                 self.model, self.processor, prompt=prompt, max_tokens=max_tokens, temperature=0.0, verbose=False
             )
         raw = out.text.split("<|end_message|>")[0]
-        return shape(raw, text, 2, out.generation_tokens >= max_tokens)
+        return shape(raw, text, cfg["sentences"], out.generation_tokens >= max_tokens)
 
 
 SLOW = None
+INKLING_ID = "inkling-2-mini-4bit"
+CHOICE = {"fast": FAST_MODEL, "slow": FAST_MODEL}
+
+
+def mlx_lm_models() -> dict[str, str]:
+    if not MODELS_DIR.is_dir():
+        return {}
+    return {p.name: str(p) for p in sorted(MODELS_DIR.iterdir()) if (p / "config.json").exists()}
+
+
+def model_ids() -> list[str]:
+    return list(mlx_lm_models()) + ([INKLING_ID] if SLOW else [])
+
+
+def models_state() -> dict:
+    return {"models": model_ids(), "fast": CHOICE["fast"], "slow": CHOICE["slow"]}
+
+
+def suggest(text: str, tier: str) -> tuple[str, str]:
+    model = CHOICE[tier]
+    if model == INKLING_ID and SLOW:
+        return SLOW.suggest(text, tier), model
+    return mlx_lm_suggest(mlx_lm_models().get(model), text, tier), model
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -154,7 +192,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/health":
-            return self._json(200, {"ok": True, "fast": FAST_MODEL, "slow": SLOW.name if SLOW else None})
+            return self._json(200, {"ok": True, **models_state()})
+        if self.path == "/models":
+            return self._json(200, models_state())
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
@@ -164,18 +204,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad json"})
         if self.path == "/suggest":
             text, tier = body.get("text", ""), body.get("tier", "fast")
+            tier = tier if tier in TIERS else "fast"
             t0 = time.perf_counter()
             try:
-                if tier == "slow" and SLOW:
-                    suggestion, model = SLOW.suggest(text), SLOW.name
-                else:
-                    suggestion, model = fast_suggest(text)
+                suggestion, model = suggest(text, tier)
             except Exception as e:  # never break the editor
                 log_event({"kind": "error", "tier": tier, "error": repr(e)})
                 return self._json(200, {"suggestion": "", "model": "", "ms": 0})
             ms = round((time.perf_counter() - t0) * 1000)
             log_event({"kind": "shown", "tier": tier, "model": model, "ms": ms, "suggestion": suggestion})
             return self._json(200, {"suggestion": suggestion, "model": model, "ms": ms})
+        if self.path == "/models":
+            ids = model_ids()
+            if any(body.get(t) is not None and body.get(t) not in ids for t in TIERS):
+                return self._json(400, {"error": "unknown model", **models_state()})
+            for t in TIERS:
+                if body.get(t):
+                    CHOICE[t] = body[t]
+            log_event({"kind": "models", "fast": CHOICE["fast"], "slow": CHOICE["slow"]})
+            return self._json(200, models_state())
         if self.path == "/feedback":
             log_event({"kind": "feedback", **{k: body.get(k) for k in ("suggestion", "accepted", "tier", "model")}})
             return self._json(204)
@@ -187,5 +234,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     SLOW = Slow(SLOW_MODEL_PATH) if SLOW_MODEL_PATH else None
-    print(f"engine on 127.0.0.1:{PORT} fast={FAST_MODEL} slow={SLOW.name if SLOW else None} samples={SAMPLES_DIR}", flush=True)
+    if SLOW:
+        CHOICE["slow"] = INKLING_ID
+    print(f"engine on 127.0.0.1:{PORT} fast={FAST_MODEL} slow={CHOICE['slow']} samples={SAMPLES_DIR}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
