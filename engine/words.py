@@ -1,5 +1,6 @@
 """Word tools on the fast base model, in-process: alternatives with probabilities, and surprisal."""
 
+import math
 import re
 import threading
 
@@ -26,7 +27,30 @@ class Words:
         logits = self.model(mx.array([ids]))[0].astype(mx.float32)
         return logits - mx.logsumexp(logits, axis=-1, keepdims=True)
 
-    def alternatives(self, before: str, word: str, k: int = 8) -> dict:
+    def _fit(self, ids: list[int], words: list[str], after: str, lead_space: bool) -> list[float]:
+        """log p(word + next few words | before), batched, for each candidate word."""
+        bos = self.tok.bos_token_id
+        seqs, starts = [], []
+        for w in words:
+            short = " ".join(after.split()[:3])
+            sep = after[: len(after) - len(after.lstrip())] or ("" if after[:1] in ",.;:!?" else " ")
+            cont = self.tok.encode((" " if lead_space else "") + w + (sep + short if short and after[:1] not in ",.;:!?" else after[:1]))
+            if cont and cont[0] == bos:
+                cont = cont[1:]
+            seqs.append(ids + cont)
+            starts.append(len(ids))
+        width = max(len(s) for s in seqs)
+        pad = [s + [0] * (width - len(s)) for s in seqs]
+        logits = self.model(mx.array(pad)).astype(mx.float32)
+        lp = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
+        scores = []
+        for i, s in enumerate(seqs):
+            idx = mx.array(s[starts[i]:])
+            rows = lp[i, starts[i] - 1 : len(s) - 1]
+            scores.append(float(mx.take_along_axis(rows, idx[:, None], axis=-1).sum()))
+        return scores
+
+    def alternatives(self, before: str, word: str, k: int = 8, after: str = "") -> dict:
         """Words that could stand where 'word' stands, given the text before it."""
         before = before[-MAX_BEFORE_CHARS:]
         ctx = before.rstrip(" ")
@@ -35,7 +59,7 @@ class Words:
         with self.lock:
             lp = self._logprobs(ids)[-1]
             masked = mx.where(self.word_start if lead_space else mx.ones_like(self.word_start), lp, -mx.inf)
-            top = mx.argsort(-masked)[: k * 3].tolist()
+            top = mx.argsort(-masked)[: k * 5].tolist()
             first = [float(mx.exp(lp[t])) for t in top]
             # extend all candidates together, one batched forward per extra token
             seqs = [[t] for t in top]
@@ -76,6 +100,22 @@ class Words:
                 if WORD.fullmatch(w):
                     cands.append((w, probs[i]))
             p_orig = self.score_word(ids, word, lead_space)
+            # rerank the best unique candidates by how well they fit the words after
+            uniq, seen0 = [], {word.lower()}
+            for cw, cp in sorted(cands, key=lambda x: -x[1]):
+                if cw.lower() in seen0 or (word.lower() not in STOP and cw.lower() in STOP):
+                    continue
+                seen0.add(cw.lower())
+                uniq.append(cw)
+                if len(uniq) >= k * 6:
+                    break
+            if after.strip() and uniq:
+                fit = self._fit(ids, [word] + uniq, after, lead_space)
+                m = max(fit)
+                z = sum(math.exp(f - m) for f in fit)
+                share = [math.exp(f - m) / z for f in fit]
+                p_orig = share[0]
+                cands = list(zip(uniq, share[1:]))
         content = word.lower() not in STOP
         seen, out = set(), []
         for w, p in sorted(cands, key=lambda x: -x[1]):

@@ -2,6 +2,7 @@
 mod engine;
 mod markdown;
 mod storage;
+mod words;
 
 use engine::{Engine, Models, Offer};
 use std::collections::VecDeque;
@@ -35,6 +36,7 @@ enum Phase {
     Showing(Offer),
 }
 struct State {
+    words: words::Words,
     edit: TextEdit,
     saver: storage::Saver,
     engine: Option<Engine>,
@@ -61,6 +63,7 @@ impl State {
         let n = draft.len();
         let spans = markdown::spans(&draft);
         Self {
+            words: Default::default(),
             edit: TextEdit::new(draft),
             saver: storage::Saver::new(path),
             engine: fake.is_none().then(Engine::new).flatten(),
@@ -102,6 +105,7 @@ impl State {
         }
     }
     fn changed(&mut self, tx: &mut Tx) {
+        self.words_changed(tx.clock());
         let e = &self.edit;
         let (a, p) = self.selection;
         // Rune calls change before selection. Only extend a ghost for a pure
@@ -190,6 +194,9 @@ impl State {
         if self.edit.is_composing() {
             return false;
         }
+        if self.word_key(k, tx) {
+            return true;
+        }
         if k.is_command('d') && !k.mods.shift && !k.mods.alt && !k.mods.ctrl {
             self.debug = !self.debug;
             if self.debug {
@@ -226,7 +233,7 @@ impl State {
         }
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut changed = false;
+        let mut changed = self.poll_words(now, tx);
         if let Phase::Debounce(at) = self.phase {
             if now + 0.0001 >= at {
                 self.request("fast");
@@ -278,13 +285,19 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let left = (w / 6.).max(32.);
     let width = (w - left - 32.).clamp(1., 64. * CELL + 0.01);
     cx.set_titlebar(Titlebar::new(32.).controls(s.near_top));
-    let field = text_input(&s.edit, FONT)
+    let preview = s.preview();
+    let shown = preview.as_ref().unwrap_or(&s.edit);
+    let field = text_input(shown, FONT)
         .key("editor")
         .w_full()
         .min_h((h - 112.).max(LINE))
         .color(ink("#E6E6E6"))
         .caret(Color::TRANSPARENT, ink("#2A2A2A"))
-        .spans(s.spans.clone())
+        .spans(if preview.is_some() {
+            markdown::spans(&shown.text)
+        } else {
+            s.spans.clone()
+        })
         .autofocus()
         .no_focus_ring()
         .on_edit(|s: &mut State| &mut s.edit)
@@ -310,7 +323,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.edit.insert("\n");
             s.changed(tx);
         });
+    let field = s.word_field(field);
+    let list = cx.window_layout("word-list");
     let mut root = col()
+        .on_any_press(move |s: &mut State, _, p, tx| s.outside(p.window_x, p.window_y, list, tx))
         .key("ground")
         .on_layout_tx(|s: &mut State, _, tx| {
             if s.needs_focus {
@@ -378,6 +394,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
         );
     }
+    root = s.word_overlays(root, cx);
     if s.debug {
         let label = |value: &str, selected| {
             text(value.to_owned())
@@ -451,6 +468,7 @@ fn main() {
         fonts: FONTS,
         families: ("Geist Mono", "Geist Mono"),
         setup: Some(|s: &mut State, w| {
+            s.setup_words(w.clone());
             s.model_reply.set_waker(w.clone());
             s.latest.set_waker(w);
         }),
