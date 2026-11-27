@@ -48,6 +48,17 @@ impl Engine {
             agent,
         })
     }
+    pub fn post<T: serde::de::DeserializeOwned>(&self, route: &str, body: Value) -> Option<T> {
+        self.agent
+            .post(format!("{}/{route}", self.base))
+            .send_json(body)
+            .ok()?
+            .body_mut()
+            .with_config()
+            .limit(8 * 1024 * 1024)
+            .read_json()
+            .ok()
+    }
     pub fn suggest(&self, text: String, tier: &'static str) -> Option<Offer> {
         let mut res = self
             .agent

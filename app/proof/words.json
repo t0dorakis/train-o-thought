@@ -1,0 +1,10 @@
+{"events":[
+  {"t":0.25,"type":"type","text":"We were walking","every":0.07},
+  {"t":2.3,"type":"key","name":"Tab"},
+  {"t":3.0,"type":"move","x":282,"y":126},
+  {"t":3.9,"type":"click","x":282,"y":126},
+  {"t":5.8,"type":"key","name":"Down"},
+  {"t":6.7,"type":"key","name":"Down"},
+  {"t":7.7,"type":"key","name":"Enter"},
+  {"t":8.6,"type":"key","name":"p","cmd":true}
+]}

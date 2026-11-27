@@ -48,4 +48,30 @@ assert n['last-response']['text'] == 'slow  fake-b  0 ms'
 n = run('hide', '', panel_events + [key(1., 'd', cmd=True), typed(1.1, '.')],
         1.15, 'The train slows.')
 assert 'debug' not in n
-print('10 headless checks passed')
+sentence = 'We were walking at the river.'
+move = dict(t=.2, type='move', x=282, y=126)
+click = dict(t=.4, type='click', x=282, y=126)
+n = run('hover', sentence, [move], .3, sentence)
+x,y,w,h = n['word-underline']['rect']
+assert abs(x-261.6)<1 and abs(w-71.4)<1 and h==1
+opened = [move,click]
+n = run('words', sentence, opened, 1.6, sentence, snap='proof/words.png')
+assert [n[f'label-{i}']['text'] for i in range(6)] == ['walking','waiting','standing','sitting','first light','the pale edge']
+assert [n[f'index-{i}']['text'] for i in range(6)] == ['2%','16%','3%','.4%','~','~']
+down = opened + [key(.6,'Down')]
+run('keep',sentence,down+[key(.8,'Enter')],1.1,sentence.replace('walking','waiting'))
+run('restore',sentence,down+[key(.8,'Escape')],1.1,sentence)
+n = run('surprise',sentence,[key(.3,'p',cmd=True)],1.,sentence,snap='proof/surprise.png')
+assert n['surprise-19']['text'] == '50%'
+run('word-undo',sentence,down+[key(.8,'Enter'),key(.95,'z',cmd=True)],1.1,sentence)
+run('word-type',sentence,down+[typed(.8,'x')],1.,'We were waxlking at the river.')
+run('choice-click',sentence,opened+[dict(t=.8,type='click',key='choice-2')],1.,sentence.replace('walking','standing'))
+n = run('direct-click',sentence,[click],.6,sentence)
+assert 'word-list' in n
+n = run('drag-word',sentence,[dict(t=.2,type='drag',x=282,y=126,dx=50,dur=.3)],.7,sentence)
+assert 'word-list' not in n and n['editor']['selection'] == [10,15]
+n = run('outside',sentence,down+[dict(t=.8,type='click',x=590,y=150)],1.,sentence)
+assert 'word-list' not in n
+n = run('unicode', 'Über déjà-vu', [dict(t=.3,type='click',x=263,y=126)], .6, 'Über déjà-vu')
+assert n['label-0']['text'] == 'déjà-vu'
+print('22 headless checks passed')

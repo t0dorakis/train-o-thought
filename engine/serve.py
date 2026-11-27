@@ -138,6 +138,20 @@ def on_mlx(fn, *args):
     return MLX.submit(fn, *args).result()
 
 
+WORDS_THREAD = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mlx-words")
+WORDS_IDLE = threading.Event()
+WORDS_IDLE.set()
+
+
+def on_words(fn, *args):
+    WORDS_IDLE.clear()
+    try:
+        return WORDS_THREAD.submit(fn, *args).result()
+    finally:
+        if WORDS_THREAD._work_queue.empty():
+            WORDS_IDLE.set()
+
+
 class Slow:
     """Inkling 2 Mini in-process via mlx-vlm, raw prompt with an open model turn (no thinking)."""
 
@@ -254,13 +268,15 @@ class Handler(BaseHTTPRequestHandler):
             t0 = time.perf_counter()
             try:
                 if self.path == "/alternatives":
-                    res = on_mlx(WORDS.alternatives, body.get("before", ""), body.get("word", ""))
+                    res = on_words(WORDS.alternatives, body.get("before", ""), body.get("word", ""), 8, body.get("after", ""))
                     model = WORDS_ID
                 elif self.path == "/metaphors":
+                    time.sleep(0.05)  # let a parallel /alternatives start first
+                    WORDS_IDLE.wait(timeout=3)  # the fast list must not wait behind the slow model
                     res = {"metaphors": on_mlx(metaphors, body.get("before", ""), body.get("word", ""), body.get("after", "")) if SLOW else []}
                     model = SLOW.name if SLOW else ""
                 else:
-                    res = {"words": on_mlx(WORDS.surprise, body.get("text", ""))}
+                    res = {"words": on_words(WORDS.surprise, body.get("text", ""))}
                     model = WORDS_ID
             except Exception as e:
                 log_event({"kind": "error", "path": self.path, "error": repr(e)})
@@ -291,7 +307,7 @@ if __name__ == "__main__":
     SLOW = on_mlx(Slow, SLOW_MODEL_PATH) if SLOW_MODEL_PATH else None
     from words import Words
     WORDS_ID = os.environ.get("TOT_WORDS_MODEL", "gemma-4-E2B-4bit")
-    WORDS = on_mlx(Words, str(MODELS_DIR / WORDS_ID), MLX_LOCK)
+    WORDS = on_words(Words, str(MODELS_DIR / WORDS_ID), threading.Lock())
     if SLOW:
         CHOICE["slow"] = INKLING_ID
     print(f"engine on 127.0.0.1:{PORT} fast={FAST_MODEL} slow={CHOICE['slow']} samples={SAMPLES_DIR}", flush=True)
