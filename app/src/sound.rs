@@ -373,14 +373,15 @@ impl Mixer {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum Family {
+    #[default] // Placeholder for a silent cue.
     Relay,
     Ratchet,
     Motor,
 }
-// 0 = Relay (default), 1 = Ratchet, 2 = Motor.
-const FAMILY: Family = [Family::Relay, Family::Ratchet, Family::Motor][0];
+const TAB_FAMILY: Family = Family::Ratchet;
+const STARTUP_FAMILY: Family = Family::Motor;
 
 struct Texture {
     rate: f32,
@@ -452,6 +453,7 @@ impl Pulse {
 
 #[derive(Default)]
 struct RoughCue {
+    family: Family,
     pulses: [Pulse; 3],
     end: f32,
     tick: u32,
@@ -463,12 +465,13 @@ struct RoughCue {
     predictor: f32,
 }
 impl RoughCue {
-    fn new(pulses: [Pulse; 3], rate: f32) -> Self {
+    fn new(family: Family, pulses: [Pulse; 3], rate: f32) -> Self {
         Self {
+            family,
             end: pulses.iter().map(|pulse| pulse.end).fold(0., f32::max),
             pulses,
             phase: 1., // First sample in the next device buffer, without a resampling delay.
-            step: FAMILY.texture().rate / rate,
+            step: family.texture().rate / rate,
             seed: 0xa4b5_c639,
             ..Self::default()
         }
@@ -476,7 +479,7 @@ impl RoughCue {
     fn tab(chars: usize, rate: f32) -> Self {
         let tail = 0.078 + chars as f32 * 0.002;
         let pulse = Pulse::new;
-        let pulses = match FAMILY {
+        let pulses = match TAB_FAMILY {
             Family::Relay => [
                 pulse(243., 0., 0.069, 1.),
                 pulse(151., 0.025, tail, 0.86),
@@ -493,11 +496,11 @@ impl RoughCue {
                 Pulse::default(),
             ],
         };
-        Self::new(pulses, rate)
+        Self::new(TAB_FAMILY, pulses, rate)
     }
     fn startup(rate: f32) -> Self {
         let pulse = Pulse::new;
-        let pulses = match FAMILY {
+        let pulses = match STARTUP_FAMILY {
             Family::Relay => [
                 pulse(149., 0., 0.52, 0.66),
                 pulse(223.5, 0.21, 0.58, 0.49),
@@ -514,13 +517,13 @@ impl RoughCue {
                 pulse(113., 0.53, 1.03, 0.48),
             ],
         };
-        Self::new(pulses, rate)
+        Self::new(STARTUP_FAMILY, pulses, rate)
     }
     fn sample(&mut self) -> f32 {
         if self.end == 0. {
             return 0.;
         }
-        let texture = FAMILY.texture();
+        let texture = self.family.texture();
         // Low-rate synthesis, zero-order hold at the device rate. The discontinuous pulse
         // intentionally aliases; the quantized prediction residual is not a console codec.
         while self.phase >= 1. {
@@ -635,6 +638,16 @@ mod tests {
         mix.hit(Strike::Glyph('a'), start + Duration::from_millis(1700));
         mix.hit(Strike::Space, start + Duration::from_millis(1900));
         assert_eq!(mix.degree, 0);
+    }
+
+    #[test]
+    fn rough_cues_use_independent_families() {
+        let tab = RoughCue::tab(4, 48_000.);
+        let startup = RoughCue::startup(48_000.);
+        assert!(matches!(tab.family, Family::Ratchet));
+        assert!(matches!(startup.family, Family::Motor));
+        assert_eq!(tab.step, 11_025. / 48_000.);
+        assert_eq!(startup.step, 22_050. / 48_000.);
     }
 
     #[test]
