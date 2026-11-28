@@ -43,7 +43,7 @@ async fn cli_fixture_ignores_hostile_parent_environment() {
         ])
         .env_clear()
         .env("PATH", fixture_path())
-        .env("TOT_SAMPLE_CHARS", "not-a-number")
+        .env("TOT_ENGINE_PORT", "not-a-number")
         .env("TOT_FAST_URL", upstream)
         .kill_on_drop(true)
         .output()

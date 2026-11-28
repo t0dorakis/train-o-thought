@@ -74,7 +74,6 @@ pub(crate) enum Event<'a> {
         #[serde(flatten)]
         offer: &'a SuggestResponse,
         tier: &'a str,
-        voice: &'a str,
         doc_chars: usize,
         after_space: bool,
         after_newline: bool,
@@ -96,7 +95,6 @@ impl<'a> Event<'a> {
     pub(crate) fn generated(
         offer: &'a SuggestResponse,
         tier: &'a str,
-        voice: &'a str,
         text: &str,
         confidence: Option<Confidence>,
     ) -> Self {
@@ -104,7 +102,6 @@ impl<'a> Event<'a> {
         Self::Generated {
             offer,
             tier,
-            voice,
             doc_chars: text.chars().count(),
             after_space: matches!(tail, Some(' ' | '\t')),
             after_newline: tail == Some('\n'),

@@ -18,8 +18,6 @@ const DEFAULT_PROMPT: &str = "{{voice}}\n\n* * *\n\n{{draft}}";
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Choices {
     pub(crate) model: String,
-    pub(crate) voice: String,
-    pub(crate) legacy_voice: bool,
     pub(crate) temperature: f64,
     pub(crate) tokens: u32,
     texts: BTreeMap<String, TextChoice>,
@@ -32,11 +30,9 @@ struct TextChoice {
 }
 
 impl Choices {
-    pub(crate) fn defaults(model: String, voice: String, legacy_voice: bool) -> Self {
+    pub(crate) fn defaults(model: String) -> Self {
         Self {
             model,
-            voice,
-            legacy_voice,
             temperature: 0.,
             tokens: MAX_TOKENS,
             texts: BTreeMap::new(),
@@ -103,13 +99,6 @@ impl Choices {
                     return Err("duplicate text path");
                 }
             }
-            if self.legacy_voice {
-                // Preserve the old voice's activation when first editing individual nodes.
-                for path in files.texts.keys() {
-                    self.texts.insert(path.clone(), self.text(path));
-                }
-                self.legacy_voice = false;
-            }
             for patch in texts {
                 let mut text = self.text(&patch.path);
                 if let Some(on) = patch.on {
@@ -127,24 +116,19 @@ impl Choices {
     fn text(&self, path: &str) -> TextChoice {
         let saved = self.texts.get(path);
         let share = saved.map_or(1., |c| c.share);
-        let on = if self.legacy_voice {
-            voice::includes(&self.voice, path)
-        } else {
-            saved.is_none_or(|c| c.on)
-        };
+        let on = saved.is_none_or(|c| c.on);
         TextChoice { on, share }
     }
 
-    pub(crate) fn active<'a>(&self, files: &'a Files) -> Vec<(&'a str, &'a str, &'a str)> {
-        files
-            .texts
-            .iter()
-            .filter_map(|(path, body)| {
-                let text = self.text(path);
-                let cut = share_cut(body, text.share);
-                (text.on && !cut.is_empty()).then_some((path.as_str(), cut, body.as_str()))
-            })
-            .collect()
+    pub(crate) fn active<'a>(
+        &'a self,
+        files: &'a Files,
+    ) -> impl Iterator<Item = (&'a str, &'a str)> {
+        files.texts.iter().filter_map(|(path, body)| {
+            let text = self.text(path);
+            let cut = share_cut(body, text.share);
+            (text.on && !cut.is_empty()).then_some((path.as_str(), cut))
+        })
     }
 }
 
@@ -157,9 +141,9 @@ impl Files {
     pub(crate) fn read(prompt_path: &Path, samples_dir: &Path) -> io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             template: fs::read_to_string(prompt_path)?,
-            texts: voice::files(samples_dir, true)
+            texts: voice::files(samples_dir)
                 .into_iter()
-                .filter_map(|(_, path)| {
+                .filter_map(|path| {
                     voice::body(&path).ok().and_then(|body| {
                         let relative = path.strip_prefix(samples_dir).ok()?.to_str()?;
                         Some((relative.to_owned(), body))

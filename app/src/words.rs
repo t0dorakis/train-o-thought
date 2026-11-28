@@ -87,7 +87,6 @@ fn ranges(s: &str) -> Vec<Range<usize>> {
 pub struct Words {
     menu: Option<Menu>,
     hover: Option<Rect>,
-    pointer_inside: bool,
     // Rune's textbox moves the caret on down, and resolves its link index on up.
     // Keep the prior line's link table stable through that click.
     press_focus: Option<usize>,
@@ -105,9 +104,23 @@ impl State {
     pub fn toggle_grammar(&mut self, tx: &mut Tx) {
         self.close_words();
         self.grammar.toggle(tx.clock());
+        self.inspector.prefs.grammar = self.grammar.enabled;
+        self.inspector.persist();
         if self.grammar.enabled {
-            self.request_models(None);
+            self.read_settings();
         }
+        tx.instant();
+    }
+    pub fn restore_surprise(&mut self, on: bool) {
+        self.words.surprise = on;
+        self.words.due = on.then_some(0.);
+    }
+    pub fn set_surprise(&mut self, on: bool, tx: &mut Tx) {
+        self.words.surprise = on;
+        self.words_changed(tx.clock());
+        self.words.due = on.then_some(tx.clock());
+        self.inspector.prefs.surprise = on;
+        self.inspector.persist();
         tx.instant();
     }
     pub fn record_grammar_press(&mut self) {
@@ -273,10 +286,7 @@ impl State {
             return true;
         }
         if k.is_command('p') && !k.mods.shift && !k.mods.alt {
-            self.words.surprise = !self.words.surprise;
-            self.words_changed(tx.clock());
-            self.words.due = self.words.surprise.then_some(tx.clock());
-            tx.instant();
+            self.set_surprise(!self.words.surprise, tx);
             return true;
         }
         false
@@ -345,21 +355,18 @@ impl State {
     }
     pub fn word_field(&self, mut field: El) -> El {
         if self.words.menu.is_none() && !self.edit.is_composing() {
-            // Keep the debug panel's controls independent of the field's link focus.
-            if !self.debug || self.words.pointer_inside {
-                // Keep link indices stable when the caret moves on pointer-down.
-                // open_word distinguishes the visible marks from the caret line.
-                for mark in &self.grammar.marks {
-                    let r = &mark.range;
-                    field = field.link(rune::Link::new(
-                        r.clone(),
-                        format!("grammar:{}:{}", r.start, r.end),
-                    ));
-                }
-                for r in ranges(&self.edit.text) {
-                    let id = format!("{}:{}", r.start, r.end);
-                    field = field.link(rune::Link::new(r, id))
-                }
+            // Keep link indices stable when the caret moves on pointer-down.
+            // open_word distinguishes the visible marks from the caret line.
+            for mark in &self.grammar.marks {
+                let r = &mark.range;
+                field = field.link(rune::Link::new(
+                    r.clone(),
+                    format!("grammar:{}:{}", r.start, r.end),
+                ));
+            }
+            for r in ranges(&self.edit.text) {
+                let id = format!("{}:{}", r.start, r.end);
+                field = field.link(rune::Link::new(r, id))
             }
             // Per-glyph geometry keeps multiword marks exact across soft wraps.
             for mark in &self.grammar.marks {
@@ -401,10 +408,7 @@ impl State {
                     .key("word-anchor"),
             );
         }
-        field.on_hover_change(|s: &mut State, over, tx| {
-            s.words.pointer_inside = over;
-            tx.instant()
-        })
+        field
     }
     pub fn word_overlays(&self, mut root: El, cx: &mut Cx<State>) -> El {
         let grey = ink("#5C5C5C");

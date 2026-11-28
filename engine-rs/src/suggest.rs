@@ -43,7 +43,7 @@ pub(crate) async fn suggest(
     let snapshot = state.clone();
     let Ok((selection, prompt, draft)) = tokio::task::spawn_blocking(move || {
         let selection = snapshot.0.models.snapshot();
-        let prompt = selection.render(&body.text, false).prompt;
+        let prompt = selection.render(&body.text).prompt;
         (selection, prompt, body.text)
     })
     .await
@@ -91,13 +91,7 @@ pub(crate) async fn suggest(
     state
         .0
         .events
-        .append(Event::generated(
-            &offer,
-            "fast",
-            &choices.voice,
-            &draft,
-            confidence,
-        ))
+        .append(Event::generated(&offer, "fast", &draft, confidence))
         .await;
     Json(offer)
 }

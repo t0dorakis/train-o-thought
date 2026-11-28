@@ -85,13 +85,13 @@ def main():
 
 
 def prove(opt):
-    port = 8765 if opt.mode == 'full' and not opt.private else 8804
+    port = 8765 if opt.mode == 'full' and not opt.private else int(os.environ.get('TOT_JOURNEY_PORT', '8804'))
     assert_free(port)
     proof = ROOT / '.mephisto-proof' / ('full-private' if opt.private else opt.mode)
     proof.mkdir(parents=True, exist_ok=True)
     url = f'http://127.0.0.1:{port}'
     env = {k: v for k, v in os.environ.items() if not k.startswith('TOT_')}
-    env.update(TOT_ENGINE_URL=url, TOT_HOME=str(proof / 'home'), TOT_VOICE='none')
+    env.update(TOT_ENGINE_URL=url, TOT_HOME=str(proof / 'home'))
     # Full mode exercises the launcher defaults. The one-model check disables words.
     if port != 8765:
         env['TOT_ENGINE_PORT'] = str(port)
@@ -128,9 +128,8 @@ def prove(opt):
             assert engine.poll() is None, 'engine exited; see engine log'
             try:
                 state = http('/health', timeout=2)
-                assert state['ok'] and state['voice'] == 'none', state
-                print('Ready:', state, flush=True)
-                return state
+                assert state['ok'], state
+                return http('/settings')
             except urllib.error.URLError:
                 time.sleep(.1)
         raise TimeoutError('waiting for fast worker readiness')
@@ -178,25 +177,28 @@ def prove(opt):
             assert [row['kind'] for row in linked] in (
                 ['generated'], ['generated', 'displayed'], ['generated', 'displayed', 'feedback'],
             ), linked
-        for outcome, model, voice in expected:
+        for outcome, model in expected:
             feedback = next((row for row in rows if row['kind'] == 'feedback' and
                              (row['outcome'], row['model']) == (outcome, model)), None)
             assert feedback is not None, f'missing {outcome} feedback for {model}; see {events_log}'
             linked = by_id[feedback['id']]
-            assert linked[0]['voice'] == voice and linked[0]['tier'] == 'fast', linked
+            assert linked[0]['tier'] == 'fast', linked
             assert linked[0]['suggestion'] == feedback['suggestion'], linked
             assert feedback['visible_ms'] > 0 and feedback['accepted'] == (outcome == 'tab'), feedback
         return rows
 
     events_log = proof / 'home/.train-o-thought/events.jsonl'
     events_log.unlink(missing_ok=True)
+    (events_log.parent / 'settings.json').unlink(missing_ok=True)
+    (events_log.parent / 'app.json').unlink(missing_ok=True)
     with TemporaryDirectory(dir=proof) as tmp:
         src = Path(tmp) / 'source.md'
         src.write_text('In the evening, the ferry drifted away from the lights. ' * 8 + '\n')
         subprocess.run([BIN, 'voice', src, '--name', 'ferry'], env=env, check=True)
     with launch('engine') as engine:
         state = ready(engine)
-        assert state['fast'] == BASE and state['voices'] == ['none', 'ferry'], state
+        assert state['model'] == BASE and [t['path'] for t in state['texts']] == ['ferry/ferry.md'], state
+        http('/settings', {'texts': [{'path': 'ferry/ferry.md', 'on': False}]})
         if opt.mode in ('fake', 'small'):
             with (proof / 'bench.md').open('w') as output:
                 subprocess.run([BIN, 'bench', '--port', str(port)], stdout=output, env=env, check=True)
@@ -205,11 +207,13 @@ def prove(opt):
             events = json.loads((Path(__file__).with_name('engine-journey.json')).read_text())['events'][:3]
             written, _ = replay('gemma-tab', 2.5, events)
             assert written.startswith('We were walking') and len(written) > len('We were walking'), written
-            lifecycle([('tab', BASE, 'none')])
+            lifecycle([('tab', BASE)])
             assert len(children(engine.pid)) == 1
             return
 
-        assert state['models'][:2] == [BASE, OTHER] and 'slow' not in state, state
+        assert {BASE, OTHER} <= {m['id'] for m in state['models']}, state
+        if [m['id'] for m in state['models']][:2] != [BASE, OTHER]:
+            raise AssertionError('Use an isolated models directory with just E2B and E4B for this replay')
         menu_input = {'before': 'We were ', 'word': 'walking', 'after': ' at the river.'}
         alternatives = http('/alternatives', menu_input)
         assert alternatives['alternatives'], alternatives
@@ -218,9 +222,11 @@ def prove(opt):
         written, nodes = replay('journey', 16, events, video=True)
         replacement = alternatives['alternatives'][0]['word']
         assert written.startswith(f'We were {replacement} ') and written.endswith(' a moment later'), written
-        assert nodes['voice-1']['color'] == '#e6e6e6ff' and nodes['fast-1']['color'] == '#e6e6e6ff'
+        settings = http('/settings')
+        assert settings['texts'][0]['on'] and settings['model'] == OTHER, settings
         assert any(k and k.startswith('surprise-') for k in nodes), 'no Cmd+P scores'
-        rows = lifecycle([('tab', BASE, 'none'), ('escape', OTHER, 'ferry')])
+        rows = lifecycle([('tab', BASE), ('escape', OTHER)])
+        http('/settings', {'model': BASE, 'texts': [{'path': 'ferry/ferry.md', 'on': False}]})
         _, menu = replay('word-menu', 13.5, events)
         assert menu['label-0']['text'] == 'walking', menu.get('label-0')
         assert menu['label-1']['text'] == replacement
@@ -231,7 +237,7 @@ def prove(opt):
 
     with launch('restarted') as engine:
         state = ready(engine)
-        assert state['fast'] == BASE, state
+        assert state['model'] == OTHER, state
         assert http('/suggest', {'text': 'The last ferry cast off'})['suggestion']
         assert len(children(engine.pid)) == 1, 'words should be lazy after restart'
         print('Engine restart healthy; workers are lazy again.', flush=True)

@@ -8,7 +8,6 @@ use std::{
     collections::{HashSet, VecDeque},
     fs,
     ops::Range,
-    path::{Component, Path, PathBuf},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -23,34 +22,10 @@ pub fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
     !a.is_empty() && !b.is_empty() && a.start < b.end && b.start < a.end
 }
 
-fn samples_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("TOT_SAMPLES") {
-        return Some(dir.into());
-    }
-    let home = std::env::var_os("TOT_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Documents/Train of Thought"))
-        })?;
-    Some(home.join("samples"))
-}
-
-fn collect(dir: &Path, recursive: bool, words: &mut HashSet<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() && recursive {
-            collect(&path, true, words);
-        } else if kind.is_file()
-            && matches!(
-                path.extension().and_then(|e| e.to_str()),
-                Some("md" | "txt")
-            )
+fn dictionary(paths: &[String]) -> Arc<MergedDictionary> {
+    let mut words = HashSet::new();
+    for path in paths {
+        if let Ok(path) = crate::storage::sample_path(path)
             && let Ok(sample) = fs::read_to_string(path)
         {
             words.extend(
@@ -59,27 +34,6 @@ fn collect(dir: &Path, recursive: bool, words: &mut HashSet<String>) {
                     .filter(|w| !w.is_empty())
                     .map(str::to_owned),
             );
-        }
-    }
-}
-
-fn dictionary(voice: &str) -> Arc<MergedDictionary> {
-    let mut words = HashSet::new();
-    if let Some(dir) = samples_dir() {
-        let mut components = Path::new(voice).components();
-        match voice {
-            "none" => {}
-            "default" => collect(&dir, false, &mut words),
-            _ if matches!(components.next(), Some(Component::Normal(_)))
-                && components.next().is_none()
-                && !voice.starts_with('.') =>
-            {
-                let folder = dir.join(voice);
-                if folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-                    collect(&folder, true, &mut words);
-                }
-            }
-            _ => {}
         }
     }
     let mut samples = MutableDictionary::new();
@@ -226,7 +180,7 @@ mod tests {
     #[test]
     fn harper_ranges_are_byte_offsets_and_fix_only_the_lint() {
         let text = "“This is an test.”";
-        let marks = check(text, dictionary("none"));
+        let marks = check(text, dictionary(&[]));
         let mark = marks
             .iter()
             .find(|m| &text[m.range.clone()] == "an")
@@ -257,7 +211,7 @@ pub struct Grammar {
     pub enabled: bool,
     pub marks: Vec<Mark>,
     due: Option<f64>,
-    voice: String,
+    paths: Vec<String>,
     dict: Option<Arc<MergedDictionary>>,
     load: Latest<Arc<MergedDictionary>>,
     reply: Latest<Vec<Mark>>,
@@ -265,7 +219,7 @@ pub struct Grammar {
 }
 
 impl Grammar {
-    pub fn setup(&mut self, mut w: rune::Waker, voice: Option<&str>) {
+    pub fn setup(&mut self, mut w: rune::Waker) {
         let barriers: VecDeque<_> = rune::tooling::headless_run()
             .into_iter()
             .flat_map(|run| run.marks())
@@ -289,21 +243,20 @@ impl Grammar {
         }
         self.load.set_waker(w.clone());
         self.reply.set_waker(w);
-        self.voice = voice.unwrap_or("none").to_owned();
         self.reload();
     }
 
     fn reload(&mut self) {
         self.dict = None;
         self.load
-            .request(self.voice.clone(), |voice| dictionary(&voice));
+            .request(self.paths.clone(), |paths| dictionary(&paths));
     }
 
-    pub fn set_voice(&mut self, voice: &str, now: f64) -> bool {
-        if self.voice == voice {
+    pub fn set_samples(&mut self, paths: Vec<String>, rescanned: bool, now: f64) -> bool {
+        if !rescanned && self.paths == paths {
             return false;
         }
-        self.voice = voice.to_owned();
+        self.paths = paths;
         self.reload();
         self.invalidate(now);
         true
@@ -334,10 +287,10 @@ impl Grammar {
             .and_then(|p| p.barriers.pop_front_if(|(at, _)| now + 0.0001 >= *at))
         {
             assert!(
-                self.enabled && self.voice == voice,
-                "grammar-ready:{voice} at {at:.3}: enabled={}, current voice={:?}",
+                self.enabled && self.paths.join(",") == voice,
+                "grammar-ready:{voice} at {at:.3}: enabled={}, active samples={:?}",
                 self.enabled,
-                self.voice
+                self.paths
             );
             let deadline = Instant::now() + Duration::from_secs(5);
             loop {

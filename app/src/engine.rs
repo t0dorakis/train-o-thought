@@ -7,11 +7,26 @@ pub struct Engine {
     agent: ureq::Agent,
 }
 #[derive(serde::Deserialize)]
-pub struct Models {
-    pub models: Vec<String>,
-    pub fast: String,
-    pub voices: Option<Vec<String>>,
-    pub voice: Option<String>,
+pub struct Settings {
+    pub model: String,
+    pub models: Vec<Model>,
+    pub temperature: f32,
+    pub tokens: usize,
+    pub texts: Vec<Sample>,
+    pub prompt_path: std::path::PathBuf,
+}
+#[derive(serde::Deserialize)]
+pub struct Model {
+    pub id: String,
+    pub trial: bool,
+}
+#[derive(serde::Deserialize)]
+pub struct Sample {
+    pub path: String,
+    pub name: String,
+    pub on: bool,
+    pub share: f32,
+    pub tokens: Option<usize>,
 }
 
 #[derive(Debug)]
@@ -20,7 +35,6 @@ pub struct Offer {
     pub displayed: Option<(f64, std::time::Instant)>,
     pub text: String,
     pub used: usize,
-    pub ms: u64,
     pub model: String,
 }
 impl Offer {
@@ -79,20 +93,16 @@ impl Engine {
             text: body["suggestion"].as_str()?.into(),
             model: body["model"].as_str()?.into(),
             used: 0,
-            ms: body["ms"].as_u64()?,
         })
     }
-    pub fn models(&self, switch: Option<(&str, String)>) -> Option<Models> {
-        let url = format!("{}/models", self.base);
-        let mut response = match switch {
-            None => self.agent.get(url).call(),
-            Some((field, value)) => self.agent.post(url).send_json(json!({(field): value})),
-        }
-        .ok()?;
-        response
+    pub fn settings(&self) -> Option<Settings> {
+        self.agent
+            .get(format!("{}/settings", self.base))
+            .call()
+            .ok()?
             .body_mut()
             .with_config()
-            .limit(1024 * 1024)
+            .limit(8 * 1024 * 1024)
             .read_json()
             .ok()
     }

@@ -2,14 +2,13 @@
 mod context;
 mod engine;
 mod grammar;
+mod graph;
 mod markdown;
 mod sound;
 mod storage;
 mod words;
 
-use engine::{Engine, Models, Offer};
-use std::collections::VecDeque;
-type Switch = Option<(&'static str, String)>;
+use engine::{Engine, Offer};
 use rune::{
     App, AppSpec, Color, Cx, El, Key, KeyEvent, Latest, ScrollSpec, Span, TextEdit, TextStyle,
     Titlebar, Tx, col, el, text, text_input,
@@ -60,14 +59,8 @@ struct State {
     word_press: bool,
     // A word press moves the caret on down, but only opens its list on release.
     word_feedback: Option<(Offer, u64)>,
-    debug: bool,
     sound: sound::Sound,
     inspector: context::Inspector,
-    models: Option<Models>,
-    model_reply: Latest<Option<Models>>,
-    model_queue: VecDeque<Switch>,
-    model_busy: bool,
-    last: String,
     phase: Phase,
     latest: Latest<Option<Offer>>,
     selection: (usize, usize),
@@ -84,30 +77,20 @@ impl State {
         let n = draft.len();
         let spans = markdown::spans(&draft);
         let engine = fake.is_none().then(Engine::new).flatten();
-        Self {
+        let inspector = context::Inspector::new(fake.is_some());
+        let mut s = Self {
             words: Default::default(),
             grammar: Default::default(),
             edit: TextEdit::new(draft),
-            saver: storage::Saver::new(path),
+            saver: storage::Saver::new(path, || {}),
             events: engine::Events::new(engine.clone(), fake.is_some()),
             engine,
             fake_seq: 0,
             word_press: false,
             word_feedback: None,
-            models: fake.as_ref().map(|_| Models {
-                models: vec!["fake-a".into(), "fake-b".into()],
-                fast: "fake-a".into(),
-                voices: Some(vec!["none".into(), "thesis".into()]),
-                voice: Some("thesis".into()),
-            }),
             fake,
-            debug: false,
             sound: sound::Sound::new(),
-            inspector: Default::default(),
-            model_reply: Latest::default(),
-            model_queue: VecDeque::new(),
-            model_busy: false,
-            last: String::new(),
+            inspector,
             phase: Phase::Idle,
             latest: Latest::default(),
             selection: (n, n),
@@ -118,7 +101,9 @@ impl State {
             near_top: false,
             active_at: 0.,
             caret_alpha: 1.,
-        }
+        };
+        s.restore_preferences();
+        s
     }
     fn eligible(&self) -> bool {
         let e = &self.edit;
@@ -181,7 +166,7 @@ impl State {
         };
         if !kept {
             self.clear(Outcome::Deviated, Some(tx.clock()));
-            if self.eligible() {
+            if self.eligible() && !self.editing_context() {
                 self.phase = Phase::Debounce(tx.clock() + 0.2);
             }
         } else if matches!(&self.phase,Phase::Showing(o) if o.rest().is_empty()) {
@@ -197,13 +182,10 @@ impl State {
     }
     fn request(&mut self, now: f64) {
         self.clear(Outcome::Superseded, Some(now));
-        if !self.eligible() {
+        if !self.eligible() || self.settings_pending() || self.editing_context() {
             return;
         }
         if let Some(fake) = &self.fake {
-            let models = self.models.as_ref().unwrap();
-            let model = &models.fast;
-            self.last = format!("{model}  0 ms");
             if !fake.is_empty() {
                 self.fake_seq += 1;
                 self.phase = Phase::Showing(Offer {
@@ -211,8 +193,7 @@ impl State {
                     displayed: None,
                     text: fake.clone(),
                     used: 0,
-                    model: model.clone(),
-                    ms: 0,
+                    model: "fake".into(),
                 });
             }
         } else if let Some(engine) = self.engine.clone() {
@@ -223,43 +204,12 @@ impl State {
             );
         }
     }
-    // Serialize mutations so two rapid clicks cannot reach the engine out of order.
-    // Only publish the newest response, including a fresh GET on reopen.
-    fn request_models(&mut self, switch: Switch) {
-        if self.fake.is_some() {
-            if let Some((field, value)) = switch {
-                let m = self.models.as_mut().unwrap();
-                match field {
-                    "fast" => m.fast = value,
-                    "voice" => m.voice = Some(value),
-                    _ => unreachable!(),
-                }
-            }
-        } else if self.model_busy {
-            self.model_queue.push_back(switch);
-        } else if let Some(engine) = self.engine.clone() {
-            self.model_busy = true;
-            self.model_reply
-                .request(switch, move |switch| engine.models(switch));
-        }
-    }
     fn key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         self.finish_word_press(Outcome::Deviated);
         if self.edit.is_composing() {
             return false;
         }
-        if self.word_key(k, tx) {
-            return true;
-        }
-        if k.is_command('d') && !k.mods.shift && !k.mods.alt && !k.mods.ctrl {
-            self.debug = !self.debug;
-            if self.debug {
-                if self.fake.is_none() {
-                    self.models = None;
-                }
-                self.request_models(None);
-            }
-            tx.instant();
+        if !self.editing_context() && self.word_key(k, tx) {
             return true;
         }
         self.sound.key(k);
@@ -285,8 +235,8 @@ impl State {
         }
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut changed = self.poll_context();
-        if !self.inspector.open {
+        let mut changed = self.poll_context(now);
+        if !self.inspector.open && !self.editing_context() {
             changed |= self.poll_words(now, tx);
         }
         // IME preedit can hide the ghost without a committed text change.
@@ -303,34 +253,15 @@ impl State {
             }
         }
         if let Some(reply) = self.latest.take() {
-            if let Some(o) = &reply {
-                self.last = format!("{}  {} ms", o.model, o.ms);
-            }
             self.clear(Outcome::Superseded, Some(now));
             self.phase = reply
                 .filter(|o| !o.text.is_empty() && self.eligible())
                 .map_or(Phase::Idle, Phase::Showing);
             changed = true;
         }
-        if let Some(reply) = self.model_reply.take() {
-            self.model_busy = false;
-            if let Some(next) = self.model_queue.pop_front() {
-                self.request_models(next);
-            } else {
-                self.models = reply;
-                if self.inspector.open {
-                    self.request_context();
-                }
-            }
-            changed = true;
+        if !self.editing_context() {
+            changed |= self.grammar.poll(now, &self.edit, tx);
         }
-        if let Some(voice) = self.models.as_ref().and_then(|m| m.voice.as_deref())
-            && self.grammar.set_voice(voice, now)
-        {
-            self.close_grammar_menu();
-            changed = true;
-        }
-        changed |= self.grammar.poll(now, &self.edit, tx);
         let age = (now - self.active_at).max(0.);
         let half = (age * 2.).floor();
         tx.wake_after(Duration::from_secs_f64(
@@ -354,6 +285,7 @@ impl Drop for State {
     fn drop(&mut self) {
         self.finish_word_press(Outcome::Deviated);
         self.clear(Outcome::Superseded, None);
+        self.finish_context_edit();
     }
 }
 
@@ -370,7 +302,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .window_drag()
         .on_hover_change(|s: &mut State, over, _| s.near_top = over);
     if s.inspector.open {
-        return context::view(s, w, left, width, titlebar);
+        return graph::view(s, w, titlebar);
     }
     let preview = s.preview();
     let shown = preview.as_ref().unwrap_or(&s.edit);
@@ -413,7 +345,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.edit.insert("\n");
             s.changed(tx);
         });
-    let field = s.word_field(field);
+    let field = if s.editing_context() {
+        field
+    } else {
+        s.word_field(field)
+    };
     let list = cx.window_layout("word-list");
     let mut root = col()
         .on_any_press(move |s: &mut State, button, p, tx| {
@@ -505,75 +441,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 }),
         );
     }
-    root = s.word_overlays(root, cx);
-    if s.debug {
-        let label = |value: &str, selected| {
-            text(value.to_owned())
-                .font(TextStyle::new(12., 400.).mono().lh(20.))
-                .color(ink(if selected { "#E6E6E6" } else { "#5C5C5C" }))
-        };
-        let toggle = |name, enabled, set: fn(&mut State, bool, &mut Tx)| {
-            let mut row = rune::row().gap(12.).h(20.).child(label(name, false));
-            for (i, value) in ["off", "on"].into_iter().enumerate() {
-                let on = i == 1;
-                row = row.child(
-                    label(value, enabled == on)
-                        .key(format!("{name}-{i}"))
-                        .on_press_tx(move |s: &mut State, tx| {
-                            set(s, on, tx);
-                            tx.focus("editor", false);
-                            tx.instant();
-                        }),
-                );
-            }
-            row
-        };
-        let grammar = toggle("grammar", s.grammar.enabled, |s, on, tx| {
-            if s.grammar.enabled != on {
-                s.toggle_grammar(tx);
-            }
-        });
-        let sound = toggle("sound", s.sound.enabled(), |s, on, _| s.sound.enable(on));
-        if let Some(m) = &s.models {
-            let mut rows = vec![("fast", &m.fast, &m.models)];
-            if let (Some(current), Some(names)) = (&m.voice, &m.voices) {
-                rows.push(("voice", current, names));
-            }
-            let top = h - 32. - 20. * (rows.len() + 3) as f32;
-            let mut panel = col().key("debug").absolute(left, top);
-            for (field, current, choices) in rows {
-                let mut row = rune::row().gap(12.).h(20.).child(label(field, false));
-                for (i, id) in choices.iter().enumerate() {
-                    let choice = id.clone();
-                    row = row.child(
-                        label(id, current == id)
-                            .key(format!("{field}-{i}"))
-                            .on_press_tx(move |s: &mut State, tx| {
-                                s.request_models(Some((field, choice.clone())));
-                                tx.focus("editor", false);
-                                tx.instant();
-                            }),
-                    );
-                }
-                panel = panel.child(row);
-            }
-            root = root.child(
-                panel.child(grammar).child(sound).child(
-                    rune::row()
-                        .gap(12.)
-                        .h(20.)
-                        .child(label("last", false))
-                        .child(label(&s.last, false).key("last-response")),
-                ),
-            );
-        } else {
-            root = root
-                .child(grammar.absolute(left, h - 92.))
-                .child(sound.absolute(left, h - 72.));
-            if !s.model_busy {
-                root = root.child(label("engine offline", false).absolute(left, h - 52.));
-            }
-        }
+    if !s.editing_context() {
+        root = s.word_overlays(root, cx);
     }
     root.child(titlebar).child(s.context_dot(w))
 }
@@ -590,10 +459,7 @@ fn init() -> State {
             _ => panic!("Unexpected argument: {a}"),
         }
     }
-    let path = path.unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("HOME").expect("no home directory"))
-            .join("Documents/Train of Thought/draft.md")
-    });
+    let path = path.unwrap_or_else(|| storage::home().join("draft.md"));
     let path = std::path::absolute(path).unwrap();
     let draft = storage::open(&path).unwrap_or_else(|e| panic!("Opening {}: {e}", path.display()));
     State::new(path.canonicalize().unwrap(), draft, fake)
@@ -618,13 +484,9 @@ fn main() {
         fonts: FONTS,
         families: ("Geist Mono", "Geist Mono"),
         setup: Some(|s: &mut State, w| {
-            s.grammar.setup(
-                w.clone(),
-                s.models.as_ref().and_then(|m| m.voice.as_deref()),
-            );
+            s.grammar.setup(w.clone());
             s.setup_words(w.clone());
-            s.model_reply.set_waker(w.clone());
-            s.inspector.reply.set_waker(w.clone());
+            s.setup_context(w.clone());
             s.latest.set_waker(w);
         }),
         poll: Some(State::poll),

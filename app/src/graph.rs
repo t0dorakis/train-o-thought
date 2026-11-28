@@ -1,0 +1,540 @@
+use crate::{State, engine, ink};
+use rune::{
+    Color, Cursor, El, Phase, ScrollSpec, Shape, TextStyle, Tx, canvas, col, el, row, text,
+};
+use serde_json::json;
+
+const FONT: TextStyle = TextStyle::new(12., 400.).mono().lh(20.);
+const INSET: f32 = 12.;
+const TEXT_H: f32 = 92.;
+
+fn label(value: impl Into<String>, quiet: bool) -> El {
+    text(value.into())
+        .font(FONT)
+        .color(if quiet { ink("#606060") } else { Color::BLACK })
+}
+
+fn count(tokens: Option<usize>) -> String {
+    tokens.map_or_else(|| "—".into(), |n| n.to_string())
+}
+
+fn button(value: impl Into<String>, quiet: bool) -> El {
+    label(value, quiet).role("button").cursor(Cursor::Pointer)
+}
+
+pub fn view(s: &State, w: f32, titlebar: El) -> El {
+    let margin = if w >= 760. { 48. } else { 20. };
+    let width = (w - 2. * margin).max(1.);
+    let mut page = col().pl(margin).pt(64.).pb(36.).child(budget(s, width));
+    if let Some(settings) = &s.inspector.settings {
+        page = page.child(graph(s, settings, width));
+    }
+    if let Some(error) = &s.inspector.error {
+        page = page.child(
+            label(error, true)
+                .key("context-status")
+                .mt(20.)
+                .w(width)
+                .wrap(),
+        );
+    } else if s.inspector.settings.is_none() {
+        page = page.child(label("…", true).key("context-status").mt(20.));
+    }
+    page = page.child(switches(s).mt(20.));
+    let scroll = s.inspector.graph_scroll.clone();
+    let mut viewport = col()
+        .key("context-view")
+        .w_full()
+        .h_full()
+        .scroll(ScrollSpec::default())
+        .on_scroll_offset(move |pos| scroll.set(pos.offset[1]))
+        .child(page);
+    if s.inspector.restore_graph_scroll {
+        let offset = s.inspector.graph_scroll.get();
+        viewport = viewport.on_layout_tx(move |s: &mut State, _, tx| {
+            s.inspector.restore_graph_scroll = false;
+            tx.scroll_to_instant("context-view", 0., offset);
+        });
+    }
+    col()
+        .key("ground")
+        .w_full()
+        .h_full()
+        .fill(Color::WHITE)
+        .child(viewport)
+        .child(titlebar)
+        .child(s.context_dot(w))
+}
+
+fn budget(s: &State, width: f32) -> El {
+    let (mut total, mut voice, mut draft) = (None, None, None);
+    if let Some(snapshot) = &s.inspector.snapshot {
+        total = snapshot.tokens;
+        if total.is_some() {
+            voice = snapshot
+                .parts
+                .iter()
+                .filter(|p| p.path.is_some())
+                .map(|p| p.tokens)
+                .sum();
+            draft = snapshot
+                .parts
+                .iter()
+                .filter(|p| p.kind == "draft")
+                .map(|p| p.tokens)
+                .sum();
+        }
+    }
+    let mut bar = row().gap(2.).w(width).h(3.).fill(ink("#E6E6E6"));
+    if let (Some(total), Some(voice), Some(draft)) = (total, voice, draft)
+        && total > 0
+    {
+        let ratio = (width - 4.).max(0.) / total as f32;
+        bar = bar
+            .child(el().w(voice as f32 * ratio).h_full().fill(Color::BLACK))
+            .child(el().w(draft as f32 * ratio).h_full().fill(ink("#999999")));
+    }
+    let mut budget = col()
+        .w(width)
+        .h(59.)
+        .gap(8.)
+        .key("context-budget")
+        .child(
+            row()
+                .justify_between()
+                .child(label(format!("{} tokens", count(total)), false).key("budget-total"))
+                .child(
+                    row()
+                        .gap(16.)
+                        .child(label(format!("voice {}", count(voice)), true).key("budget-voice"))
+                        .child(label(format!("draft {}", count(draft)), true).key("budget-draft")),
+                ),
+        )
+        .child(bar);
+    if matches!((voice, draft), (Some(v), Some(d)) if v > d) {
+        budget = budget.child(
+            label("voice outweighs draft", true)
+                .key("budget-note")
+                .border_sides([0., 0., 1., 0.], ink("#B0B0B0"))
+                .w(154.),
+        );
+    }
+    budget
+}
+
+#[derive(Clone, Copy)]
+struct Node {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Node {
+    fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+    fn right(self) -> [f32; 2] {
+        [self.x + self.w, self.y + self.h * 0.5]
+    }
+    fn left(self) -> [f32; 2] {
+        [self.x, self.y + self.h * 0.5]
+    }
+    fn top(self) -> [f32; 2] {
+        [self.x + self.w * 0.5, self.y]
+    }
+    fn bottom(self) -> [f32; 2] {
+        [self.x + self.w * 0.5, self.y + self.h]
+    }
+
+    fn position(mut self, s: &State, id: &str, width: f32) -> Self {
+        let offset = s
+            .inspector
+            .node_drag
+            .as_ref()
+            .filter(|(key, _)| key == id)
+            .map(|(_, delta)| *delta)
+            .or_else(|| s.inspector.prefs.positions.get(id).copied())
+            .unwrap_or_default();
+        self.x = (self.x + offset[0]).clamp(0., (width - self.w).max(0.));
+        self.y = (self.y + offset[1]).max(0.);
+        self
+    }
+
+    fn card(self, id: &str, title: &str, quiet: bool) -> El {
+        col()
+            .key(format!("node-{id}"))
+            .absolute(self.x, self.y)
+            .size(self.w, self.h)
+            .fill(Color::WHITE)
+            .border(1., ink(if quiet { "#B0B0B0" } else { "#333333" }))
+            .px(INSET)
+            .py(8.)
+            .child(handle(id, title, quiet))
+    }
+}
+
+fn handle(id: &str, title: &str, quiet: bool) -> El {
+    let key = id.to_owned();
+    label(title, quiet)
+        .key(format!("move-{id}"))
+        .w_full()
+        .truncate()
+        .cursor(Cursor::Grab)
+        .on_drag(move |s: &mut State, d, tx| {
+            move_node(s, &key, d, tx);
+        })
+}
+
+fn move_node(s: &mut State, id: &str, d: &mut rune::Drag, tx: &mut Tx) {
+    let [x, y] = s
+        .inspector
+        .prefs
+        .positions
+        .get(id)
+        .copied()
+        .unwrap_or_default();
+    match d.phase {
+        Phase::Down => (),
+        Phase::Move => s.inspector.node_drag = Some((id.to_owned(), [x + d.dx, y + d.dy])),
+        Phase::Up => {
+            s.inspector.node_drag = None;
+            if !d.cancelled() && (d.dx.abs() > 1. || d.dy.abs() > 1.) {
+                s.inspector
+                    .prefs
+                    .positions
+                    .insert(id.to_owned(), [x + d.dx, y + d.dy]);
+                s.inspector.persist();
+            }
+        }
+    }
+    tx.instant();
+}
+
+fn wire(mut shape: Shape, from: [f32; 2], to: [f32; 2], weight: f32, off: bool) -> Shape {
+    if !off {
+        return shape.stroke(vec![from, to], weight, ink("#5C5C5C"));
+    }
+    let dx = to[0] - from[0];
+    let dy = to[1] - from[1];
+    let length = dx.hypot(dy);
+    let point = |n: f32| [from[0] + dx * n / length, from[1] + dy * n / length];
+    let mut start = 0.;
+    while start < length {
+        shape = shape.stroke(
+            vec![point(start), point((start + 4.).min(length))],
+            1.,
+            ink("#B0B0B0"),
+        );
+        start += 8.;
+    }
+    shape
+}
+
+fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
+    let compact = width < 670.;
+    let text_w = if compact {
+        (width - 16.).max(1.)
+    } else {
+        (width * 0.26).clamp(170., 248.)
+    };
+    let n = settings.texts.len() as f32;
+    let model_h = 86. + settings.models.len() as f32 * 20.;
+    let (prompt, model, ghost) = if compact {
+        let y = n * (TEXT_H + 12.) + 72.;
+        (
+            Node::new(0., y, width, 64.),
+            Node::new(0., y + 84., width, model_h),
+            Node::new(0., y + 104. + model_h, width, 88.),
+        )
+    } else {
+        let model_w = 264.;
+        let model_x = width - model_w;
+        let middle_x = text_w + (model_x - text_w - 128.) * 0.5;
+        (
+            Node::new(middle_x, 44., 128., 64.),
+            Node::new(model_x, 0., model_w, model_h),
+            Node::new(model_x, model_h + 28., model_w, 88.),
+        )
+    };
+    let prompt = prompt.position(s, "prompt", width);
+    let model = model.position(s, "model", width);
+    let ghost = ghost.position(s, "ghost", width);
+    let add = Node::new(
+        if compact { 16. } else { 0. },
+        n * (TEXT_H + 12.),
+        if compact { 124. } else { text_w },
+        40.,
+    )
+    .position(s, "add", width);
+    let mut height = (add.y + add.h)
+        .max(prompt.y + prompt.h)
+        .max(model.y + model.h)
+        .max(ghost.y + ghost.h);
+    let mut wires = Shape::new();
+    let mut cards = Vec::new();
+    let mut names = std::collections::HashMap::new();
+    for sample in &settings.texts {
+        *names.entry(sample.name.as_str()).or_insert(0) += 1;
+    }
+    for (i, sample) in settings.texts.iter().enumerate() {
+        let id = format!("text:{}", sample.path);
+        let default_x = if compact { 16. } else { 0. };
+        let node = Node::new(
+            default_x,
+            i as f32 * (TEXT_H + 12.),
+            text_w - default_x,
+            TEXT_H,
+        )
+        .position(s, &id, width);
+        height = height.max(node.y + node.h);
+        let share = s
+            .inspector
+            .share_drag
+            .as_ref()
+            .filter(|(path, _)| path == &sample.path)
+            .map_or(sample.share, |(_, value)| *value);
+        let (a, b) = if compact {
+            (node.left(), [prompt.x + 8., prompt.y])
+        } else {
+            (node.right(), prompt.left())
+        };
+        if compact {
+            let lane = if sample.on { 3. } else { 10. };
+            let weight = 0.8 + 2.8 * share;
+            wires = wire(wires, a, [lane, a[1]], weight, !sample.on);
+            wires = wire(wires, [lane, a[1]], [lane, b[1]], weight, !sample.on);
+        } else {
+            wires = wire(wires, a, b, 0.8 + 2.8 * share, !sample.on);
+        }
+        let title = if names[sample.name.as_str()] > 1 {
+            std::path::Path::new(&sample.path)
+                .parent()
+                .and_then(std::path::Path::to_str)
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&sample.path)
+        } else {
+            &sample.name
+        };
+        cards.push(sample_card(node, &id, i, sample, title, share));
+    }
+    let (a, b) = if compact {
+        (prompt.bottom(), model.top())
+    } else {
+        (prompt.right(), model.left())
+    };
+    wires = wire(wires, a, b, 1., false);
+    wires = wire(wires, model.bottom(), ghost.top(), 1., false);
+    let mut graph = el()
+        .key("context-graph")
+        .size(width, height)
+        .mt(28.)
+        .child(canvas(wires).absolute(0., 0.).size(width, height));
+    for card in cards {
+        graph = graph.child(card);
+    }
+    graph
+        .child(
+            add.card("add", "+ text", true).border_dash(4., 4.).child(
+                el().key("add-text")
+                    .label_static("Add text")
+                    .role("button")
+                    .absolute(0., 0.)
+                    .size(add.w, add.h)
+                    .cursor(Cursor::Pointer)
+                    .on_press_tx(State::add_sample)
+                    .on_drag(|s: &mut State, d, tx| move_node(s, "add", d, tx)),
+            ),
+        )
+        .child(
+            prompt.card("prompt", "prompt.md", false).child(
+                button("open", true)
+                    .key("open-prompt")
+                    .on_press_tx(State::open_prompt),
+            ),
+        )
+        .child(model_card(model, settings))
+        .child(
+            ghost.card("ghost", "ghost", true).child(
+                label(
+                    if s.inspector.ghost.is_empty() {
+                        "—"
+                    } else {
+                        s.inspector.ghost.trim_start()
+                    },
+                    true,
+                )
+                .key("context-ghost")
+                .w_full()
+                .truncate(),
+            ),
+        )
+}
+
+fn sample_card(
+    node: Node,
+    id: &str,
+    i: usize,
+    sample: &engine::Sample,
+    title: &str,
+    share: f32,
+) -> El {
+    let track = node.w - INSET * 2.;
+    let path = sample.path.clone();
+    let path_toggle = path.clone();
+    let path_open = path.clone();
+    let on = sample.on;
+    let dot = el()
+        .size(8., 8.)
+        .radius(4.)
+        .border(1., ink("#5C5C5C"))
+        .fill(if on { Color::BLACK } else { Color::WHITE });
+    node.card(id, title, !on)
+        .help(&sample.path)
+        .child(
+            el().key(format!("text-on-{i}"))
+                .role("button")
+                .label_static(if on { "Turn text off" } else { "Turn text on" })
+                .size(28., 28.)
+                .center()
+                .absolute(node.w - 33., 4.)
+                .cursor(Cursor::Pointer)
+                .child(dot)
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.update_setting(json!({"texts":[{"path": path_toggle, "on": !on}]}), tx);
+                }),
+        )
+        .child(
+            el().key(format!("text-share-{i}"))
+                .label(format!("Share {:.0}%", share * 100.))
+                .role("slider")
+                .size(track, 24.)
+                .cursor(Cursor::ResizeEw)
+                .child(el().absolute(0., 11.).size(track, 2.).fill(ink("#E0E0E0")))
+                .child(
+                    el().absolute(0., 11.)
+                        .size(track * share, 2.)
+                        .fill(ink(if on { "#222222" } else { "#999999" })),
+                )
+                .on_drag(move |s: &mut State, d, tx| {
+                    let value = ((d.x / track).clamp(0.05, 1.) * 100.).round() / 100.;
+                    if d.phase == Phase::Up {
+                        s.inspector.share_drag = None;
+                        if !d.cancelled() {
+                            s.update_setting(json!({"texts":[{"path": path, "share": value}]}), tx);
+                        }
+                    } else {
+                        s.inspector.share_drag = Some((path.clone(), value));
+                    }
+                    tx.instant();
+                }),
+        )
+        .child(
+            row()
+                .justify_between()
+                .child(
+                    label(format!("{} tokens", count(sample.tokens)), true)
+                        .key(format!("text-tokens-{i}")),
+                )
+                .child(
+                    button("open", true)
+                        .key(format!("open-text-{i}"))
+                        .on_press_tx(move |s: &mut State, tx| s.open_sample(&path_open, tx)),
+                ),
+        )
+}
+
+fn model_card(node: Node, settings: &engine::Settings) -> El {
+    let mut card = node.card("model", "model", false);
+    for (i, model) in settings.models.iter().enumerate() {
+        let id = model.id.clone();
+        card = card.child(
+            button(
+                format!(
+                    "{} {}{}",
+                    if model.id == settings.model {
+                        "●"
+                    } else {
+                        "○"
+                    },
+                    model.id,
+                    if model.trial { " · trial" } else { "" }
+                ),
+                model.id != settings.model,
+            )
+            .truncate()
+            .w_full()
+            .key(format!("model-{i}"))
+            .help(&model.id)
+            .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"model":id}), tx)),
+        );
+    }
+    let mut temperature = row().gap(8.).child(label("temperature", true));
+    for (i, name) in ["0", ".2", ".4", ".6", ".8", "1", "1.2"]
+        .into_iter()
+        .enumerate()
+    {
+        let value = i as f64 / 5.;
+        temperature = temperature.child(
+            choice(name, (f64::from(settings.temperature) - value).abs() < 0.01)
+                .key(format!("temperature-{i}"))
+                .on_press_tx(move |s: &mut State, tx| {
+                    s.update_setting(json!({"temperature":value}), tx)
+                }),
+        );
+    }
+    let mut tokens = row().gap(12.).child(label("tokens", true));
+    for n in [4, 8, 12, 24] {
+        tokens = tokens.child(
+            choice(n.to_string(), settings.tokens == n)
+                .key(format!("tokens-{n}"))
+                .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"tokens":n}), tx)),
+        );
+    }
+    card.child(temperature).child(tokens)
+}
+
+fn choice(value: impl Into<String>, selected: bool) -> El {
+    let choice = button(value, !selected);
+    if selected {
+        choice.border_sides([0., 0., 1., 0.], Color::BLACK)
+    } else {
+        choice
+    }
+}
+
+fn switches(s: &State) -> El {
+    let mut switches = col().key("context-switches").gap(4.);
+    for (name, enabled, set) in [
+        (
+            "grammar",
+            s.inspector.prefs.grammar,
+            (|s: &mut State, on, tx: &mut Tx| {
+                if s.grammar.enabled != on {
+                    s.toggle_grammar(tx);
+                }
+            }) as fn(&mut State, bool, &mut Tx),
+        ),
+        ("sound", s.sound.enabled(), |s, on, _| {
+            s.sound.enable(on);
+            s.inspector.prefs.sound = on;
+            s.inspector.persist();
+        }),
+        ("surprise", s.inspector.prefs.surprise, State::set_surprise),
+    ] {
+        let mut line = row().gap(12.).child(label(name, true).w(64.));
+        for (i, name_value) in ["off", "on"].into_iter().enumerate() {
+            let on = i == 1;
+            line = line.child(
+                choice(name_value, enabled == on)
+                    .key(format!("{name}-{i}"))
+                    .on_press_tx(move |s: &mut State, tx| {
+                        set(s, on, tx);
+                        tx.instant();
+                    }),
+            );
+        }
+        switches = switches.child(line);
+    }
+    switches
+}

@@ -21,11 +21,11 @@ The contract between app and engine lives in AGENTS.md under "The seam".
 
 **Editor app (`app/`).** Native Mac app in Rust on [Rune](https://github.com/anomalyco/rune), pinned to one `dev` revision. It edits one Markdown file, autosaves it, and draws the suggestion as grey text at the caret. It never builds prompts and never knows model names. DESIGN.md defines its look.
 
-**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns prompt policy, model and voice selection, response shaping and JSONL event logging. MLX stays in separate Python workers. The launcher manages the base server over IPv6 loopback and starts the words child on demand over JSON Lines. It reaps owned children on shutdown; an explicit external base URL is borrowed, never restarted or stopped by Rust.
+**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns prompt policy, model and sample selection, response shaping and JSONL event logging. MLX stays in separate Python workers. The launcher manages the base server over IPv6 loopback and starts the words child on demand over JSON Lines. It reaps owned children on shutdown; an explicit external base URL is borrowed, never restarted or stopped by Rust.
 
 **Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model simply continues text, which is what tab completion needs. The server's prefix cache means a new keystroke only costs the new tokens.
 
-**Style.** No training. The engine puts up to 12,000 characters of the writer's own texts from `~/Documents/Train of Thought/samples/` as context for suggestions. It re-reads the selected voice on each suggestion request. Word alternatives and surprise use a separate Gemma worker and do not use voice samples.
+**Style.** No training. The engine renders `prompt.md` with the enabled samples and the draft. Each sample contributes its chosen share, cut at a word boundary. The editor calls `/rescan` after saving a sample or the prompt. Word alternatives and surprise use a separate Gemma worker and do not use voice samples.
 
 ## Measured on this Mac (M4 Max, 36 GB)
 

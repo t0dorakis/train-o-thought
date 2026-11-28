@@ -13,7 +13,6 @@ pub(crate) fn parts<'a>(samples: &'a str, text: &'a str) -> [&'a str; 3] {
 
 pub(crate) struct Rendered {
     pub(crate) parts: Vec<Piece>,
-    pub(crate) voice_text: String,
     pub(crate) prompt: String,
 }
 
@@ -30,23 +29,9 @@ pub(crate) struct Piece {
 pub(crate) fn render<'a>(
     mut template: &str,
     draft: &str,
-    preview: bool,
-    texts: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    texts: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Rendered {
-    let texts: Vec<_> = texts.into_iter().collect();
-    let voice_text = if preview {
-        texts
-            .iter()
-            .map(|(_, _, full)| *full)
-            .collect::<Vec<_>>()
-            .join(SEPARATOR)
-    } else {
-        String::new()
-    };
-    let active = texts
-        .iter()
-        .filter(|(_, cut, _)| !cut.is_empty())
-        .collect::<Vec<_>>();
+    let active: Vec<_> = texts.into_iter().collect();
     let mut parts = Vec::new();
     let mut push = |kind, path: Option<&str>, text: &str| {
         parts.push(Piece {
@@ -74,7 +59,7 @@ pub(crate) fn render<'a>(
         } else if active.is_empty() {
             template = template.strip_prefix(SEPARATOR).unwrap_or(template);
         } else {
-            for (i, (path, cut, _)) in active.iter().enumerate() {
+            for (i, (path, cut)) in active.iter().enumerate() {
                 if i > 0 {
                     push("separator", None, SEPARATOR);
                 }
@@ -86,11 +71,7 @@ pub(crate) fn render<'a>(
         push("separator", None, template);
     }
     let prompt = parts.iter().map(|piece| piece.text.as_str()).collect();
-    Rendered {
-        parts,
-        voice_text,
-        prompt,
-    }
+    Rendered { parts, prompt }
 }
 
 pub fn doc_tail(text: &str) -> &str {

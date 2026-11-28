@@ -8,11 +8,10 @@ use axum::{
 use reqwest::{Client, Url};
 use serde_json::{Value, json};
 use std::{
-    fs::{self, File, FileTimes},
+    fs,
     net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
 };
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tot_engine::{
@@ -101,8 +100,6 @@ fn config(port: u16, dir: &Path) -> Config {
         managed_fast: None,
         models_dir: dir.join("models"),
         samples_dir: dir.join("samples"),
-        sample_chars: 12000,
-        voice: None,
         words: None,
         event_log: dir.join(".train-o-thought/events.jsonl"),
         home: dir.into(),
@@ -205,7 +202,7 @@ async fn overlapping_suggest_requests_keep_confidence_and_lifecycle_separate() {
     assert!(rows.iter().all(|row| row["ts"].as_f64().unwrap() > 0.0));
     let generated = rows.iter().find(|row| row["id"] == first["id"]).unwrap();
     for (key, value) in json!({"kind": "generated", "lp_first": -0.25, "lp_min": -0.25,
-        "lp_mean": -0.25, "tokens": 1, "margin_first": 1.0, "tier": "fast", "voice": "none",
+        "lp_mean": -0.25, "tokens": 1, "margin_first": 1.0, "tier": "fast",
         "doc_chars": 5, "after_punct": true, "after_space": false, "after_newline": false,
         "suggestion": first["suggestion"], "model": first["model"], "ms": first["ms"]
     })
@@ -254,8 +251,7 @@ async fn health(engine: &Server, status: StatusCode) {
     assert_eq!(r.status(), status);
     assert_eq!(
         r.json::<Value>().await.unwrap(),
-        json!({"ok": status.is_success(), "models": ["gemma-fixture"],
-            "fast": "gemma-fixture", "voices": ["none"], "voice": "none"})
+        json!({"ok": status.is_success()})
     );
 }
 
@@ -494,7 +490,6 @@ async fn settings_validate_atomically_and_restore_on_restart() {
     drop(engine);
     let engine = engine_with(cfg()).await;
     assert_eq!(settings(&engine, None).await, changed);
-    assert_eq!(models(&engine, None, StatusCode::OK).await["fast"], trial);
     for tokens in [4, 8, 12, 24] {
         let view = settings(&engine, Some(json!({"tokens":tokens}))).await;
         assert_eq!(view["tokens"], tokens);
@@ -617,70 +612,16 @@ async fn fast_keeps_first_nonempty_line() {
     assert_eq!(calls.lock().unwrap()[0]["stop"], json!([]));
 }
 
-async fn models(engine: &Server, update: Option<Value>, status: StatusCode) -> Value {
-    let url = format!("http://127.0.0.1:{}/models", engine.port);
-    let request = match update {
-        Some(body) => client().post(url).json(&body),
-        None => client().get(url),
-    };
-    let response = request.send().await.unwrap();
-    assert_eq!(response.status(), status);
-    response.json().await.unwrap()
-}
-
 #[tokio::test]
-async fn mixed_updates_are_atomic_and_only_advertised_choices_are_accepted() {
-    let (worker, calls) = worker(StatusCode::OK, GOOD).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut cfg = config(worker.port, dir.path());
-    let other = model_dir(&cfg.models_dir, "Älternativ");
-    model_dir(&cfg.models_dir, "inkling-2-mini-4bit");
-    let alias = model_dir(&cfg.models_dir, "alias");
-    fs::write(
-        Path::new(&alias).join("config.json"),
-        r#"{"model_type":"inkling2_loop"}"#,
-    )
-    .unwrap();
-    fs::create_dir_all(cfg.models_dir.join("incomplete")).unwrap();
-    let default = model_dir(dir.path(), "explicit-worker-model");
-    cfg.fast_model_dir = Some(default.clone());
-    fs::create_dir_all(cfg.samples_dir.join("Stimme")).unwrap();
-    cfg.voice = Some("none".into());
-    let engine = engine_with(cfg).await;
-    let initial = json!({"models": ["gemma-fixture", "Älternativ"], "fast": "gemma-fixture",
-        "voices": ["none", "Stimme"], "voice": "none"});
-    assert_eq!(models(&engine, None, StatusCode::OK).await, initial);
-    for invalid in [
-        json!({"voice": "Stimme", "fast": "Älternativ", "slow": "gemma-fixture"}),
-        json!({"voice": "Stimme", "fast": "inkling-2-mini-4bit"}),
-        json!({"voice": "Stimme", "fast": "alias"}),
-        json!({"voice": "../Stimme", "fast": "Älternativ"}),
-        json!({"fast": other, "voice": "Stimme"}),
-        json!({"fast": "Älternativ", "voice": 12}),
-    ] {
-        let mut result = models(&engine, Some(invalid), StatusCode::BAD_REQUEST).await;
-        assert!(result.as_object_mut().unwrap().remove("error").is_some());
-        assert_eq!(result, initial);
-        assert_eq!(models(&engine, None, StatusCode::OK).await, initial);
+async fn retired_models_route_is_not_served() {
+    let (worker, _) = worker(StatusCode::OK, GOOD).await;
+    let engine = engine(worker.port).await;
+    for method in [reqwest::Method::GET, reqwest::Method::POST] {
+        assert_eq!(
+            request(&engine, "models", method, None).await.status(),
+            StatusCode::NOT_FOUND
+        );
     }
-    assert_eq!(
-        suggest(&engine, json!({"text": "A"})).await["model"],
-        "gemma-fixture"
-    );
-    let next = models(
-        &engine,
-        Some(json!({"fast": "Älternativ", "voice": "Stimme"})),
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(next["voice"], "Stimme");
-    assert_eq!(
-        suggest(&engine, json!({"tier": "fast", "text": "A"})).await["model"],
-        "Älternativ"
-    );
-    let calls = calls.lock().unwrap();
-    assert_eq!(calls[0]["model"], default);
-    assert_eq!(calls[1]["model"], other);
 }
 
 #[tokio::test]
@@ -695,81 +636,20 @@ async fn retired_metaphor_route_is_not_served() {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
-fn sample(path: &Path, body: impl AsRef<[u8]>, seconds: u64) {
-    fs::write(path, body).unwrap();
-    File::open(path)
-        .unwrap()
-        .set_times(
-            FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
-        )
-        .unwrap();
-}
-
-#[tokio::test]
-async fn voices_use_newest_unicode_samples_up_to_the_cap_and_reread_edits() {
-    let (worker, calls) = worker(StatusCode::OK, GOOD).await;
-    let dir = tempfile::tempdir().unwrap();
-    let mut cfg = config(worker.port, dir.path());
-    cfg.sample_chars = 7;
-    cfg.voice = Some("default".into());
-    let samples = cfg.samples_dir.clone();
-    let named = samples.join("Zürich");
-    fs::create_dir_all(named.join("nested")).unwrap();
-    for name in [".hidden", "none", "default"] {
-        fs::create_dir(samples.join(name)).unwrap();
-    }
-    sample(&samples.join("old.txt"), "Frühalt", 1);
-    sample(&samples.join("new.md"), b" \xffNeu\r\n ", 2);
-    sample(&samples.join("blank.md"), "\u{2003}\n", 3);
-    sample(&samples.join("ignore.pdf"), "ignore", 4);
-    sample(&named.join("nested/part.md"), "ä😀Zürich", 1);
-    let engine = engine_with(cfg).await;
-    let initial = models(&engine, None, StatusCode::OK).await;
-    assert_eq!(initial["voices"], json!(["none", "default", "Zürich"]));
-    assert_eq!(initial["voice"], "default");
-    suggest(&engine, json!({"text": "Weiter"})).await;
-    models(&engine, Some(json!({"voice": "Zürich"})), StatusCode::OK).await;
-    suggest(&engine, json!({"text": "Weiter"})).await;
-    sample(&named.join("nested/part.md"), " neu\r\nja ", 1);
-    suggest(&engine, json!({"text": "Weiter"})).await;
-    models(&engine, Some(json!({"voice": "none"})), StatusCode::OK).await;
-    suggest(&engine, json!({"text": "Weiter"})).await;
-    fs::create_dir(samples.join("Bonn")).unwrap();
-    assert_eq!(
-        models(&engine, None, StatusCode::OK).await["voices"],
-        json!(["none", "default", "Bonn", "Zürich"])
-    );
-    let calls = calls.lock().unwrap();
-    let prompts: Vec<_> = calls
-        .iter()
-        .map(|c| c["prompt"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        prompts,
-        [
-            format!("Neu{SEPARATOR}Früh{SEPARATOR}Weiter"),
-            format!("ä😀Züric{SEPARATOR}Weiter"),
-            format!("neu\nja{SEPARATOR}Weiter"),
-            "Weiter".into()
-        ]
-    );
-}
-
 #[tokio::test]
 async fn context_previews_the_wire_prompt_without_generating_or_logging() {
     let (worker, calls) = worker(StatusCode::OK, GOOD).await;
     let home = tempfile::tempdir().unwrap();
-    let mut cfg = config(worker.port, home.path());
-    cfg.sample_chars = 4;
-    cfg.voice = Some("default".into());
+    let cfg = config(worker.port, home.path());
     fs::create_dir_all(&cfg.samples_dir).unwrap();
-    sample(
-        &cfg.samples_dir.join("voice.md"),
-        "Café on the platform.",
-        1,
-    );
+    fs::write(cfg.samples_dir.join("voice.md"), "Café on the platform.").unwrap();
     let mut engine = engine_with(cfg).await;
     engine.home = Some(home);
+    settings(
+        &engine,
+        Some(json!({"texts":[{"path":"voice.md","share":0.20}]})),
+    )
+    .await;
     let body = json!({"text": "Über die Brücke \t"});
     let preview: Value = client()
         .post(format!("http://127.0.0.1:{}/context", engine.port))
@@ -784,8 +664,8 @@ async fn context_previews_the_wire_prompt_without_generating_or_logging() {
         .unwrap();
     assert!(calls.lock().unwrap().is_empty());
     assert!(!engine.event_log().exists());
-    assert_eq!(preview["voice"], "default");
-    assert_eq!(preview["voice_text"], "Café on the platform.");
+    assert!(preview.get("voice").is_none() && preview.get("voice_text").is_none());
+    assert_eq!(preview["parts"][0]["path"], "voice.md");
     assert_eq!(preview["model"], "gemma-fixture");
     assert_eq!(preview["tokens"], Value::Null); // A borrowed default has no known tokenizer.
     let parts = preview["parts"].as_array().unwrap();
@@ -808,7 +688,7 @@ async fn context_previews_the_wire_prompt_without_generating_or_logging() {
 }
 
 #[tokio::test]
-async fn in_flight_offer_keeps_model_and_voice_during_update() {
+async fn in_flight_offer_keeps_model_and_samples_during_update() {
     use tokio::sync::mpsc;
     let (sent, mut requests) = mpsc::channel(2);
     let release = Arc::new(Notify::new());
@@ -826,11 +706,10 @@ async fn in_flight_offer_keeps_model_and_voice_during_update() {
     ))
     .await;
     let dir = tempfile::tempdir().unwrap();
-    let mut cfg = config(worker.port, dir.path());
+    let cfg = config(worker.port, dir.path());
     let other = model_dir(&cfg.models_dir, "other");
     fs::create_dir_all(cfg.samples_dir.join("old")).unwrap();
-    sample(&cfg.samples_dir.join("old/style.md"), "old voice", 1);
-    cfg.voice = Some("old".into());
+    fs::write(cfg.samples_dir.join("old/style.md"), "old voice").unwrap();
     let mut engine = engine_with(cfg).await;
     engine.home = Some(dir);
     let engine = Arc::new(engine);
@@ -839,10 +718,9 @@ async fn in_flight_offer_keeps_model_and_voice_during_update() {
     let call = requests.recv().await.unwrap();
     assert_eq!(call["prompt"], format!("old voice{SEPARATOR}First"));
     assert!(call.get("model").is_none());
-    models(
+    settings(
         &engine,
-        Some(json!({"voice": "none", "fast": "other"})),
-        StatusCode::OK,
+        Some(json!({"model":"other","texts":[{"path":"old/style.md","on":false}]})),
     )
     .await;
     release.notify_one();
@@ -856,9 +734,7 @@ async fn in_flight_offer_keeps_model_and_voice_during_update() {
     assert_eq!(call["model"], other);
     let events = engine.events();
     assert_eq!(events[0]["tier"], "fast");
-    assert_eq!(events[0]["voice"], "old");
     assert_eq!(events[0]["model"], "gemma-fixture");
-    assert_eq!(events[1]["voice"], "none");
     assert_eq!(events[1]["model"], "other");
 }
 

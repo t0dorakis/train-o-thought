@@ -17,8 +17,6 @@ pub struct Config {
     pub home: PathBuf,
     pub models_dir: PathBuf,
     pub samples_dir: PathBuf,
-    pub sample_chars: usize,
-    pub voice: Option<String>,
 }
 
 impl Config {
@@ -46,8 +44,6 @@ impl Config {
             || Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"),
             PathBuf::from,
         );
-        let sample_chars = var("TOT_SAMPLE_CHARS", "12000")?.parse()?;
-        let voice = var("TOT_VOICE", "")?;
         let (fast_url, managed_fast) = fast_endpoint(fast_model_dir.as_deref())?;
         Ok(Self {
             listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
@@ -60,8 +56,6 @@ impl Config {
             home,
             models_dir,
             samples_dir,
-            sample_chars,
-            voice: (!voice.is_empty()).then_some(voice),
         })
     }
 }

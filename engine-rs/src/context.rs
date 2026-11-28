@@ -9,8 +9,6 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub(crate) struct Context {
-    voice: String,
-    voice_text: String,
     model: String,
     settings: Settings,
     parts: Vec<Piece>,
@@ -38,7 +36,7 @@ pub(crate) async fn context(
     tokio::task::spawn_blocking(move || {
         let models = &state.0.models;
         let selection = models.snapshot();
-        let mut rendered = selection.render(&body.text, true);
+        let mut rendered = selection.render(&body.text);
         let will_generate = !rendered.prompt.trim_matches(is_space).is_empty();
         let counts = if will_generate {
             models.tokenizer(selection.path.as_deref()).and_then(|t| {
@@ -59,8 +57,6 @@ pub(crate) async fn context(
         };
         let choices = selection.choices;
         Json(Context {
-            voice: choices.voice,
-            voice_text: rendered.voice_text,
             model: choices.model,
             settings: Settings {
                 max_tokens: choices.tokens,

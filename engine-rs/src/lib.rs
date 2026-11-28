@@ -74,7 +74,6 @@ pub fn router(state: State) -> Router {
         .route("/displayed", post(events::displayed))
         .route("/feedback", post(events::feedback))
         .route("/health", get(health))
-        .route("/models", get(models::get).post(models::post))
         .route("/settings", get(settings::get).post(settings::post))
         .route("/rescan", post(settings::rescan))
         .route("/alternatives", post(words::alternatives))
@@ -86,8 +85,6 @@ pub fn router(state: State) -> Router {
 #[derive(Serialize)]
 struct Health {
     ok: bool,
-    #[serde(flatten)]
-    models: models::ModelState,
 }
 
 async fn health(
@@ -99,6 +96,5 @@ async fn health(
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    let models = state.0.models.status().await;
-    (status, Json(Health { ok, models }))
+    (status, Json(Health { ok }))
 }

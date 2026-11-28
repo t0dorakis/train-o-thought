@@ -1,5 +1,7 @@
 """Run from app/ after cargo build --release. No model or user draft; stale-response check uses a loopback fixture."""
 import json
+from context_fixture import context_fixture
+from tempfile import TemporaryDirectory
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
@@ -21,7 +23,10 @@ def typed(t, text):
 
 def run(name, initial, events, end, expected, ghost=None, snap=None, measured=None,
         realtime=False, rendered=None, fake=' river', env=None, inspecting=False, size=None,
-        stderr_contains=None, tab_timing=False):
+        stderr_contains=None, tab_timing=False, video=None):
+    env = dict(os.environ) if env is None else env.copy()
+    isolated = TemporaryDirectory(dir=work)
+    env.setdefault('TOT_HOME', str(Path(isolated.name).resolve()))
     draft, script, tree = (work / (name + ext) for ext in ('.md', '.json', '.tree'))
     draft.write_text(initial)
     script.write_text(json.dumps(dict(events=events)))
@@ -29,7 +34,8 @@ def run(name, initial, events, end, expected, ghost=None, snap=None, measured=No
                     *(['--fake-suggest', fake] if fake is not None else []),
                     '--script', script, '--at', str(end), '--tree', tree,
                     *(['--snap', snap] if snap else []), *(['--realtime'] if realtime else []),
-                    *(['--size', size] if size else [])],
+                    *(['--size', size] if size else []),
+                    *(['--video', video, '--fps', '24', '--duration', str(end)] if video else [])],
                     stderr=subprocess.PIPE, text=True, env=env)
     assert result.returncode == 0, f'{name}: exit {result.returncode}\n{result.stderr}'
     if stderr_contains is not None:
@@ -47,7 +53,7 @@ def run(name, initial, events, end, expected, ghost=None, snap=None, measured=No
                   if line.startswith('tot-event ')]
         assert actual == measured, (name, actual, measured)
     nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
-    assert draft.read_text() == expected, name
+    assert draft.read_text() == expected, (name, draft.read_text())
     if inspecting:
         assert 'editor' not in nodes and 'context-view' in nodes, name
     else:
@@ -67,53 +73,94 @@ n = run('context-resume', 'AB', [key(.1, 'Left'), key(.3, 'i', cmd=True),
                                 typed(.4, 'X'), close_dot, typed(.8, 'z')], .9, 'AzB')
 assert n['editor']['selection'] == [2, 2]  # The replay's typing only reaches a focused editor.
 
-# Exercise the HTTP contract through the actual app request, with no model or private voice.
-context_requests = []
-voice_text = ('Some mornings the water was still enough to mirror every window.\n'
-              'Then the first train came through, and the birds lifted from the reeds.')
+def press(t, target):
+    return dict(t=t, type='click', key=target)
 
 
-class ContextFixture(BaseHTTPRequestHandler):
-    def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        context_requests.append((self.path, body))
-        if self.path != '/context':
-            self.send_error(404)
-            return
-        parts = [dict(chars=60, tokens=12), dict(chars=9, tokens=3), dict(chars=4, tokens=1)]
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(json.dumps(dict(voice_text=voice_text, parts=parts, model='fixture')).encode())
-
-    def log_message(self, *args):
-        pass
+def drag(t, node, dx, dy=0):
+    x, y, width, height = node['rect']
+    return dict(t=t, type='drag', x=x + min(width / 2, 20), y=y + height / 2,
+                dx=dx, dy=dy, dur=.25)
 
 
-with HTTPServer(('127.0.0.1', 0), ContextFixture) as server:
-    thread = Thread(target=server.serve_forever)
-    thread.start()
-    try:
-        env = dict(os.environ, TOT_ENGINE_URL=f'http://127.0.0.1:{server.server_port}')
-        draft = 'Rain falls across the tracks.'
-        for size in ('1080x720', '390x720'):
-            n = run(f'context-dark-{size}', draft, [], .1, draft, size=size,
-                    snap=work / f'context-dark-{size}.png')
+# Replay the live seam. 8818 is the dedicated #28 proof port; CI can use ephemeral ports.
+port = int(os.environ.get('TOT_CONTEXT_PROOF_PORT', 0))
+draft = 'Rain falls across the tracks.'
+for size in ('1080x720', '390x720'):
+    name = f'context-{size}'
+    with TemporaryDirectory(dir=work) as directory:
+        home = Path(directory).resolve()
+        with context_fixture(home, port) as (url, state, requests):
+            env = dict(os.environ, TOT_ENGINE_URL=url, TOT_HOME=str(home), TOT_PROOF_SOUND='no-device')
+            n = run(name + '-dark', draft, [key(.15, 'd', cmd=True)], .2, draft, size=size,
+                    env=env, snap=work / f'{name}-dark.png')
             assert n['context-mark']['rect'][2:] == [8, 8]
             assert n['context-mark']['fill'] == '#e6e6e6ff' and n['ground']['fill'] == '#000000ff'
-            n = run(f'context-white-{size}', draft, [key(.1, 'Left'), open_dot], 1., draft,
-                    realtime=True, fake=None, env=env, inspecting=True, size=size,
-                    snap=work / f'context-white-{size}.png')
+            assert 'debug' not in n and 'grammar-0' not in n
+            inspect = [key(.15, 'Left'), dict(open_dot, t=.28)]
+            n = run(name + '-white', draft, inspect, .65, draft, realtime=True, fake=None,
+                    env=env, inspecting=True, size=size, snap=work / f'{name}-white.png')
             assert n['context-mark']['fill'] == '#000000ff' and n['ground']['fill'] == '#ffffffff'
-            assert n['context-voice-text']['text'] == voice_text
-            assert [n[f'context-node-{i}']['text'] for i in range(5)] == [
-                'voice', '* * *', 'draft', 'model', 'ghost']
-            widths = [n[f'context-share-{i}']['rect'][2] for i in range(3)]
-            assert abs(widths[0] / sum(widths) - .75) < .01, widths
-    finally:
-        server.shutdown()
-        thread.join()
-assert context_requests == [('/context', {'text': draft[:-1]})] * 2, context_requests
-print('Context inspection checks passed (dot, shortcut, HTTP snapshot, graph and caret restore)')
+            assert n['context-ghost']['text'] == 'stayed just above the water.'
+            assert n['budget-total']['text'] == '18 tokens' and 'budget-note' in n
+            assert n['text-tokens-1']['text'] == '8 tokens'
+            original_position = n['node-text:ferry.md']['rect'][:2]
+            assert requests[0] == ('/settings', None) and len(requests) == 3, requests
+            assert ('/context', {'text': draft[:-1]}) in requests
+            assert ('/suggest', {'text': draft[:-1], 'tier': 'fast'}) in requests
+            assert not any(path in ('/displayed', '/feedback') for path, _ in requests)
+            move_text = drag(.7, n['move-text:ferry.md'], 10, 4)
+            share_text = drag(1.12, n['text-share-1'], 83)
+            settings = [move_text, press(1.02, 'text-on-1'), share_text,
+                        press(1.55, 'model-1'), press(1.7, 'temperature-3'), press(1.85, 'tokens-12')]
+            if size == '390x720':
+                # Same graph in a vertical flow; wheel up off-screen nodes before key-based clicks.
+                settings.insert(3, dict(t=1.44, type='wheel', x=230, y=450, dy=-180))
+            if size == '1080x720':
+                settings.extend([press(2., 'grammar-1'), press(2.15, 'sound-0'), press(2.3, 'surprise-1')])
+            files = [press(2.5, 'open-prompt'), typed(2.7, '\nEnd.'), press(3., 'context-dot'),
+                     press(3.4, 'add-text'), typed(3.6, 'The lights stayed on.'), press(4.2, 'context-dot')]
+            if size == '390x720':
+                files.insert(3, dict(t=3.25, type='wheel', x=230, y=450, dy=180))
+            events = inspect + settings + files + [press(4.65, 'context-dot'), typed(4.85, '!'), key(5., 'Left')]
+            requests.clear()
+            n = run(name + '-journey', draft, events, 5.85, draft[:-1] + '!.',
+                    realtime=True, fake=None, env=env, size=size,
+                    snap=work / f'{name}-journey.png',
+                    video=work / f'{name}-journey.mp4' if os.environ.get('TOT_PROOF_VIDEO') else None)
+            assert n['editor']['selection'] == [len(draft) - 1] * 2, n['editor']
+            if size == '1080x720':
+                assert 'surprise-5' in n  # White-view switch drives the real writing overlay.
+            assert (home / 'prompt.md').read_text().endswith('{{draft}}\nEnd.'), (home / 'prompt.md').read_text()
+            assert (home / 'samples/text-1.md').read_text() == 'The lights stayed on.'
+            assert [path for path, _ in requests].count('/rescan') >= 3
+            assert state['model'] == 'LFM2.5-2.6B-Base' and state['tokens'] == 12 and state['temperature'] == .6, state
+            winter = next(t for t in state['texts'] if t['path'] == 'winter.txt')
+            assert winter['on'] and .30 < winter['share'] < .72, winter
+            prefs = json.loads((home / '.train-o-thought/app.json').read_text())
+            assert prefs['positions']['text:ferry.md'] == [10., 4.]
+            n = run(name + '-restored', draft, inspect, .65, draft, realtime=True, fake=None,
+                    env=env, inspecting=True, size=size, snap=work / f'{name}-restored.png')
+            assert n['model-1']['text'].startswith('●')
+            assert n['node-text:ferry.md']['rect'][:2] == [original_position[0] + 10, original_position[1] + 4]
+            assert n['temperature-3']['color'] == '#000000ff' and n['tokens-12']['color'] == '#000000ff'
+            if size == '1080x720':
+                assert prefs['grammar'] and prefs['surprise'] and not prefs['sound']
+                assert all(n[k]['color'] == '#000000ff' for k in ('grammar-1', 'sound-0', 'surprise-1'))
+            if size == '1080x720':
+                for folder in ('fable-250', 'thesis'):
+                    path = home / 'samples' / folder
+                    path.mkdir()
+                    (path / 'voice.md').write_text(f'Sample from {folder}.')
+                requests.clear()
+                # Reopen and save an existing sample; its rescan also discovers new nested files.
+                more = inspect + [press(.7, 'open-text-0'), typed(.9, ' Again.'), press(1.25, 'context-dot')]
+                n = run(name + '-duplicate-names', draft, more, 1.7, draft, realtime=True,
+                        fake=None, env=env, size=size, inspecting=True)
+                assert n['move-text:fable-250/voice.md']['text'] == 'fable-250'
+                assert n['move-text:thesis/voice.md']['text'] == 'thesis'
+                assert (home / 'samples/ferry.md').read_text().endswith(' Again.')
+            print(f'{size}: context graph, live preview, settings, Markdown edits and caret restore passed')
 
 run('partial', '', [typed(.1,'A'), typed(.49,' r')], .65, 'A r', 'iver')
 run('undo', '', [typed(.1,'A'), key(.5,'Tab'), key(.6,'z',cmd=True)], .69, 'A')
@@ -124,52 +171,30 @@ run('eol', 'A\nB', [key(.1,'Left'), key(.15,'Left'), typed(.2,'x'), key(.6,'Tab'
 n = run('scroll', 'A\n' * 48, [typed(.4,'B')], .9, 'A\n' * 48 + 'B', ' river')
 assert 0 <= n['caret']['rect'][1] <= 240, n['caret']['rect']
 assert 'debug' not in n
-panel_events = [typed(.1, 'The train slows'), key(.7, 'd', cmd=True),
-                dict(t=.8, type='click', key='fast-1'), typed(.9, '.')]
-n = run('debug', '', panel_events, 1.2, 'The train slows.', ' river', work / 'debug.png')
-assert n['editor']['focused']
-assert n['caret']['rect'][2] == 2.
-assert n['fast-0']['color'] == '#5c5c5cff' and n['fast-1']['color'] == '#e6e6e6ff'
-assert n['last-response']['text'] == 'fake-b  0 ms'
-assert not any(k and k.startswith('slow-') for k in n)
-assert [n[f'voice-{i}']['text'] for i in range(2)] == ['none', 'thesis']
-assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#5c5c5cff', '#e6e6e6ff']
-n = run('voice', '', panel_events + [dict(t=1.3, type='click', key='voice-0')],
-        1.4, 'The train slows.', ' river')
-assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#e6e6e6ff', '#5c5c5cff']
-n = run('hide', '', panel_events + [key(1.3, 'd', cmd=True), typed(1.4, 'X')],
-        1.45, 'The train slows.X')
-assert 'debug' not in n
-
-# Use the same input and check both saved text and caret in all three states.
-sound_panel = [key(.1, 'd', cmd=True)]
-sound_off = dict(t=.2, type='click', key='sound-0')
-sound_on = dict(t=.3, type='click', key='sound-1')
-sound_keys = [typed(.4, 'A trainx'), key(.62, 'Backspace'), key(.72, 'Enter'),
-              typed(.8, 'Again.'), key(1.22, 'Tab')]
-for mode, toggle_keys, selected in [('default', [], 1), ('off', [sound_off], 0),
-                                    ('no-device', [sound_off, sound_on], 1)]:
+# Sound settings live in the white view, and never change typing or Tab behavior.
+sound_panel = [key(.1, 'i', cmd=True)]
+sound_off = press(.2, 'sound-0')
+sound_on = press(.3, 'sound-1')
+close_sound = press(.35, 'context-dot')
+sound_keys = [typed(.52, 'A trainx'), key(.78, 'Backspace'), key(.88, 'Enter'),
+              typed(1., 'Again.'), key(1.42, 'Tab')]
+for mode, switch in [('default', []), ('off', [sound_off]), ('no-device', [sound_off, sound_on])]:
     no_device = mode == 'no-device'
     expected = 'A train\nAgain. The lights went out.'
-    n = run('sound-' + mode, '', sound_panel + toggle_keys + sound_keys, 1.34, expected,
+    n = run('sound-' + mode, '', sound_panel + switch + [close_sound] + sound_keys, 1.55, expected,
             fake=' The lights went out.',
             env=dict(os.environ, TOT_PROOF_SOUND='no-device') if no_device else None,
             realtime=no_device, stderr_contains='tot-sound no output device' if no_device else None)
-    assert [n[f'sound-{i}']['text'] for i in range(2)] == ['off', 'on']
-    assert n[f'sound-{selected}']['color'] == '#e6e6e6ff'
-    assert n[f'sound-{1 - selected}']['color'] == '#5c5c5cff'
-    assert n['editor']['focused'] and n['editor']['selection'] == [len(expected)] * 2
-print('Sound panel checks passed (same typing and Tab acceptance when on, muted or without a device)')
+    assert n['editor']['selection'] == [len(expected)] * 2
+print('Sound checks passed (same typing and Tab acceptance when on, muted or without a device)')
 
-# Opt into real Core Audio timing: the standard replay does not require an audio device
-# or depend on its buffer size. This probe must receive exactly the two unmuted accepts.
+# Optional real Core Audio timing; normal replay does not require an audio device.
 if os.environ.get('TOT_PROOF_TAB_LATENCY') == '1':
     accepted = ' river'
-    events = sound_panel + [typed(.4, 'A'), key(.82, 'Tab'),
-                            dict(sound_off, t=1.1), typed(1.3, '.'), key(1.72, 'Tab'),
-                            dict(sound_on, t=2.), key(2.2, 'Escape'), key(2.4, 'Tab'),
-                            typed(2.6, '.'), key(3.03, 'Tab')]
-    run('sound-live', '', events, 3.5, 'A river. river. river', ghost=accepted, fake=accepted,
+    events = [typed(.4, 'A'), key(.82, 'Tab'), key(1., 'i', cmd=True), sound_off | {'t': 1.1},
+              press(1.2, 'context-dot'), typed(1.3, '.'), key(1.72, 'Tab'), key(1.85, 'i', cmd=True),
+              sound_on | {'t': 2.}, press(2.1, 'context-dot'), typed(2.6, '.'), key(3.03, 'Tab')]
+    run('sound-live', '', events, 3.5, 'A river. river. river', fake=accepted,
         realtime=True, env=dict(os.environ, TOT_PROOF_SOUND='live'), tab_timing=True)
 
 sentence = 'We were walking at the river.'
@@ -255,25 +280,16 @@ with HTTPServer(('127.0.0.1', 0), LateReply) as server:
 assert requests == [('/suggest', {'text': 'AB', 'tier': 'fast'})], requests
 nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
 assert 'ghost' not in nodes and nodes['editor']['selection'] == [1, 1]
-print('Headless editor checks passed (completion, lifecycle, debug panel, word choice and surprise)')
+print('Headless editor checks passed (completion, lifecycle, word choice and surprise)')
 
-# Fake suggestions still use the real Harper workers. A script mark is a barrier for
-# the current voice and document, not a delay or a retry of the replay.
-samples = work / 'grammar-samples'
-(samples / 'thesis/nested').mkdir(parents=True, exist_ok=True)
-(samples / 'other').mkdir(exist_ok=True)
-(samples / 'thesis/nested/sample.txt').write_text('Voicelith')
-(samples / 'other/sample.md').write_text('Zorquindle')
-(samples / 'loose.md').write_text('Plixendra')
-grammar_env = dict(os.environ, TOT_SAMPLES=str(samples.resolve()))
-
-def grammar(name, initial, events, end, expected=None, delay_ms=0, **kwargs):
-    env = dict(grammar_env, TOT_PROOF_GRAMMAR_DELAY_MS=str(delay_ms))
+# An explicit script mark waits for the real Harper check, independent of CPU timing.
+def grammar(name, initial, events, end, expected=None, **kwargs):
     return run('grammar-' + name, initial, events, end, initial if expected is None else expected,
-               fake='', env=env, **kwargs)
+               fake='', **kwargs)
 
-def ready(t, voice='thesis'):
-    return dict(t=t, type='mark', name=f'grammar-ready:{voice}')
+
+def ready(t):
+    return dict(t=t, type='mark', name='grammar-ready:')
 
 def marks(nodes):
     return {tuple(map(int, k.split('-')[2:4])) for k in nodes if k and k.startswith('grammar-mark-')}
@@ -286,14 +302,12 @@ original = errors + '\n'
 fixed = original.replace('an test', 'a test')
 expected_marks = {(8, 10), (17, 22), (41, 48)}
 on = [key(.1, 'g', cmd=True)]
-panel = [key(.1, 'd', cmd=True)]
-assert not marks(grammar('default-off', original, panel, .25))
-panel_on = panel + [press(.25, 'grammar-1'), ready(1.)]
+assert not marks(grammar('default-off', original, [], .25))
 checked = on + [ready(.7)]
-n = grammar('panel-on', original, panel_on, 1.1)
-assert marks(n) == expected_marks and n['grammar-1']['color'] == '#e6e6e6ff'
-n = grammar('panel-off', original, panel_on + [press(1.1, 'grammar-0')], 1.2)
-assert not marks(n) and n['grammar-0']['color'] == '#e6e6e6ff'
+panel_on = [key(.1, 'i', cmd=True), press(.25, 'grammar-1'), press(.4, 'context-dot'), ready(1.)]
+assert marks(grammar('switch-on', original, panel_on, 1.1)) == expected_marks
+assert not marks(grammar('switch-off', original, panel_on + [key(1.1, 'i', cmd=True),
+                         press(1.2, 'grammar-0'), press(1.3, 'context-dot')], 1.4))
 assert not marks(grammar('shortcut-off', original, checked + [key(.8, 'g', cmd=True)], 1.))
 assert not marks(grammar('caret-line', errors, checked, .8))
 assert marks(grammar('caret-leaves', errors, checked + [key(.8, 'Enter'), ready(1.5)], 1.6,
@@ -310,17 +324,6 @@ assert marks(grammar('language-and-markdown', multilingual, checked, .8)) == {
     (start + a, start + b) for a, b in expected_marks
 }
 
-voice_doc = 'I met Voicelith, Zorquindle and Plixendra.\n'
-voice_on = on + [key(.2, 'd', cmd=True), ready(1.5)]
-def voice_marks(nodes):
-    return {voice_doc[a:b] for a, b in marks(nodes)}
-
-# The worker alone takes longer than the old 1.5 s capture. Keep the old capture time.
-n = grammar('active-voice', voice_doc, voice_on, 1.5, delay_ms=1600, realtime=True)
-assert voice_marks(n) == {'Zorquindle', 'Plixendra'}, voice_marks(n)
-n = grammar('voice-change', voice_doc, voice_on + [press(1.55, 'voice-0'), ready(2.25, 'none')], 2.9)
-assert voice_marks(n) == {'Voicelith', 'Zorquindle', 'Plixendra'}, voice_marks(n)
-
 open_fix = checked + [dict(t=1.5, type='click', x=272, y=126)]
 n = grammar('open', original, open_fix, 1.7)
 assert n['grammar-message']['text'] == 'incorrect indefinite article.'
@@ -336,4 +339,4 @@ keep_fix = preview_fix + [key(2.1, 'Enter')]
 grammar('enter', original, keep_fix, 2.3, fixed)
 grammar('undo', original, keep_fix + [key(2.4, 'z', cmd=True)], 2.65)
 grammar('click', original, open_fix + [press(1.8, 'choice-0')], 2.0, fixed)
-print('19 Harper grammar headless checks passed')
+print('Harper grammar headless checks passed')

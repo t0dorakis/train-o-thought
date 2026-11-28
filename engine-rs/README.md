@@ -25,19 +25,13 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 # Point the editor at http://127.0.0.1:8798 with TOT_ENGINE_URL.
 ```
 
-`GET /health` returns the full `/models` state plus `"ok":true` (200) if the base
+`GET /health` returns `{"ok":true}` (200) if the base
 worker is ready and its health endpoint returns 2xx, otherwise `"ok":false` (503).
 The model menu
 remains available even when the worker is offline. Suggestions use the selected
 token budget (12 by default) and return at most one sentence.
 `POST /suggest` failures return empty suggestion/model and zero ms with a new ID.
 Blank successful generations keep the selected model ID.
-
-`GET /models` lists models and voices along with the current selections. A single
-`POST /models` can update `fast` and `voice`; an invalid mixed update
-returns 400 with the unchanged selections. Choices take effect on the next
-request; an in-flight request keeps its original choices. These legacy voice
-controls remain until the editor switches over to the text-node settings.
 
 ## Context settings
 
@@ -123,7 +117,7 @@ Re-importing the same name replaces that sample atomically.
 
 Bench drives `/suggest` on a running engine. Use an isolated engine and `TOT_HOME`
 because the requests create generated rows but are never shown. With no files it
-uses the bundled ferry fixture. Compare models by selecting a model via `/models`
+uses the bundled ferry fixture. Compare models by selecting a model via `/settings`
 (or starting it as the default) and running again with the same files.
 It uses up to 20 fixed cuts per text, primes each cut with the prefix 40 characters
 shorter, and reports HTTP wall time, engine time, and first-word/first-three-word
@@ -157,18 +151,12 @@ window, with a minimum of one character. It is not a count of edits.
   and use the worker default for that ID. Additional IDs are the immediate
   subdirectories of `TOT_MODELS_DIR` (default: repo `models/`) with a base MLX
   `config.json`, discovered at startup. Restart to discover new model directories.
-- For legacy voice clients, `TOT_SAMPLES` defaults to `samples/` under `TOT_HOME` (default:
-  `~/Documents/Train of Thought`). `TOT_VOICE` selects `none`, `default` (loose
-  `.md`/`.txt` files) or a named directory (read recursively). Without a setting,
-  the first non-`none` voice is listed if available, without opting into legacy
-  rendering. Setting `TOT_VOICE` or posting `voice` on `/models` opts into legacy
-  rendering until the first `/settings` text edit. Unknown startup voices fall
-  back to `none`. Legacy samples are re-read, newest first and capped at
-  `TOT_SAMPLE_CHARS` Unicode scalars (default 12,000), excluding separators.
-  Symlink entries are not read as samples.
+- `TOT_SAMPLES` defaults to `samples/` under `TOT_HOME` (default:
+  `~/Documents/Train of Thought`). Sample paths are recursive; symlink entries
+  are not read. Call `/rescan` to pick up edits.
 - `State::new(config)` builds the shared state and one reusable client;
   `router(state)` mounts the app-facing routes. Add routes through this router;
-  snapshot model and voice choices before inference, never holding a state lock
+  snapshot model and text choices before inference, never holding a state lock
   across worker I/O. The HTTP request body limit is 8 MiB.
 - `fast::FastWorker::generate(GenerationRequest { prompt, model, max_tokens, temperature, stop })`
   takes a ready-to-send raw prompt and an optional vetted local model path,

@@ -1,15 +1,8 @@
 use crate::{
-    Config, State,
+    Config,
     settings::{self, Choices, Files},
-    voice::{NONE, Samples},
 };
-use axum::{
-    Json,
-    extract::{State as ExtractState, rejection::JsonRejection},
-    http::StatusCode,
-    response::{IntoResponse, Response},
-};
-use serde::{Deserialize, Serialize};
+use axum::http::StatusCode;
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -23,7 +16,7 @@ pub(crate) struct Models {
     base: BTreeMap<String, Option<String>>,
     current: Mutex<Current>,
     tokenizer: Mutex<Option<CachedTokenizer>>,
-    samples: Samples,
+    samples_dir: PathBuf,
     prompt_path: PathBuf,
     settings_path: PathBuf,
 }
@@ -39,48 +32,15 @@ struct Current {
     files: Arc<Files>,
 }
 
-#[derive(Serialize)]
-pub(crate) struct ModelState {
-    models: Vec<String>,
-    voices: Vec<String>,
-    fast: String,
-    voice: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Update {
-    fast: Option<String>,
-    voice: Option<String>,
-}
-
 pub(crate) struct Selection {
     pub(crate) choices: Choices,
     pub(crate) path: Option<String>,
     files: Arc<Files>,
-    samples: Samples,
 }
 
 impl Selection {
-    pub(crate) fn render(&self, text: &str, preview: bool) -> crate::prompt::Rendered {
-        if self.choices.legacy_voice {
-            let texts = self.samples.read(&self.choices.voice);
-            crate::prompt::render(
-                &self.files.template,
-                text,
-                preview,
-                texts
-                    .iter()
-                    .map(|(path, cut, full)| (path.as_str(), cut.as_str(), full.as_str())),
-            )
-        } else {
-            crate::prompt::render(
-                &self.files.template,
-                text,
-                preview,
-                self.choices.active(&self.files),
-            )
-        }
+    pub(crate) fn render(&self, text: &str) -> crate::prompt::Rendered {
+        crate::prompt::render(&self.files.template, text, self.choices.active(&self.files))
     }
 }
 
@@ -117,30 +77,20 @@ impl Models {
             ));
         }
         base.insert(config.fast_model.clone(), config.fast_model_dir.clone());
-        let samples = Samples {
-            dir: config.samples_dir.clone(),
-            chars: config.sample_chars,
-        };
-        let voices = samples.voices();
-        let voice = match &config.voice {
-            Some(voice) if voices.contains(voice) => voice.clone(),
-            Some(_) => NONE.into(),
-            None => voices.get(1).cloned().unwrap_or_else(|| NONE.into()),
-        };
         let home = std::path::absolute(&config.home)?;
         let prompt_path = home.join("prompt.md");
         let settings_path = home.join(".train-o-thought/settings.json");
-        let defaults = Choices::defaults(config.fast_model.clone(), voice, config.voice.is_some());
+        let defaults = Choices::defaults(config.fast_model.clone());
         let mut choices = Choices::load(&settings_path, defaults)?;
         if !base.contains_key(&choices.model) {
             choices.model.clone_from(&config.fast_model);
         }
-        let files = Files::init(&prompt_path, &samples.dir)?;
+        let files = Files::init(&prompt_path, &config.samples_dir)?;
         Ok(Self {
             base,
             current: Mutex::new(Current { choices, files }),
             tokenizer: Mutex::new(None),
-            samples,
+            samples_dir: config.samples_dir.clone(),
             prompt_path,
             settings_path,
         })
@@ -155,7 +105,6 @@ impl Models {
             path: self.base.get(&choices.model).cloned().flatten(),
             choices,
             files,
-            samples: self.samples.clone(),
         }
     }
 
@@ -206,7 +155,7 @@ impl Models {
 
     pub(crate) fn rescan(&self) -> Result<settings::View, StatusCode> {
         let mut current = self.current.lock().unwrap();
-        current.files = Files::read(&self.prompt_path, &self.samples.dir).map_err(io_status)?;
+        current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
         let selection = self.select(current.clone());
         drop(current);
         Ok(self.settings_view(selection))
@@ -231,68 +180,6 @@ impl Models {
             prompt_path: self.prompt_path.clone(),
         }
     }
-
-    pub(crate) async fn status(&self) -> ModelState {
-        let voices = self.voices().await;
-        self.view(voices, &self.current.lock().unwrap().choices)
-    }
-
-    async fn voices(&self) -> Vec<String> {
-        let samples = self.samples.clone();
-        tokio::task::spawn_blocking(move || samples.voices())
-            .await
-            .unwrap_or_else(|_| vec![NONE.into()])
-    }
-
-    fn apply_legacy(
-        &self,
-        voices: Vec<String>,
-        body: Result<Json<Update>, JsonRejection>,
-    ) -> Response {
-        let mut current = self.current.lock().unwrap();
-        let result = (|| {
-            let Json(update) = body.map_err(|rejection| {
-                if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                    (StatusCode::PAYLOAD_TOO_LARGE, "invalid update")
-                } else {
-                    (StatusCode::BAD_REQUEST, "invalid update")
-                }
-            })?;
-            let mut choices = current.choices.clone();
-            if let Some(voice) = update.voice {
-                if !voices.contains(&voice) {
-                    return Err((StatusCode::BAD_REQUEST, "unknown voice"));
-                }
-                choices.voice = voice;
-                choices.legacy_voice = true;
-            }
-            if let Some(fast) = update.fast {
-                if !self.base.contains_key(&fast) {
-                    return Err((StatusCode::BAD_REQUEST, "unknown model"));
-                }
-                choices.model = fast;
-            }
-            choices
-                .save(&self.settings_path)
-                .map_err(|error| (io_status(error), "could not save settings"))?;
-            current.choices = choices;
-            Ok(())
-        })();
-        let state = self.view(voices, &current.choices);
-        match result {
-            Ok(()) => Json(state).into_response(),
-            Err((status, error)) => (status, Json(UpdateError { error, state })).into_response(),
-        }
-    }
-
-    fn view(&self, voices: Vec<String>, choices: &Choices) -> ModelState {
-        ModelState {
-            models: self.base.keys().cloned().collect(),
-            voices,
-            fast: choices.model.clone(),
-            voice: choices.voice.clone(),
-        }
-    }
 }
 
 fn io_status(error: io::Error) -> StatusCode {
@@ -313,25 +200,4 @@ pub(crate) fn is_base_model(path: &Path) -> bool {
                 .as_str()
                 .is_some_and(|kind| kind.starts_with("inkling"))
         })
-}
-
-pub(crate) async fn get(ExtractState(state): ExtractState<State>) -> Json<ModelState> {
-    Json(state.0.models.status().await)
-}
-
-#[derive(Serialize)]
-struct UpdateError {
-    error: &'static str,
-    #[serde(flatten)]
-    state: ModelState,
-}
-
-pub(crate) async fn post(
-    ExtractState(state): ExtractState<State>,
-    body: Result<Json<Update>, JsonRejection>,
-) -> Response {
-    let voices = state.0.models.voices().await;
-    tokio::task::spawn_blocking(move || state.0.models.apply_legacy(voices, body))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
