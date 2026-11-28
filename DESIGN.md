@@ -93,11 +93,11 @@ Grammar checking marks mistakes and never rewrites. It is off by default.
 
 ## Sound
 
-Typing has a quiet, dry click with a short pitched tail, synthesized locally without samples. Letters and punctuation walk up or down a D major pentatonic scale; Space resolves to the nearest root, Return lands on the low root, and Backspace steps down more softly. Each strike varies slightly in tuning, timbre and level. Faster typing makes the voices shorter and quieter. Navigation, shortcuts and accepting a suggestion do not play notes.
+Typing has a quiet, dry click with a short pitched tail, synthesized locally without samples. Letters and punctuation walk up or down a D major pentatonic scale; Space resolves to the nearest root, Return lands on the low root, and Backspace steps down more softly. Each strike varies slightly in tuning, timbre and level. Faster typing makes the voices shorter and quieter. Navigation and shortcuts stay quiet. Accepting a suggestion with Tab plays a soft A-to-D resolve in the current register, with a rounded attack and a slightly longer root for more accepted text. Typing through a suggestion plays only the ordinary key sounds.
 
 Sound starts on each launch. Use `sound off on` in Cmd+D to mute or restore it; there is no icon or indicator on the writing surface. The output follows the system volume. The editor never waits for audio and stays usable without an output device.
 
-**Implementation decision:** CPAL opens one Core Audio stream off the UI thread. A bounded single-producer/single-consumer queue feeds the mixer without blocking either thread. Keep the device's buffer settings; key-to-buffer latency depends on the output device. `train-o-thought --render-sound typing.txt out.wav` renders the same mixer offline at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace.
+**Implementation decision:** CPAL opens one Core Audio stream off the UI thread. A bounded single-producer/single-consumer queue feeds the mixer without blocking either thread. Keep the device's buffer settings; key-to-buffer latency depends on the output device. `train-o-thought --render-sound typing.txt out.wav` renders the same mixer offline at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace. A literal Tab takes the rest of its line (or file) as the accepted text; that text and its terminating LF are not played as keystrokes.
 
 ## Debug panel
 

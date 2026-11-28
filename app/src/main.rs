@@ -270,12 +270,14 @@ impl State {
                 true
             }
             Key::Tab if !k.mods.shift && matches!(self.phase, Phase::Showing(_)) => {
+                let pressed = std::time::Instant::now();
                 let Phase::Showing(o) = &self.phase else {
                     unreachable!()
                 };
                 let insertion = o.rest().to_owned();
                 self.clear(Outcome::Tab, Some(tx.clock()));
                 self.edit.undo_group(|edit| edit.insert(&insertion));
+                self.sound.accept(&insertion, pressed);
                 self.changed(tx);
                 true
             }

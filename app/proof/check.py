@@ -21,7 +21,7 @@ def typed(t, text):
 
 def run(name, initial, events, end, expected, ghost=None, snap=None, measured=None,
         realtime=False, rendered=None, fake=' river', env=None, inspecting=False, size=None,
-        stderr_contains=None):
+        stderr_contains=None, tab_timing=False):
     draft, script, tree = (work / (name + ext) for ext in ('.md', '.json', '.tree'))
     draft.write_text(initial)
     script.write_text(json.dumps(dict(events=events)))
@@ -34,6 +34,10 @@ def run(name, initial, events, end, expected, ghost=None, snap=None, measured=No
     assert result.returncode == 0, f'{name}: exit {result.returncode}\n{result.stderr}'
     if stderr_contains is not None:
         assert stderr_contains in result.stderr, (name, result.stderr)
+    if tab_timing:
+        lines = [line for line in result.stderr.splitlines() if line.startswith('tot-sound tab-to-buffer ')]
+        assert len(lines) == 2 and all(float(line.split()[2]) < 15 for line in lines), result.stderr
+        print('\n'.join(lines))
     readiness = [f'tot-grammar-ready voice={json.dumps(e["name"].split(":", 1)[1])} at={e["t"]:.3f}'
                  for e in events if e.get('type') == 'mark' and e['name'].startswith('grammar-ready:')]
     actual_readiness = [line for line in result.stderr.splitlines() if line.startswith('tot-grammar-ready ')]
@@ -141,19 +145,32 @@ assert 'debug' not in n
 sound_panel = [key(.1, 'd', cmd=True)]
 sound_off = dict(t=.2, type='click', key='sound-0')
 sound_on = dict(t=.3, type='click', key='sound-1')
-sound_keys = [typed(.4, 'A trainx'), key(.62, 'Backspace'), key(.72, 'Enter'), typed(.8, 'Again.')]
+sound_keys = [typed(.4, 'A trainx'), key(.62, 'Backspace'), key(.72, 'Enter'),
+              typed(.8, 'Again.'), key(1.22, 'Tab')]
 for mode, toggle_keys, selected in [('default', [], 1), ('off', [sound_off], 0),
                                     ('no-device', [sound_off, sound_on], 1)]:
     no_device = mode == 'no-device'
-    expected = 'A train\nAgain.'
-    n = run('sound-' + mode, '', sound_panel + toggle_keys + sound_keys, 1., expected, fake='',
+    expected = 'A train\nAgain. The lights went out.'
+    n = run('sound-' + mode, '', sound_panel + toggle_keys + sound_keys, 1.34, expected,
+            fake=' The lights went out.',
             env=dict(os.environ, TOT_PROOF_SOUND='no-device') if no_device else None,
             realtime=no_device, stderr_contains='tot-sound no output device' if no_device else None)
     assert [n[f'sound-{i}']['text'] for i in range(2)] == ['off', 'on']
     assert n[f'sound-{selected}']['color'] == '#e6e6e6ff'
     assert n[f'sound-{1 - selected}']['color'] == '#5c5c5cff'
     assert n['editor']['focused'] and n['editor']['selection'] == [len(expected)] * 2
-print('Sound panel checks passed (default on, mute, unmute, same editing without an output device)')
+print('Sound panel checks passed (same typing and Tab acceptance when on, muted or without a device)')
+
+# Opt into real Core Audio timing: the standard replay does not require an audio device
+# or depend on its buffer size. This probe must receive exactly the two unmuted accepts.
+if os.environ.get('TOT_PROOF_TAB_LATENCY') == '1':
+    accepted = ' river'
+    events = sound_panel + [typed(.4, 'A'), key(.82, 'Tab'),
+                            dict(sound_off, t=1.1), typed(1.3, '.'), key(1.72, 'Tab'),
+                            dict(sound_on, t=2.), key(2.2, 'Escape'), key(2.4, 'Tab'),
+                            typed(2.6, '.'), key(3.03, 'Tab')]
+    run('sound-live', '', events, 3.5, 'A river. river. river', ghost=accepted, fake=accepted,
+        realtime=True, env=dict(os.environ, TOT_PROOF_SOUND='live'), tab_timing=True)
 
 sentence = 'We were walking at the river.'
 move = dict(t=.2, type='move', x=282, y=126)
