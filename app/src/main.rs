@@ -614,7 +614,7 @@ fn main() {
         return;
     }
     rune::text::set_system_fonts(false);
-    App::new(AppSpec {
+    let app = App::new(AppSpec {
         fonts: FONTS,
         families: ("Geist Mono", "Geist Mono"),
         setup: Some(|s: &mut State, w| {
@@ -635,6 +635,8 @@ fn main() {
         s.clear(Outcome::Superseded, Some(tx.clock()));
         rune::QuitResponse::Quit
     })
-    .titlebar(Titlebar::new(32.).controls(false))
-    .run();
+    .titlebar(Titlebar::new(32.).controls(false));
+    let handle = app.handle();
+    app.on_ready(move |_| handle.update(|s, _| s.sound.startup()))
+        .run();
 }
