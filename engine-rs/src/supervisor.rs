@@ -86,6 +86,8 @@ struct Slot {
     child: Option<Child>,
     ready: bool,
     next_start: Instant,
+    #[cfg(test)]
+    startup_test: Option<tests::StartupTest>,
 }
 
 impl Slot {
@@ -97,6 +99,10 @@ impl Slot {
 
     async fn retire(&mut self) -> io::Result<()> {
         self.ready = false;
+        #[cfg(test)]
+        if let Some(test) = &mut self.startup_test {
+            test.retired();
+        }
         child_io::reap(&mut self.child).await
     }
 }
@@ -109,6 +115,8 @@ impl Supervisor {
                 child: None,
                 ready: false,
                 next_start: Instant::now(),
+                #[cfg(test)]
+                startup_test: None,
             }),
             stopped: watch::channel(false).0,
             startup: STARTUP,
@@ -197,6 +205,10 @@ impl Supervisor {
     }
 
     async fn launch(&self, worker: &FastWorker, slot: &mut Slot) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(test) = &mut slot.startup_test {
+            return test.launch().await;
+        }
         slot.retire().await?;
         slot.child = Some(self.config.spawn()?);
         while slot.alive() {

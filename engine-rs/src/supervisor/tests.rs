@@ -1,7 +1,14 @@
 use super::*;
 use crate::fast::GenerationError;
-use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt};
-use tokio::sync::MutexGuard;
+use std::{
+    fs,
+    future::{Future, pending},
+    net::TcpListener,
+    os::unix::fs::PermissionsExt,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
+use tokio::{sync::MutexGuard, time::advance};
 
 // Avoid concurrent fixture allocations reusing a just-released ephemeral port.
 static CHILD_TEST: Mutex<()> = Mutex::const_new(());
@@ -89,25 +96,36 @@ impl Fixture {
 const FIVE: Duration = Duration::from_secs(5);
 
 #[tokio::test]
-async fn cold_listener_is_not_ready_until_it_generates() {
+async fn cold_listener_proves_readiness_and_is_reaped_at_shutdown() {
     let fixture = Fixture::new().await;
     fixture.mark("cold");
     let worker = fixture.worker(FIVE, FIVE);
-    tokio::join!(worker.start(), async {
-        fixture.wait_for_call("Hello").await;
-        assert!(worker.probe().await);
-        assert!(!worker.healthy().await);
-        assert!(matches!(
-            worker.generate(REQUEST).await,
-            Err(GenerationError::Busy)
-        ));
-        fs::remove_file(fixture.dir.path().join("cold")).unwrap();
-    });
+    timeout(FIVE, async {
+        tokio::join!(worker.start(), async {
+            fixture.wait_for_call("Hello").await;
+            assert!(worker.probe().await);
+            assert!(!worker.healthy().await);
+            assert!(matches!(
+                worker.generate(REQUEST).await,
+                Err(GenerationError::Busy)
+            ));
+            fs::remove_file(fixture.dir.path().join("cold")).unwrap();
+        });
+    })
+    .await
+    .expect("fixture did not become ready");
     assert!(worker.healthy().await);
     assert!(worker.generate(REQUEST).await.is_ok());
-    worker.shutdown().await;
+    timeout(FIVE, worker.shutdown()).await.unwrap();
     assert!(!worker.probe().await);
-    assert_eq!(fixture.lines("children").len(), 1);
+    let children = fixture.lines("children");
+    assert_eq!(children.len(), 1);
+    // A dead but unreaped child still has a process-table entry.
+    let status = std::process::Command::new("/bin/ps")
+        .args(["-p", &children[0], "-o", "pid="])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1), "fixture child was not reaped");
 }
 
 #[tokio::test]
@@ -228,19 +246,72 @@ async fn hung_inference_restarts_even_if_health_can_answer() {
     worker.shutdown().await;
 }
 
-#[tokio::test]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct StartupTest {
+    launches: usize,
+    retirements: usize,
+}
+
+impl StartupTest {
+    pub(super) async fn launch(&mut self) -> io::Result<()> {
+        self.launches += 1;
+        pending().await
+    }
+
+    pub(super) fn retired(&mut self) {
+        self.retirements += 1;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn startup_timeout_retires_child_and_does_not_loop() {
-    let fixture = Fixture::new().await;
-    fixture.mark("cold");
-    let worker = fixture.worker(Duration::from_secs(1), FIVE);
-    timeout(FIVE, worker.start()).await.unwrap();
-    assert!(matches!(
-        worker.generate(REQUEST).await,
-        Err(GenerationError::Unavailable)
-    ));
-    assert_eq!(fixture.lines("children").len(), 1);
-    assert_eq!(fixture.lines("calls"), ["Hello"]);
-    assert!(!worker.probe().await);
+    // Neither a socket nor a process is needed: the synthetic launch never gets ready.
+    let config = ManagedFast {
+        executable: PathBuf::new(),
+        model: String::new(),
+        addr: SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0),
+    };
+    let worker = FastWorker::new(&config.url()).unwrap();
+    let supervisor = Supervisor::new(config);
+    supervisor.slot.lock().await.startup_test = Some(StartupTest::default());
+
+    let poll = &mut Context::from_waker(Waker::noop());
+    let started = Instant::now();
+    let tick = Duration::from_millis(1);
+    {
+        let mut startup = pin!(supervisor.ensure(&worker));
+        assert_eq!(startup.as_mut().poll(poll), Poll::Pending);
+        advance(supervisor.startup - tick).await;
+        assert_eq!(startup.as_mut().poll(poll), Poll::Pending);
+        advance(tick).await;
+        assert!(
+            !timeout(FIVE, startup)
+                .await
+                .expect("startup did not time out")
+        );
+    }
+
+    assert_eq!(Instant::now() - started, supervisor.startup);
+    let slot = supervisor.slot.lock().await;
+    assert!(!slot.ready);
+    assert_eq!(slot.next_start, Instant::now() + BACKOFF);
+    drop(slot);
+
+    // Repeated requests during backoff cannot start another launch or retire again.
+    for elapsed in [Duration::ZERO, Duration::ZERO, BACKOFF - tick] {
+        advance(elapsed).await;
+        assert_eq!(
+            pin!(supervisor.ensure(&worker)).poll(poll),
+            Poll::Ready(false)
+        );
+    }
+    assert_eq!(
+        supervisor.slot.lock().await.startup_test,
+        Some(StartupTest {
+            launches: 1,
+            retirements: 1,
+        })
+    );
 }
 
 #[tokio::test]
