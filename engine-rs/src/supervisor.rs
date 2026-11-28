@@ -55,7 +55,7 @@ impl ManagedFast {
         Url::parse(&format!("http://{}/v1/completions", self.addr)).unwrap()
     }
 
-    fn spawn(&self) -> io::Result<Child> {
+    fn spawn(&self, model: &str) -> io::Result<Child> {
         // Match MLX's SO_REUSEADDR so a previous incarnation's closed TCP
         // connections don't prevent a restart. A live listener still conflicts.
         let socket = tokio::net::TcpSocket::new_v6()?;
@@ -68,7 +68,7 @@ impl ManagedFast {
             "--port",
             &self.addr.port().to_string(),
             "--model",
-            &self.model,
+            model,
             "--prompt-cache-size",
             "4",
         ]))
@@ -86,6 +86,7 @@ struct Slot {
     child: Option<Child>,
     ready: bool,
     next_start: Instant,
+    model: String,
     #[cfg(test)]
     startup_test: Option<tests::StartupTest>,
 }
@@ -109,9 +110,11 @@ impl Slot {
 
 impl Supervisor {
     pub(crate) fn new(config: ManagedFast) -> Self {
+        let model = config.model.clone();
         Self {
             config,
             slot: Mutex::new(Slot {
+                model,
                 child: None,
                 ready: false,
                 next_start: Instant::now(),
@@ -146,8 +149,14 @@ impl Supervisor {
         worker.probe().await
     }
 
-    pub(crate) async fn ensure(&self, worker: &FastWorker) -> bool {
+    pub(crate) async fn ensure(&self, worker: &FastWorker, model: Option<&str>) -> bool {
         let mut slot = self.slot.lock().await;
+        let model = model.unwrap_or(&self.config.model);
+        if slot.model != model {
+            slot.ready = false;
+            slot.model = model.to_owned();
+            slot.next_start = Instant::now();
+        }
         if slot.ready && slot.alive() && !*self.stopped.borrow() {
             return true;
         }
@@ -210,7 +219,7 @@ impl Supervisor {
             return test.launch().await;
         }
         slot.retire().await?;
-        slot.child = Some(self.config.spawn()?);
+        slot.child = Some(self.config.spawn(&slot.model)?);
         while slot.alive() {
             if worker.probe().await {
                 // Stock MLX may report healthy while its generation thread is
@@ -220,6 +229,7 @@ impl Supervisor {
                         prompt: "Hello",
                         model: None,
                         max_tokens: 1,
+                        temperature: 0.,
                         stop: &[],
                     })
                     .await

@@ -3,8 +3,8 @@
 `engine/run.sh` execs the release binary, with the app API on `127.0.0.1:8765`.
 Build with `cargo build --release --locked` here and install the Python inference
 adapters with `cd ../engine && uv sync --locked`. The Cargo root has no Rune or MLX
-dependency. The launcher starts a stock `mlx_lm.server` on IPv6 loopback (same port
-by default) and enables the lazy words child. Set `TOT_WORDS_PYTHON=` to disable
+dependency. The launcher starts the managed MLX-LM worker on IPv6 loopback
+(same port by default) and enables the lazy words child. Set `TOT_WORDS_PYTHON=` to disable
 word tools. An explicit
 `TOT_FAST_URL` borrows a base server instead; do not also set `TOT_FAST_MANAGED_PORT`.
 See [the project README](../README.md#run-it) for first-time setup.
@@ -28,15 +28,38 @@ curl -fsS http://127.0.0.1:8798/suggest -H 'Content-Type: application/json' \
 `GET /health` returns the full `/models` state plus `"ok":true` (200) if the base
 worker is ready and its health endpoint returns 2xx, otherwise `"ok":false` (503).
 The model menu
-remains available even when the worker is offline. Suggestions use a 12-token,
-one-sentence budget.
+remains available even when the worker is offline. Suggestions use the selected
+token budget (12 by default) and return at most one sentence.
 `POST /suggest` failures return empty suggestion/model and zero ms with a new ID.
 Blank successful generations keep the selected model ID.
 
 `GET /models` lists models and voices along with the current selections. A single
 `POST /models` can update `fast` and `voice`; an invalid mixed update
 returns 400 with the unchanged selections. Choices take effect on the next
-request; an in-flight request keeps its original choices.
+request; an in-flight request keeps its original choices. These legacy voice
+controls remain until the editor switches over to the text-node settings.
+
+## Context settings
+
+`GET /settings` lists the selected model, temperature, token budget, prompt
+path, and all Markdown/text nodes under `samples/` (recursive, in relative-path
+order). New nodes default to on and full share. `POST /settings` can update a
+subset of `model`, `temperature` (0 to 1.2), `tokens` (4, 8, 12, 24) and `texts`
+(`path` plus `on` and/or `share` in 0.05 to 1). A bad field rejects the whole
+update; successful updates are atomically saved in
+`$TOT_HOME/.train-o-thought/settings.json` and restored at startup.
+
+`prompt.md` under `TOT_HOME` is created if missing. It's plain Markdown; edit
+`{{voice}}` and `{{draft}}` into any positions. The voice contains the enabled
+texts, each cut to its share at a word boundary, joined by `\n\n* * *\n\n`. When
+there's no voice, an immediately following default separator is omitted. Call
+`POST /rescan` after editing it or adding, deleting, or editing a sample.
+`POST /context` previews exactly the rendered `/suggest` input and settings.
+Its ordered `parts` carry `kind` (`text`, `separator`, `draft`), `text`, `chars`,
+`tokens` and (for text nodes) a relative `path`. `/settings` counts each share-cut
+text independently, even when off; `/context` counts the joined prompt once and
+assigns tokens crossing pieces to the piece where they start. Added specials
+count separately towards the total; counts are null without a local tokenizer.
 
 ## Optional managed fast worker
 
@@ -48,20 +71,39 @@ TOT_ENGINE_PORT=8801 TOT_FAST_MANAGED_PORT=8801 TOT_FAST_MODEL_DIR="$GEMMA_DIR" 
   cargo run --release --locked
 ```
 
-The engine launches `engine/.venv/bin/mlx_lm.server` directly; set
-`TOT_FAST_EXECUTABLE` to an absolute path to that entry point for a relocated uv
-environment. `TOT_FAST_MODEL_DIR` must point to a local model with `config.json`.
+The engine launches `engine/fast_worker`, a thin wrapper around the locked
+`mlx_lm.server` preserving exact leading spaces for byte-level BPE raw
+completions. `TOT_FAST_EXECUTABLE` can override the entry point (e.g. for a
+fixture); the stock server alone still trims BPE leading spaces.
+`TOT_FAST_MODEL_DIR` must point to a local model with `config.json`.
 Without a managed port, the default upstream or an explicit `TOT_FAST_URL` is
 borrowed: no spawn, retry, or kill. Setting both URL and managed port is an error.
 
 Managed `/health` stays unavailable until a synthetic one-token completion
-succeeds. Startup is capped at 120 s. When a request discovers a dead process,
+succeeds. Startup is capped at 120 s. Changing the selection doesn't start a
+worker. The first generation using a different model reaps the previous child
+before launching the next, so only one completion model is resident. When a
+request discovers a dead process,
 unhealthy generation loop, or inference timeout, only the admitted request can
 replace the worker; if the first generation attempt failed it is retried at most
 once after replacement. An HTTP error with healthy `/health` alone does not
 trigger a restart. Failed startups or failed replacements that must be retired
 back off for 1 s. Overlap returns empty rather than queuing. Ctrl+C or SIGTERM
 cancels managed inference and kills and reaps only the owned fast child.
+
+### Trial models
+
+`lfm2.5-2.6b-base-4bit` (LFM2.5-2.6B Base) and `nano-imp-1b-4bit`
+(Nano.Imp Creative Writing Heretic 1B) are marked `trial` when installed and do
+not change the E2B default. Use the pinned source revisions and Nano RoPE
+translation in [the #24 model bake-off](../experiments/models/README.md) and
+convert to MLX affine 4-bit using the locked engine environment. Keep source
+snapshots outside the immediate model menu, e.g. under `models/.conversion/`.
+Model weights are local and never committed. For the real settings/switching
+smoke, run `python3 engine-rs/tests/real_settings.py` with the three models in
+`models/` and the release binary built. It owns loopback 8850 and holds the shared
+model slot for the entire run. The BPE boundary regression needs no weights:
+`cd engine && uv run --locked python -m unittest discover -s fixtures -p test_fast_worker.py`.
 
 ## Tools
 
@@ -115,30 +157,32 @@ window, with a minimum of one character. It is not a count of edits.
   and use the worker default for that ID. Additional IDs are the immediate
   subdirectories of `TOT_MODELS_DIR` (default: repo `models/`) with a base MLX
   `config.json`, discovered at startup. Restart to discover new model directories.
-- `TOT_SAMPLES` defaults to `samples/` under `TOT_HOME` (default:
+- For legacy voice clients, `TOT_SAMPLES` defaults to `samples/` under `TOT_HOME` (default:
   `~/Documents/Train of Thought`). `TOT_VOICE` selects `none`, `default` (loose
   `.md`/`.txt` files) or a named directory (read recursively). Without a setting,
-  the first non-`none` voice is used if available; an unknown startup voice falls
-  back to `none`. Voice listings and sample content are read on request. Samples
-  are newest first and capped at `TOT_SAMPLE_CHARS` Unicode scalars (default
-  12,000), excluding separators. Symlink entries are not read as samples.
+  the first non-`none` voice is listed if available, without opting into legacy
+  rendering. Setting `TOT_VOICE` or posting `voice` on `/models` opts into legacy
+  rendering until the first `/settings` text edit. Unknown startup voices fall
+  back to `none`. Legacy samples are re-read, newest first and capped at
+  `TOT_SAMPLE_CHARS` Unicode scalars (default 12,000), excluding separators.
+  Symlink entries are not read as samples.
 - `State::new(config)` builds the shared state and one reusable client;
   `router(state)` mounts the app-facing routes. Add routes through this router;
   snapshot model and voice choices before inference, never holding a state lock
   across worker I/O. The HTTP request body limit is 8 MiB.
-- `fast::FastWorker::generate(GenerationRequest { prompt, model, max_tokens, stop })`
+- `fast::FastWorker::generate(GenerationRequest { prompt, model, max_tokens, temperature, stop })`
   takes a ready-to-send raw prompt and an optional vetted local model path,
   not an app model ID. It returns `Result<GenerationResult, GenerationError>`:
   raw text, finish reason, completion token count and optional request-local
   MLX token logprobs. The first top-N entry's logprob is not necessarily that
   of a sampled token. Use this result for shaping and measurement, not
-  shared mutable metadata. The adapter sends greedy non-streaming completions,
+  shared mutable metadata. The adapter sends non-streaming completions,
   bounds response size to 256 KiB and applies a 60 s request deadline. One
   inference is admitted at a time, with no queue; overlap falls back empty.
   Health is a separate probe with a 1 s deadline.
-- `prompt::base_prompt(samples, text)` joins the sample block with a 6,000-scalar
-  document tail with trailing ASCII spaces/tabs removed. `suggest.rs` stops on
-  a newline and limits output to one sentence. On a token
+- The renderer substitutes a 6,000-scalar draft tail with trailing ASCII
+  spaces/tabs removed. `suggest.rs` shapes the first nonblank line locally (a
+  worker newline stop could swallow it) and limits output to one sentence. On a token
   cap it drops an incomplete final word when a whole word precedes it, matching
   Python's heuristic rather than promising a linguistic parse.
 

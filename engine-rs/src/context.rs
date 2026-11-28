@@ -1,12 +1,11 @@
 use crate::{
     State,
-    fast::{LOGPROBS, STREAM, TEMPERATURE, TOP_LOGPROBS},
-    prompt::{is_space, parts},
-    suggest::{MAX_SENTENCES, MAX_TOKENS, STOP, SuggestRequest},
+    fast::{LOGPROBS, STREAM, TOP_LOGPROBS},
+    prompt::{Piece, is_space},
+    suggest::{MAX_SENTENCES, STOP, SuggestRequest},
 };
 use axum::{Json, extract::State as ExtractState, http::StatusCode};
 use serde::Serialize;
-use std::path::Path;
 
 #[derive(Serialize)]
 pub(crate) struct Context {
@@ -14,7 +13,7 @@ pub(crate) struct Context {
     voice_text: String,
     model: String,
     settings: Settings,
-    parts: [Piece; 3],
+    parts: Vec<Piece>,
     chars: usize,
     tokens: Option<usize>,
     special_tokens: Option<usize>,
@@ -22,18 +21,11 @@ pub(crate) struct Context {
 }
 
 #[derive(Serialize)]
-struct Piece {
-    text: String,
-    chars: usize,
-    tokens: Option<usize>,
-}
-
-#[derive(Serialize)]
 struct Settings {
     max_tokens: u32,
     max_sentences: usize,
     stop: &'static [&'static str],
-    temperature: f32,
+    temperature: f64,
     stream: bool,
     logprobs: bool,
     top_logprobs: u32,
@@ -43,44 +35,46 @@ pub(crate) async fn context(
     ExtractState(state): ExtractState<State>,
     Json(body): Json<SuggestRequest>,
 ) -> Result<Json<Context>, StatusCode> {
-    let selection = state.0.models.snapshot();
-    let samples = state.0.models.samples.clone();
     tokio::task::spawn_blocking(move || {
-        let (voice_prompt, voice_text) = samples.inspect(&selection.voice);
-        let parts = parts(&voice_prompt, &body.text);
-        let prompt = parts.concat();
-        let will_generate = !prompt.trim_matches(is_space).is_empty();
+        let models = &state.0.models;
+        let selection = models.snapshot();
+        let mut rendered = selection.render(&body.text, true);
+        let will_generate = !rendered.prompt.trim_matches(is_space).is_empty();
         let counts = if will_generate {
-            selection.path.as_deref().and_then(|path| {
-                let tokenizer =
-                    tokenizers::Tokenizer::from_file(Path::new(path).join("tokenizer.json"))
-                        .ok()?;
-                token_counts(&tokenizer, &prompt, parts)
+            models.tokenizer(selection.path.as_deref()).and_then(|t| {
+                let sizes = rendered.parts.iter().map(|p| p.text.len());
+                token_counts(&t, &rendered.prompt, sizes)
             })
         } else {
-            Some([0; 4])
+            Some((vec![0; rendered.parts.len()], 0))
         };
+        let (tokens, special_tokens) = if let Some((counts, special)) = counts {
+            let total = counts.iter().sum::<usize>() + special;
+            for (part, count) in rendered.parts.iter_mut().zip(counts) {
+                part.tokens = Some(count);
+            }
+            (Some(total), Some(special))
+        } else {
+            (None, None)
+        };
+        let choices = selection.choices;
         Json(Context {
-            voice: selection.voice,
-            voice_text,
-            model: selection.model,
+            voice: choices.voice,
+            voice_text: rendered.voice_text,
+            model: choices.model,
             settings: Settings {
-                max_tokens: MAX_TOKENS,
+                max_tokens: choices.tokens,
                 max_sentences: MAX_SENTENCES,
                 stop: STOP,
-                temperature: TEMPERATURE,
+                temperature: choices.temperature,
                 stream: STREAM,
                 logprobs: LOGPROBS,
                 top_logprobs: TOP_LOGPROBS,
             },
-            parts: std::array::from_fn(|i| Piece {
-                text: parts[i].into(),
-                chars: parts[i].chars().count(),
-                tokens: counts.map(|counts| counts[i]),
-            }),
-            chars: prompt.chars().count(),
-            tokens: counts.map(|counts| counts.into_iter().sum()),
-            special_tokens: counts.map(|counts| counts[3]),
+            parts: rendered.parts,
+            chars: rendered.prompt.chars().count(),
+            tokens,
+            special_tokens,
             will_generate,
         })
     })
@@ -88,33 +82,35 @@ pub(crate) async fn context(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-// Match MLX's raw completion encode, including added specials. Encode the
-// joined prompt once so tokens crossing a seam are counted only once, in the
-// piece where their first byte falls. Added specials belong to no piece.
+// Encode once like MLX raw completion. A token spanning parts belongs to the
+// piece where its first byte falls; added specials belong to no piece.
 fn token_counts(
     tokenizer: &tokenizers::Tokenizer,
     prompt: &str,
-    [voice, separator, _]: [&str; 3],
-) -> Option<[usize; 4]> {
+    sizes: impl IntoIterator<Item = usize>,
+) -> Option<(Vec<usize>, usize)> {
     let encoding = tokenizer.encode(prompt, true).ok()?;
-    let mut counts = [0; 4];
+    let ends: Vec<_> = sizes
+        .into_iter()
+        .scan(0, |end, size| {
+            *end += size;
+            Some(*end)
+        })
+        .collect();
+    let mut counts = vec![0; ends.len()];
+    let mut specials = 0;
     for (&(start, _), &special) in encoding
         .get_offsets()
         .iter()
         .zip(encoding.get_special_tokens_mask())
     {
-        let i = if special != 0 {
-            3
-        } else if start < voice.len() {
-            0
-        } else if start < voice.len() + separator.len() {
-            1
+        if special != 0 {
+            specials += 1;
         } else {
-            2
-        };
-        counts[i] += 1;
+            *counts.get_mut(ends.partition_point(|&end| end <= start))? += 1;
+        }
     }
-    Some(counts)
+    Some((counts, specials))
 }
 
 #[cfg(test)]
@@ -144,8 +140,8 @@ mod tests {
                 .unwrap(),
         ));
         assert_eq!(
-            token_counts(&tokenizer, "é!b", ["é", "!", "b"]),
-            Some([1, 0, 1, 1]),
+            token_counts(&tokenizer, "é!b", [2, 1, 1]),
+            Some((vec![1, 0, 1], 1))
         );
     }
 }

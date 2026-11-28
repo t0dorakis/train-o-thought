@@ -14,6 +14,7 @@ pub struct Config {
     pub fast_model_dir: Option<String>,
     pub words: Option<crate::words::WordsConfig>,
     pub event_log: PathBuf,
+    pub home: PathBuf,
     pub models_dir: PathBuf,
     pub samples_dir: PathBuf,
     pub sample_chars: usize,
@@ -39,7 +40,7 @@ impl Config {
                     .map_err(|_| io::Error::other("TOT_FAST_MODEL_DIR must be valid UTF-8"))?,
             )
         };
-        let home = engine_home()?;
+        let home = std::path::absolute(engine_home()?)?;
         let samples_dir = samples_dir(&home);
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(
             || Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"),
@@ -56,6 +57,7 @@ impl Config {
             fast_model_dir,
             words: crate::words::WordsConfig::from_env()?,
             event_log: home.join(".train-o-thought/events.jsonl"),
+            home,
             models_dir,
             samples_dir,
             sample_chars,
@@ -114,9 +116,7 @@ fn fast_endpoint(
     })?;
     let executable = env::var_os("TOT_FAST_EXECUTABLE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/.venv/bin/mlx_lm.server")
-        });
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/fast_worker"));
     let managed = ManagedFast::new(executable, model_dir, port)?;
     Ok((managed.url(), Some(managed)))
 }

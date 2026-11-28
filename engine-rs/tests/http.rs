@@ -105,6 +105,7 @@ fn config(port: u16, dir: &Path) -> Config {
         voice: None,
         words: None,
         event_log: dir.join(".train-o-thought/events.jsonl"),
+        home: dir.into(),
     }
 }
 
@@ -270,7 +271,7 @@ async fn fast_offer_preserves_spaces_and_has_unique_id() {
     assert_eq!(first["model"], "gemma-fixture");
     assert_ne!(first["id"], second["id"]);
     let expected = json!({"prompt": "Dann ging es", "max_tokens": 12, "temperature": 0.0,
-        "stop": ["\n"], "stream": false, "logprobs": true, "top_logprobs": 2});
+        "stop": [], "stream": false, "logprobs": true, "top_logprobs": 2});
     assert_eq!(*calls.lock().unwrap(), [expected.clone(), expected]);
     let events = engine.events();
     assert_eq!(events.len(), 2);
@@ -346,6 +347,274 @@ fn model_dir(root: &Path, id: &str) -> String {
         .into_os_string()
         .into_string()
         .unwrap()
+}
+
+async fn request(
+    engine: &Server,
+    path: &str,
+    method: reqwest::Method,
+    body: Option<Value>,
+) -> reqwest::Response {
+    let mut request = client().request(method, format!("http://127.0.0.1:{}/{path}", engine.port));
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+    request.send().await.unwrap()
+}
+
+async fn settings(engine: &Server, body: Option<Value>) -> Value {
+    let method = if body.is_some() {
+        reqwest::Method::POST
+    } else {
+        reqwest::Method::GET
+    };
+    request(engine, "settings", method, body)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn post_json(engine: &Server, path: &str, body: Option<Value>) -> Value {
+    request(engine, path, reqwest::Method::POST, body)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn settings_validate_atomically_and_restore_on_restart() {
+    let (worker, _) = worker(StatusCode::OK, GOOD).await;
+    let home = tempfile::tempdir().unwrap();
+    let cfg = || config(worker.port, home.path());
+    let samples = cfg().samples_dir;
+    let trial = "lfm2.5-2.6b-base-4bit";
+    let trial_dir = model_dir(&cfg().models_dir, trial);
+    let tokenizer = tokenizers::Tokenizer::new(
+        tokenizers::models::wordlevel::WordLevel::builder()
+            .vocab(
+                [("steam power".into(), 0), ("steam".into(), 1)]
+                    .into_iter()
+                    .collect(),
+            )
+            .build()
+            .unwrap(),
+    );
+    tokenizer
+        .save(Path::new(&trial_dir).join("tokenizer.json"), false)
+        .unwrap();
+    fs::create_dir_all(samples.join("voice/nested")).unwrap();
+    let path = "voice/nested/Train.md";
+    fs::write(samples.join(path), "steam power").unwrap();
+    fs::write(samples.join("ignore.pdf"), "skip").unwrap();
+    std::os::unix::fs::symlink(samples.join(path), samples.join("alias.md")).unwrap();
+    let engine = engine_with(cfg()).await;
+    let saved = home.path().join(".train-o-thought/settings.json");
+    let prompt = home.path().join("prompt.md");
+    assert_eq!(
+        fs::read_to_string(&prompt).unwrap(),
+        "{{voice}}\n\n* * *\n\n{{draft}}"
+    );
+    let initial = json!({"model":"gemma-fixture", "models":[{"id":"gemma-fixture","trial":false},{"id":trial,"trial":true}],
+        "temperature":0.,"tokens":12,"texts":[{"path":path,"name":"Train","on":true,"share":1.,"chars":11,"tokens":null}],"prompt_path":prompt});
+    assert_eq!(settings(&engine, None).await, initial);
+    let changed = settings(
+        &engine,
+        Some(json!({"model":trial,"temperature":1.2,"tokens":24,
+        "texts":[{"path":path,"on":false,"share":0.5}]})),
+    )
+    .await;
+    assert_eq!(
+        changed["texts"],
+        json!([{"path":path,"name":"Train","on":false,"share":0.5,"chars":5,"tokens":1}])
+    );
+    assert_eq!(changed["model"], trial);
+    assert_eq!(changed["temperature"], 1.2);
+    assert_eq!(changed["tokens"], 24);
+    let persisted = fs::read(&saved).unwrap();
+    for invalid in [
+        json!({"model":"unknown"}),
+        json!({"model":trial_dir}),
+        json!({"model":null}),
+        json!({"model":42}),
+        json!({"temperature":-0.01}),
+        json!({"temperature":1.21}),
+        json!({"temperature":null}),
+        json!({"temperature":".4"}),
+        json!({"tokens":-4}),
+        json!({"tokens":13}),
+        json!({"tokens":4.5}),
+        json!({"tokens":null}),
+        json!({"texts":null}),
+        json!({"texts":{}}),
+        json!({"voice":"none"}),
+        json!({"texts":[{"path":"../Train.md"}]}),
+        json!({"texts":[{"path":samples.join(path)}]}),
+        json!({"texts":[{"path":"alias.md"}]}),
+        json!({"texts":[{"on":true}]}),
+        json!({"texts":[{"path":null}]}),
+        json!({"texts":[{"path":path},{"path":path,"on":true}]}),
+        json!({"texts":[{"path":path,"on":null}]}),
+        json!({"texts":[{"path":path,"on":1}]}),
+        json!({"texts":[{"path":path,"share":1.01}]}),
+        json!({"texts":[{"path":path,"share":0.049}]}),
+        json!({"texts":[{"path":path,"share":null}]}),
+        json!({"texts":[{"path":path,"share":"half"}]}),
+        json!({"texts":[{"path":path,"name":"renamed"}]}),
+        json!({"model":"gemma-fixture","temperature":0.,"tokens":4,"texts":[{"path":path,"on":true},{"path":"missing.txt","on":true}]}),
+    ] {
+        assert_eq!(
+            request(
+                &engine,
+                "settings",
+                reqwest::Method::POST,
+                Some(invalid.clone())
+            )
+            .await
+            .status(),
+            StatusCode::BAD_REQUEST,
+            "{invalid}"
+        );
+        assert_eq!(fs::read(&saved).unwrap(), persisted);
+        assert_eq!(settings(&engine, None).await, changed);
+    }
+    let bad_json = client()
+        .post(format!("http://127.0.0.1:{}/settings", engine.port))
+        .header("Content-Type", "application/json")
+        .body("{")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_json.status(), StatusCode::BAD_REQUEST);
+    drop(engine);
+    let engine = engine_with(cfg()).await;
+    assert_eq!(settings(&engine, None).await, changed);
+    assert_eq!(models(&engine, None, StatusCode::OK).await["fast"], trial);
+    for tokens in [4, 8, 12, 24] {
+        let view = settings(&engine, Some(json!({"tokens":tokens}))).await;
+        assert_eq!(view["tokens"], tokens);
+        assert_eq!(view["texts"], changed["texts"]);
+    }
+    let view = settings(
+        &engine,
+        Some(json!({"temperature":0., "texts":[{"path":path,"share":0.05,"on":true}]})),
+    )
+    .await;
+    assert_eq!(view["temperature"], 0.);
+    assert_eq!(view["texts"][0]["share"], 0.05);
+    assert_eq!(view["texts"][0]["on"], true);
+    assert_eq!(view["texts"][0]["chars"], 0);
+}
+
+#[tokio::test]
+async fn rescan_renders_zero_one_and_three_nodes_in_list_order() {
+    let (worker, calls) = worker(StatusCode::OK, GOOD).await;
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(worker.port, dir.path());
+    let samples = cfg.samples_dir.clone();
+    let engine = engine_with(cfg).await;
+    let body = json!({"text":"Über {{voice}} \t"});
+    let draft = "Über {{voice}}";
+    let assert_render = |want: String, paths: Vec<&'static str>| {
+        let engine = &engine;
+        let calls = &calls;
+        let body = body.clone();
+        async move {
+            let preview = post_json(engine, "context", Some(body.clone())).await;
+            let parts = preview["parts"].as_array().unwrap();
+            assert_eq!(
+                parts
+                    .iter()
+                    .map(|p| p["text"].as_str().unwrap())
+                    .collect::<String>(),
+                want
+            );
+            assert_eq!(
+                parts
+                    .iter()
+                    .filter_map(|p| p["path"].as_str())
+                    .collect::<Vec<_>>(),
+                paths
+            );
+            assert!(
+                parts
+                    .iter()
+                    .all(|p| p["chars"] == p["text"].as_str().unwrap().chars().count())
+            );
+            assert_eq!(preview["chars"], want.chars().count());
+            suggest(engine, body).await;
+            let calls = calls.lock().unwrap();
+            let wire = calls.last().unwrap();
+            assert_eq!(wire["prompt"], want);
+            for key in [
+                "max_tokens",
+                "temperature",
+                "stop",
+                "stream",
+                "logprobs",
+                "top_logprobs",
+            ] {
+                assert_eq!(wire[key], preview["settings"][key]);
+            }
+            preview
+        }
+    };
+    assert_render(draft.into(), vec![]).await;
+    fs::create_dir_all(samples.join("b")).unwrap();
+    fs::write(samples.join("a.txt"), "Café crème melts").unwrap();
+    assert_eq!(settings(&engine, None).await["texts"], json!([]));
+    post_json(&engine, "rescan", None).await;
+    settings(
+        &engine,
+        Some(json!({"texts":[{"path":"a.txt","share":0.5}],"temperature":0.4,"tokens":8})),
+    )
+    .await;
+    let one = assert_render(format!("Café{SEPARATOR}{draft}"), vec!["a.txt"]).await;
+    assert_eq!(one["settings"]["max_tokens"], 8);
+    assert_eq!(one["settings"]["temperature"], 0.4);
+    assert_eq!(one["parts"][0]["kind"], "text");
+    fs::write(samples.join("b/z.md"), "{{draft}} is literal").unwrap();
+    fs::write(samples.join("c.md"), "Über den Bach").unwrap();
+    fs::write(
+        dir.path().join("prompt.md"),
+        format!("Lead {{{{draft}}}}\n{{{{voice}}}}{SEPARATOR}End."),
+    )
+    .unwrap();
+    let list = post_json(&engine, "rescan", None).await;
+    assert_eq!(list["texts"][0]["share"], 0.5);
+    assert_eq!(list["texts"][2]["path"], "c.md");
+    settings(
+        &engine,
+        Some(json!({"texts":[{"path":"c.md","share":0.65}]})),
+    )
+    .await;
+    assert_render(format!("Lead {draft}\nCafé{SEPARATOR}{{{{draft}}}} is literal{SEPARATOR}Über den{SEPARATOR}End."), vec!["a.txt","b/z.md","c.md"]).await;
+    settings(&engine, Some(json!({"texts":[{"path":"a.txt","on":false},{"path":"b/z.md","on":false},{"path":"c.md","on":false}]}))).await;
+    assert_render(format!("Lead {draft}\nEnd."), vec![]).await;
+    fs::remove_file(samples.join("c.md")).unwrap();
+    assert_eq!(
+        post_json(&engine, "rescan", None).await["texts"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn fast_keeps_first_nonempty_line() {
+    let (worker, calls) = worker(StatusCode::OK, r#"{"choices":[{"text":"\n \r\n then the ferry arrived.\nNext line","finish_reason":"length"}],"usage":{"completion_tokens":12}}"#).await;
+    let engine = engine(worker.port).await;
+    assert_eq!(
+        suggest(&engine, json!({"text":"We waited;"})).await["suggestion"],
+        " then the ferry arrived."
+    );
+    assert_eq!(calls.lock().unwrap()[0]["stop"], json!([]));
 }
 
 async fn models(engine: &Server, update: Option<Value>, status: StatusCode) -> Value {
@@ -442,6 +711,7 @@ async fn voices_use_newest_unicode_samples_up_to_the_cap_and_reread_edits() {
     let dir = tempfile::tempdir().unwrap();
     let mut cfg = config(worker.port, dir.path());
     cfg.sample_chars = 7;
+    cfg.voice = Some("default".into());
     let samples = cfg.samples_dir.clone();
     let named = samples.join("Zürich");
     fs::create_dir_all(named.join("nested")).unwrap();
@@ -491,6 +761,7 @@ async fn context_previews_the_wire_prompt_without_generating_or_logging() {
     let home = tempfile::tempdir().unwrap();
     let mut cfg = config(worker.port, home.path());
     cfg.sample_chars = 4;
+    cfg.voice = Some("default".into());
     fs::create_dir_all(&cfg.samples_dir).unwrap();
     sample(
         &cfg.samples_dir.join("voice.md"),
@@ -600,6 +871,7 @@ async fn adapter_keeps_raw_text_token_count_and_request_local_logprobs() {
             prompt: "Un texte",
             model: Some("/models/gemma-4-E2B-4bit"),
             max_tokens: 48,
+            temperature: 0.,
             stop: &["\n\n"],
         })
         .await

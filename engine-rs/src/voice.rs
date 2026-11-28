@@ -1,4 +1,4 @@
-use crate::prompt::{SEPARATOR, is_space};
+use crate::prompt::is_space;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -42,20 +42,12 @@ impl Samples {
         voices
     }
 
-    pub(crate) fn load(&self, voice: &str) -> String {
-        self.read(voice, false).0
-    }
-
-    pub(crate) fn inspect(&self, voice: &str) -> (String, String) {
-        self.read(voice, true)
-    }
-
-    fn read(&self, voice: &str, include_full: bool) -> (String, String) {
-        if voice == NONE || (self.chars == 0 && !include_full) {
+    pub(crate) fn read(&self, voice: &str) -> Vec<(String, String, String)> {
+        if voice == NONE {
             return Default::default();
         }
-        let mut dirs = if voice == DEFAULT {
-            vec![self.dir.clone()]
+        let dir = if voice == DEFAULT {
+            self.dir.clone()
         } else {
             // A voice is one named directory; don't follow symlinks even if a selected
             // directory was subsequently replaced.
@@ -63,63 +55,69 @@ impl Samples {
             if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
                 return Default::default();
             }
-            vec![dir]
+            dir
         };
-        let mut files = Vec::new();
-        while let Some(dir) = dirs.pop() {
-            for entry in entries(&dir) {
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let path = entry.path();
-                if kind.is_dir() && voice != DEFAULT {
-                    dirs.push(path);
-                } else if kind.is_file() && is_sample(&path) {
-                    let modified = entry
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(SystemTime::UNIX_EPOCH);
-                    files.push((modified, path));
-                }
-            }
-        }
-        // Stable tie-break for a stable prefix when timestamps are equal.
+        let mut files = files(&dir, voice != DEFAULT);
+        // Keep legacy voices newest-first and capped, until the first node edit.
         files.sort_unstable_by(|(a, ap), (b, bp)| b.cmp(a).then_with(|| ap.cmp(bp)));
-        let mut block = String::new();
-        let mut full = String::new();
         let mut remaining = self.chars;
-        for (_, path) in files {
-            let Ok(bytes) = fs::read(path) else {
+        files
+            .into_iter()
+            .filter_map(|(_, path)| {
+                let relative = path.strip_prefix(&self.dir).ok()?.to_str()?.to_owned();
+                let body = body(&path).ok()?;
+                if body.is_empty() {
+                    return None;
+                }
+                let cut: String = body.chars().take(remaining).collect();
+                remaining -= cut.chars().count();
+                Some((relative, cut, body))
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn includes(voice: &str, path: &str) -> bool {
+    let folder = path.split_once('/').map(|(first, _)| first);
+    match voice {
+        NONE => false,
+        DEFAULT => folder.is_none(),
+        voice => folder == Some(voice),
+    }
+}
+
+pub(crate) fn body(path: &Path) -> std::io::Result<String> {
+    let bytes = fs::read(path)?;
+    // Match Python's errors="ignore" and universal newlines.
+    let body: String = bytes.utf8_chunks().map(|chunk| chunk.valid()).collect();
+    Ok(body
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .trim_matches(is_space)
+        .to_owned())
+}
+
+pub(crate) fn files(root: &Path, recursive: bool) -> Vec<(SystemTime, PathBuf)> {
+    let mut files = Vec::new();
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in entries(&dir) {
+            let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            // Match Python's errors="ignore" and universal newlines.
-            let body: String = bytes.utf8_chunks().map(|chunk| chunk.valid()).collect();
-            let body = body.replace("\r\n", "\n").replace('\r', "\n");
-            let body = body.trim_matches(is_space);
-            if body.is_empty() {
-                continue;
-            }
-            if include_full {
-                if !full.is_empty() {
-                    full.push_str(SEPARATOR);
-                }
-                full.push_str(body);
-            }
-            if remaining > 0 {
-                if !block.is_empty() {
-                    block.push_str(SEPARATOR);
-                }
-                for c in body.chars().take(remaining) {
-                    block.push(c);
-                    remaining -= 1;
-                }
-            }
-            if remaining == 0 && !include_full {
-                break;
+            let path = entry.path();
+            if kind.is_dir() && recursive {
+                dirs.push(path);
+            } else if kind.is_file() && is_sample(&path) {
+                let modified = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+                files.push((modified, path));
             }
         }
-        (block, full)
     }
+    files
 }
 
 fn entries(dir: &Path) -> impl Iterator<Item = fs::DirEntry> {

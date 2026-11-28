@@ -6,6 +6,7 @@ mod events;
 pub mod fast;
 mod models;
 pub mod prompt;
+mod settings;
 pub mod stats;
 mod suggest;
 pub mod supervisor;
@@ -51,7 +52,8 @@ impl State {
     }
 
     pub async fn start_fast(&self) {
-        self.0.fast.start().await;
+        let selection = self.0.models.snapshot();
+        self.0.fast.start(selection.path.as_deref()).await;
     }
 
     pub async fn shutdown_fast(&self) {
@@ -73,6 +75,8 @@ pub fn router(state: State) -> Router {
         .route("/feedback", post(events::feedback))
         .route("/health", get(health))
         .route("/models", get(models::get).post(models::post))
+        .route("/settings", get(settings::get).post(settings::post))
+        .route("/rescan", post(settings::rescan))
         .route("/alternatives", post(words::alternatives))
         .route("/surprise", post(words::surprise))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))

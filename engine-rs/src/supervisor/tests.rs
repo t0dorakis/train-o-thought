@@ -17,6 +17,7 @@ const REQUEST: GenerationRequest<'static> = GenerationRequest {
     prompt: "a draft",
     model: None,
     max_tokens: 12,
+    temperature: 0.,
     stop: &["\n"],
 };
 
@@ -101,7 +102,7 @@ async fn cold_listener_proves_readiness_and_is_reaped_at_shutdown() {
     fixture.mark("cold");
     let worker = fixture.worker(FIVE, FIVE);
     timeout(FIVE, async {
-        tokio::join!(worker.start(), async {
+        tokio::join!(worker.start(None), async {
             fixture.wait_for_call("Hello").await;
             assert!(worker.probe().await);
             assert!(!worker.healthy().await);
@@ -132,7 +133,7 @@ async fn cold_listener_proves_readiness_and_is_reaped_at_shutdown() {
 async fn killed_worker_is_replaced_on_the_next_request() {
     let fixture = Fixture::new().await;
     let worker = fixture.worker(FIVE, FIVE);
-    worker.start().await;
+    worker.start(None).await;
     let pid = fixture.lines("children").remove(0);
     assert!(
         std::process::Command::new("kill")
@@ -157,7 +158,7 @@ async fn killed_worker_is_replaced_on_the_next_request() {
 async fn live_unhealthy_listener_recovers_once_under_contention() {
     let fixture = Fixture::new().await;
     let worker = fixture.worker(FIVE, FIVE);
-    worker.start().await;
+    worker.start(None).await;
     assert!(matches!(
         worker
             .generate(GenerationRequest {
@@ -203,7 +204,7 @@ async fn live_unhealthy_listener_recovers_once_under_contention() {
 async fn failed_retry_stops_at_two_attempts_and_applies_backoff() {
     let fixture = Fixture::new().await;
     let worker = fixture.worker(FIVE, FIVE);
-    worker.start().await;
+    worker.start(None).await;
     assert!(
         worker
             .generate(GenerationRequest {
@@ -229,7 +230,7 @@ async fn failed_retry_stops_at_two_attempts_and_applies_backoff() {
 async fn hung_inference_restarts_even_if_health_can_answer() {
     let fixture = Fixture::new().await;
     let worker = fixture.worker(FIVE, Duration::from_secs(1));
-    worker.start().await;
+    worker.start(None).await;
     let (result, ()) = tokio::join!(
         worker.generate(GenerationRequest {
             prompt: "hang",
@@ -243,6 +244,32 @@ async fn hung_inference_restarts_even_if_health_can_answer() {
     assert!(result.is_ok());
     assert_eq!(fixture.lines("calls"), ["Hello", "hang", "Hello", "hang"]);
     assert_eq!(fixture.lines("children").len(), 2);
+    worker.shutdown().await;
+}
+
+#[tokio::test]
+async fn selecting_a_model_reaps_the_previous_child_before_launching() {
+    let fixture = Fixture::new().await;
+    let next = fixture.dir.path().join("other");
+    fs::create_dir(&next).unwrap();
+    fs::write(next.join("config.json"), "{}").unwrap();
+    let worker = fixture.worker(FIVE, FIVE);
+    worker.start(None).await;
+    let first = fixture.lines("children").remove(0);
+    let request = GenerationRequest {
+        model: next.to_str(),
+        ..REQUEST
+    };
+    assert!(worker.generate(request).await.is_ok());
+    assert!(worker.generate(request).await.is_ok());
+    let children = fs::read_to_string(next.join("children")).unwrap();
+    assert_eq!(children.lines().count(), 1);
+    let result = Command::new("/bin/kill")
+        .args(["-0", &first])
+        .output()
+        .await
+        .unwrap();
+    assert!(!result.status.success(), "previous worker still running");
     worker.shutdown().await;
 }
 
@@ -279,7 +306,7 @@ async fn startup_timeout_retires_child_and_does_not_loop() {
     let started = Instant::now();
     let tick = Duration::from_millis(1);
     {
-        let mut startup = pin!(supervisor.ensure(&worker));
+        let mut startup = pin!(supervisor.ensure(&worker, None));
         assert_eq!(startup.as_mut().poll(poll), Poll::Pending);
         advance(supervisor.startup - tick).await;
         assert_eq!(startup.as_mut().poll(poll), Poll::Pending);
@@ -301,7 +328,7 @@ async fn startup_timeout_retires_child_and_does_not_loop() {
     for elapsed in [Duration::ZERO, Duration::ZERO, BACKOFF - tick] {
         advance(elapsed).await;
         assert_eq!(
-            pin!(supervisor.ensure(&worker)).poll(poll),
+            pin!(supervisor.ensure(&worker, None)).poll(poll),
             Poll::Ready(false)
         );
     }
@@ -319,7 +346,7 @@ async fn port_collision_and_borrowed_shutdown_leave_external_child_alone() {
     let fixture = Fixture::new().await;
     let config = fixture.config();
     // Keep ownership in the test, not in the engine.
-    let mut external = config.spawn().unwrap();
+    let mut external = config.spawn(&config.model).unwrap();
     let borrowed = FastWorker::new(&config.url()).unwrap();
     timeout(FIVE, async {
         while !borrowed.healthy().await {
@@ -329,7 +356,7 @@ async fn port_collision_and_borrowed_shutdown_leave_external_child_alone() {
     .await
     .unwrap();
     let managed = fixture.worker(FIVE, FIVE);
-    managed.start().await;
+    managed.start(None).await;
     assert!(!managed.healthy().await);
     assert!(matches!(
         managed.generate(REQUEST).await,

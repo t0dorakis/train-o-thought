@@ -2,7 +2,7 @@ use crate::{
     State,
     events::{Confidence, Event},
     fast::GenerationRequest,
-    prompt::{base_prompt, is_space, shape},
+    prompt::{is_space, shape},
 };
 use axum::{Json, extract::State as ExtractState};
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,9 @@ pub(crate) struct SuggestRequest {
 
 pub(crate) const MAX_TOKENS: u32 = 12;
 pub(crate) const MAX_SENTENCES: usize = 1;
-pub(crate) const STOP: &[&str] = &["\n"];
+// A worker newline stop can swallow the first token of a useful completion.
+// Generate within the token budget, then find the first nonempty line locally.
+pub(crate) const STOP: &[&str] = &[];
 
 #[derive(Serialize)]
 pub(crate) struct SuggestResponse {
@@ -38,9 +40,17 @@ pub(crate) async fn suggest(
         ms: 0,
         id: Uuid::new_v4().simple().to_string(),
     };
-    let selection = state.0.models.snapshot();
-    let samples = state.0.models.load_samples(&selection.voice).await;
-    let prompt = base_prompt(&samples, &body.text);
+    let snapshot = state.clone();
+    let Ok((selection, prompt, draft)) = tokio::task::spawn_blocking(move || {
+        let selection = snapshot.0.models.snapshot();
+        let prompt = selection.render(&body.text, false).prompt;
+        (selection, prompt, body.text)
+    })
+    .await
+    else {
+        return Json(offer);
+    };
+    let choices = selection.choices;
     let mut confidence = None;
     if !prompt.trim_matches(is_space).is_empty() {
         let Ok(generated) = state
@@ -49,7 +59,8 @@ pub(crate) async fn suggest(
             .generate(GenerationRequest {
                 prompt: &prompt,
                 model: selection.path.as_deref(),
-                max_tokens: MAX_TOKENS,
+                max_tokens: choices.tokens,
+                temperature: choices.temperature,
                 stop: STOP,
             })
             .await
@@ -70,12 +81,12 @@ pub(crate) async fn suggest(
             .and_then(Confidence::from_logprobs);
         offer.suggestion = shape(
             &generated.text,
-            &body.text,
+            &draft,
             MAX_SENTENCES,
-            generated.completion_tokens >= MAX_TOKENS,
+            generated.finish_reason == "length" && generated.completion_tokens >= choices.tokens,
         );
     }
-    offer.model = selection.model;
+    offer.model = choices.model;
     offer.ms = (start.elapsed().as_secs_f64() * 1000.0).round() as u64;
     state
         .0
@@ -83,8 +94,8 @@ pub(crate) async fn suggest(
         .append(Event::generated(
             &offer,
             "fast",
-            &selection.voice,
-            &body.text,
+            &choices.voice,
+            &draft,
             confidence,
         ))
         .await;

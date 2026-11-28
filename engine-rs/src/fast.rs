@@ -8,7 +8,6 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 
 const MAX_REPLY_BYTES: usize = 256 * 1024;
-pub(crate) const TEMPERATURE: f32 = 0.0;
 pub(crate) const STREAM: bool = false;
 pub(crate) const LOGPROBS: bool = true;
 pub(crate) const TOP_LOGPROBS: u32 = 2;
@@ -19,6 +18,7 @@ pub struct GenerationRequest<'a> {
     pub prompt: &'a str,
     pub model: Option<&'a str>,
     pub max_tokens: u32,
+    pub temperature: f64,
     pub stop: &'a [&'a str],
 }
 
@@ -112,11 +112,11 @@ impl FastWorker {
         worker
     }
 
-    pub(crate) async fn start(&self) {
+    pub(crate) async fn start(&self, model: Option<&str>) {
         if let Some(managed) = &self.managed
             && let Ok(_permit) = self.lane.try_acquire()
         {
-            managed.ensure(self).await;
+            managed.ensure(self, model).await;
         }
     }
 
@@ -162,9 +162,15 @@ impl FastWorker {
         managed: &Supervisor,
         request: GenerationRequest<'_>,
     ) -> Result<GenerationResult, GenerationError> {
-        if !managed.ensure(self).await {
+        if !managed.ensure(self, request.model).await {
             return Err(GenerationError::Unavailable);
         }
+        // The owned worker was launched with this model; avoid in-process
+        // switches that could keep old weights or cache entries alive.
+        let request = GenerationRequest {
+            model: None,
+            ..request
+        };
         match self.infer(request).await {
             Err(error) if managed.recover(self, &error, true).await => {
                 let retry = self.infer(request).await;
@@ -189,7 +195,7 @@ impl FastWorker {
                     model: request.model,
                     max_tokens: request.max_tokens,
                     stop: request.stop,
-                    temperature: TEMPERATURE,
+                    temperature: request.temperature,
                     stream: STREAM,
                     logprobs: LOGPROBS,
                     top_logprobs: TOP_LOGPROBS,
@@ -233,7 +239,7 @@ struct WireRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<&'a str>,
     max_tokens: u32,
-    temperature: f32,
+    temperature: f64,
     stop: &'a [&'a str],
     stream: bool,
     logprobs: bool,
