@@ -3,6 +3,7 @@ mod context;
 mod engine;
 mod grammar;
 mod markdown;
+mod sound;
 mod storage;
 mod words;
 
@@ -60,6 +61,7 @@ struct State {
     // A word press moves the caret on down, but only opens its list on release.
     word_feedback: Option<(Offer, u64)>,
     debug: bool,
+    sound: sound::Sound,
     inspector: context::Inspector,
     models: Option<Models>,
     model_reply: Latest<Option<Models>>,
@@ -100,6 +102,7 @@ impl State {
             }),
             fake,
             debug: false,
+            sound: sound::Sound::new(),
             inspector: Default::default(),
             model_reply: Latest::default(),
             model_queue: VecDeque::new(),
@@ -259,6 +262,7 @@ impl State {
             tx.instant();
             return true;
         }
+        self.sound.key(k);
         match k.key {
             Key::Escape if !matches!(self.phase, Phase::Idle) => {
                 self.clear(Outcome::Escape, Some(tx.clock()));
@@ -506,28 +510,34 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .font(TextStyle::new(12., 400.).mono().lh(20.))
                 .color(ink(if selected { "#E6E6E6" } else { "#5C5C5C" }))
         };
-        let grammar_row = || {
-            let mut row = rune::row().gap(12.).h(20.).child(label("grammar", false));
+        let toggle = |name, enabled, set: fn(&mut State, bool, &mut Tx)| {
+            let mut row = rune::row().gap(12.).h(20.).child(label(name, false));
             for (i, value) in ["off", "on"].into_iter().enumerate() {
+                let on = i == 1;
                 row = row.child(
-                    label(value, s.grammar.enabled == (i == 1))
-                        .key(format!("grammar-{i}"))
+                    label(value, enabled == on)
+                        .key(format!("{name}-{i}"))
                         .on_press_tx(move |s: &mut State, tx| {
-                            if s.grammar.enabled != (i == 1) {
-                                s.toggle_grammar(tx);
-                            }
+                            set(s, on, tx);
                             tx.focus("editor", false);
+                            tx.instant();
                         }),
                 );
             }
             row
         };
+        let grammar = toggle("grammar", s.grammar.enabled, |s, on, tx| {
+            if s.grammar.enabled != on {
+                s.toggle_grammar(tx);
+            }
+        });
+        let sound = toggle("sound", s.sound.enabled(), |s, on, _| s.sound.enable(on));
         if let Some(m) = &s.models {
             let mut rows = vec![("fast", &m.fast, &m.models)];
             if let (Some(current), Some(names)) = (&m.voice, &m.voices) {
                 rows.push(("voice", current, names));
             }
-            let top = h - 32. - 20. * (rows.len() + 2) as f32;
+            let top = h - 32. - 20. * (rows.len() + 3) as f32;
             let mut panel = col().key("debug").absolute(left, top);
             for (field, current, choices) in rows {
                 let mut row = rune::row().gap(12.).h(20.).child(label(field, false));
@@ -546,7 +556,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 panel = panel.child(row);
             }
             root = root.child(
-                panel.child(grammar_row()).child(
+                panel.child(grammar).child(sound).child(
                     rune::row()
                         .gap(12.)
                         .h(20.)
@@ -555,7 +565,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
             );
         } else {
-            root = root.child(grammar_row().absolute(left, h - 72.));
+            root = root
+                .child(grammar.absolute(left, h - 92.))
+                .child(sound.absolute(left, h - 72.));
             if !s.model_busy {
                 root = root.child(label("engine offline", false).absolute(left, h - 52.));
             }
@@ -585,6 +597,20 @@ fn init() -> State {
     State::new(path.canonicalize().unwrap(), draft, fake)
 }
 fn main() {
+    if let Some(flag) = std::env::args_os().nth(1)
+        && flag == "--render-sound"
+    {
+        let args: Vec<_> = std::env::args_os().skip(2).collect();
+        let result = match args.as_slice() {
+            [script, out] => sound::render(script.as_ref(), out.as_ref()),
+            _ => Err("usage: train-o-thought --render-sound <typing.txt> <out.wav>".into()),
+        };
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     rune::text::set_system_fonts(false);
     App::new(AppSpec {
         fonts: FONTS,

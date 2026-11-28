@@ -20,7 +20,8 @@ def typed(t, text):
 
 
 def run(name, initial, events, end, expected, ghost=None, snap=None, measured=None,
-        realtime=False, rendered=None, fake=' river', env=None, inspecting=False, size=None):
+        realtime=False, rendered=None, fake=' river', env=None, inspecting=False, size=None,
+        stderr_contains=None):
     draft, script, tree = (work / (name + ext) for ext in ('.md', '.json', '.tree'))
     draft.write_text(initial)
     script.write_text(json.dumps(dict(events=events)))
@@ -31,6 +32,8 @@ def run(name, initial, events, end, expected, ghost=None, snap=None, measured=No
                     *(['--size', size] if size else [])],
                     stderr=subprocess.PIPE, text=True, env=env)
     assert result.returncode == 0, f'{name}: exit {result.returncode}\n{result.stderr}'
+    if stderr_contains is not None:
+        assert stderr_contains in result.stderr, (name, result.stderr)
     readiness = [f'tot-grammar-ready voice={json.dumps(e["name"].split(":", 1)[1])} at={e["t"]:.3f}'
                  for e in events if e.get('type') == 'mark' and e['name'].startswith('grammar-ready:')]
     actual_readiness = [line for line in result.stderr.splitlines() if line.startswith('tot-grammar-ready ')]
@@ -133,6 +136,25 @@ assert [n[f'voice-{i}']['color'] for i in range(2)] == ['#e6e6e6ff', '#5c5c5cff'
 n = run('hide', '', panel_events + [key(1.3, 'd', cmd=True), typed(1.4, 'X')],
         1.45, 'The train slows.X')
 assert 'debug' not in n
+
+# Use the same input and check both saved text and caret in all three states.
+sound_panel = [key(.1, 'd', cmd=True)]
+sound_off = dict(t=.2, type='click', key='sound-0')
+sound_on = dict(t=.3, type='click', key='sound-1')
+sound_keys = [typed(.4, 'A trainx'), key(.62, 'Backspace'), key(.72, 'Enter'), typed(.8, 'Again.')]
+for mode, toggle_keys, selected in [('default', [], 1), ('off', [sound_off], 0),
+                                    ('no-device', [sound_off, sound_on], 1)]:
+    no_device = mode == 'no-device'
+    expected = 'A train\nAgain.'
+    n = run('sound-' + mode, '', sound_panel + toggle_keys + sound_keys, 1., expected, fake='',
+            env=dict(os.environ, TOT_PROOF_SOUND='no-device') if no_device else None,
+            realtime=no_device, stderr_contains='tot-sound no output device' if no_device else None)
+    assert [n[f'sound-{i}']['text'] for i in range(2)] == ['off', 'on']
+    assert n[f'sound-{selected}']['color'] == '#e6e6e6ff'
+    assert n[f'sound-{1 - selected}']['color'] == '#5c5c5cff'
+    assert n['editor']['focused'] and n['editor']['selection'] == [len(expected)] * 2
+print('Sound panel checks passed (default on, mute, unmute, same editing without an output device)')
+
 sentence = 'We were walking at the river.'
 move = dict(t=.2, type='move', x=282, y=126)
 click = dict(t=.4, type='click', x=282, y=126)

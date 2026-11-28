@@ -20,6 +20,9 @@ serde = { version = "1", features = ["derive"] }
 ureq = { version = "3", default-features = false, features = ["json"] }
 tempfile = "3"
 harper-core = { version = "=3.2.0", default-features = false }
+cpal = "0.18.2"
+rtrb = "0.4.1"
+hound = "3.5.1"
 
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "048528dc35f0a7499887f334330fd9704cdd8e51" }

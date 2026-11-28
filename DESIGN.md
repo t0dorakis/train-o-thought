@@ -91,6 +91,14 @@ Grammar checking marks mistakes and never rewrites. It is off by default.
 
 **Implementation decision:** Harper parses the full Markdown source off the UI thread. Marks are tied to the current text revision; the display hides marks that touch the caret's source line, including any wrapped parts of that line. The spelling dictionary uses only the active voice, from the same samples directory as the engine. Without an active voice it uses Harper's built-in words and names.
 
+## Sound
+
+Typing has a quiet, dry click with a short pitched tail, synthesized locally without samples. Letters and punctuation walk up or down a D major pentatonic scale; Space resolves to the nearest root, Return lands on the low root, and Backspace steps down more softly. Each strike varies slightly in tuning, timbre and level. Faster typing makes the voices shorter and quieter. Navigation, shortcuts and accepting a suggestion do not play notes.
+
+Sound starts on each launch. Use `sound off on` in Cmd+D to mute or restore it; there is no icon or indicator on the writing surface. The output follows the system volume. The editor never waits for audio and stays usable without an output device.
+
+**Implementation decision:** CPAL opens one Core Audio stream off the UI thread. A bounded single-producer/single-consumer queue feeds the mixer without blocking either thread. Keep the device's buffer settings; key-to-buffer latency depends on the output device. `train-o-thought --render-sound typing.txt out.wav` renders the same mixer offline at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace.
+
 ## Debug panel
 
 A developer tool, hidden by default. Cmd+D shows and hides it.
@@ -99,7 +107,7 @@ A developer tool, hidden by default. Cmd+D shows and hides it.
 - Geist Mono 12 px on 20 px leading. Labels and unselected models in Ghost grey, the selected model in Ink. No background, no border.
 - The `fast` row lists the available completion models. Clicking an id selects it.
 - The `voice` row lists the voices the engine offers (`none`, `thesis`, ...). Clicking one switches it.
-- The `grammar` row shows `off` and `on`.
+- The `grammar` and `sound` rows show `off` and `on`.
 - The `last` row shows the model and time in ms for the last suggestion response.
 
 ## Not in this design
