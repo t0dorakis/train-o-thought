@@ -478,12 +478,15 @@ def cmd_validate(a):
     plan = [x for x in plan_cuts(scorer, full, head, ids, cs) if x[3]]
     want = {t for _, ip, is_, _ in plan for t in range(len(ip), len(is_))}
     lps, gens = scorer.run(ids, [len(ip) for _, ip, _, _ in plan], want)
-    worst, same = 0.0, 0
+    worst, same, per_cut = 0.0, 0, []
     for _, ip, is_, _ in plan:
         lp2, g2 = scorer.run(is_, [len(ip)], set(range(len(ip), len(is_))), chunk=8192)
-        worst = max([worst] + [abs(lps[t] - lp2[t]) for t in range(len(ip), len(is_))])
+        span = range(len(ip), len(is_))
+        worst = max([worst] + [abs(lps[t] - lp2[t]) for t in span])
+        per_cut.append(abs(sum(lps[t] - lp2[t] for t in span) / len(span)))
         same += gens[len(ip)][0] == g2[len(ip)][0]
-    print(json.dumps({"cuts": len(plan), "max_abs_lp_diff": worst, "greedy_identical": same,
+    print(json.dumps({"cuts": len(plan), "max_abs_token_lp_diff": worst, "greedy_identical": same,
+                      "per_cut_mean_abs_diff": sum(per_cut) / len(per_cut), "per_cut_max_abs_diff": max(per_cut),
                       "server_encoding_matches": scorer.check_server_encoding(full),
                       "bos_first": ids[0] == scorer.hf.bos_token_id}))
 
