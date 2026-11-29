@@ -50,13 +50,13 @@ for size in ('1080x720', '390x720'):
             n = run(name + '-white', draft, inspect, .65, draft, realtime=True, fake=None,
                     env=env, inspecting=True, size=size, snap=work / f'{name}-white.png')
             assert n['context-mark']['fill'] == '#000000ff' and n['ground']['fill'] == '#ffffffff'
-            assert n['context-ghost']['text'] == 'stayed just above the water.'
+            assert n['trial-text']['text'] == 'stayed just above the water.' and n['trial-seed']['text'] == 'I hate Terrance Malick.'
             assert n['budget-total']['text'] == '18 tokens' and 'budget-note' in n
             assert n['text-tokens-1']['text'] == '8 tokens'
             original_position = n['node-text:ferry.md']['rect'][:2]
             assert requests[0] == ('/settings', None) and len(requests) == 3, requests
             assert ('/context', {'text': draft[:-1]}) in requests
-            assert ('/suggest', {'text': draft[:-1], 'tier': 'fast'}) in requests
+            assert ('/suggest', {'text': 'I hate Terrance Malick.', 'tier': 'fast'}) in requests
             assert not any(path in ('/displayed', '/feedback') for path, _ in requests)
             move_text = drag(.7, n['move-text:ferry.md'], 10, 4)
             share_text = drag(1.12, n['text-share-1'], 83)
@@ -228,7 +228,7 @@ with TemporaryDirectory(dir=work) as home, HTTPServer(('127.0.0.1', 0), LateRepl
     finally:
         server.shutdown()
         thread.join()
-assert requests == [('/suggest', {'text': 'AB', 'tier': 'fast'})], requests
+assert [r for r in requests if r[0] != '/surprise'] == [('/suggest', {'text': 'AB', 'tier': 'fast'})], requests
 nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
 assert 'ghost' not in nodes and nodes['editor']['selection'] == [1, 1]
 print('Headless editor checks passed (completion, lifecycle, word choice and surprise)')
