@@ -1,6 +1,6 @@
 # Rust engine
 
-`engine/run.sh` execs the release binary on `127.0.0.1:8765`. Completion runs in-process for GGUF or uses a managed MLX worker on IPv6 loopback. Words and diffusion still use Python workers on first use. Build with `cargo build --release --locked` here (requires CMake and Clang/libclang), and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
+`engine/run.sh` execs the release binary on `127.0.0.1:8765`. Completion runs in-process for GGUF or uses a managed MLX worker on IPv6 loopback. Word tools support native GGUF and legacy MLX; diffusion uses a Python worker on first use. Build with `cargo build --release --locked` here (requires CMake and Clang/libclang), and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
 
 ## Run on a private port
 
@@ -82,8 +82,8 @@ Environment variables are read at startup. Model installations and deletions are
 | `TOT_FAST_URL` | `http://127.0.0.1:8081/v1/completions` | Borrowed completion server; literal loopback HTTP only |
 | `TOT_FAST_EXECUTABLE` | `engine/fast_worker` | Worker entry point, for fixtures or relocated installs |
 | `TOT_FAST_PYTHON` | `engine/.venv/bin/python` | Python used by the managed entry point |
-| `TOT_WORDS_PYTHON` | set by `run.sh` | Python that runs the words worker; empty disables word tools |
-| `TOT_WORDS_MODEL` | `words-gemma-4-E2B-4bit` | Word-tools model, independent of the completion model |
+| `TOT_WORDS_PYTHON` | set by `run.sh` | Interpreter for legacy MLX words. Empty disables word tools unless the GGUF is explicitly selected |
+| `TOT_WORDS_MODEL` | installed words GGUF, otherwise `words-gemma-4-E2B-4bit` | Override the word-tools model, independent of Tab. Set `words-gemma-4-E2B-4bit` to keep using MLX |
 | `TOT_WORDS_SCRIPT` | `engine/words_worker.py` | Words worker script, for relocated installs |
 | `TOT_DIFFUSE_PYTHON` | set by `run.sh` | Python that runs the diffusion worker; empty disables `/diffuse` |
 | `TOT_DIFFUSE_MODEL_DIR` | unset | Optional local Dream directory override; otherwise use the registry |
@@ -96,7 +96,9 @@ Add routes through `router(state)`. Snapshot model and text choices before infer
 
 ## Word tools
 
-The words worker handles only tokenization, token probability and KV caching. One request uses it at a time; an overlapping request returns an empty list, as does every request when word tools are disabled. `/alternatives` uses the word and English/German language hints, not the sentence. `/surprise` scores only the last 6,000 scalars, omits the document's first word and any clipped word, and reports byte ranges into the original document.
+Install `words-gemma-4-E2B-Q4_K_M` via `POST /models/download` with that `id`. When installed, the engine uses the GGUF automatically unless overridden. The native lane loads on first use, owns its own llama.cpp context and KV separate from Tab, and does not spawn a Python child. The legacy MLX checkpoint is still selectable through `TOT_WORDS_MODEL`.
+
+One request uses the words lane at a time; an overlapping request returns an empty list, as does every request when word tools are disabled. `/alternatives` uses the word and English/German language hints, not the sentence. `/surprise` scores only the last 6,000 scalars, omits the document's first word and any clipped word, and reports byte ranges into the original document.
 
 ## Diffusion
 

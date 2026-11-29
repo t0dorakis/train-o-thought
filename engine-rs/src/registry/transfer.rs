@@ -200,10 +200,13 @@ pub(crate) async fn delete(
             format!("cannot unload model: {err}"),
         )
     })?;
-    if let Some(worker) = &state.0.words
-        && worker.path(registry).as_ref() == Some(&path)
-    {
-        worker.shutdown().await;
+    if let Some(worker) = &state.0.words {
+        worker.unload(registry, &checkpoint).await.map_err(|err| {
+            failure(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("cannot unload words model: {err}"),
+            )
+        })?;
     }
     if let Some(worker) = &state.0.diffuse
         && worker.path(registry).as_ref() == Some(&path)

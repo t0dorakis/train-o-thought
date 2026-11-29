@@ -103,9 +103,11 @@ fn crop_preserves_byte_offsets_and_omits_partial_words() {
 async fn bad_frame_retires_the_child_and_next_call_starts_cleanly() {
     // POSIX fake stdio executable; no Python/MLX dependency in Cargo tests.
     let worker = WordsWorker::new(WordsConfig {
-        python: "/bin/sh".into(),
-        script: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/words-child.sh"),
-        model: "fixture".into(),
+        mlx: Some((
+            "/bin/sh".into(),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/words-child.sh"),
+        )),
+        model: Some("fixture".into()),
     });
     let path = Path::new("unused");
     let request = || Request::Score { text: "A\nCafé" };

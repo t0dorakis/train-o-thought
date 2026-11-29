@@ -1,15 +1,18 @@
-//! Word policy and the bounded stdio lane for the local MLX tokenizer/model.
+//! Word policy shared by the native GGUF and legacy MLX lanes.
 
 use std::{
     collections::HashSet,
     env, io,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::LazyLock,
+    sync::{Arc, LazyLock, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
-use crate::registry::{self, Registry};
+use crate::{
+    inference::words::{POOL, Words, WordsLane},
+    registry::{self, Registry},
+};
 use axum::{
     Json,
     extract::State,
@@ -20,7 +23,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::Mutex,
+    sync::{Mutex, OwnedRwLockReadGuard, Semaphore},
     time::timeout,
 };
 
@@ -29,7 +32,7 @@ const HEAD_DE: &str = include_str!("words/de.txt");
 const DE_HINT: &str = "der die das und ist nicht ich ein eine sie es mit auf für von zu dem den des auch wie aber noch nach wenn dass habe hat war bin sind wir uns";
 const STOP: &str = "a an the of to in on at by for from with about around into onto over under and or but nor so yet as than that this these those it its he she they we you i me him her them us my his their our your is was were be been are am do did does has had have not no der die das den dem des ein eine einen einem einer und oder aber im in an auf aus bei mit nach von vor zu zum zur für über unter um ist war sind hat habe ich du er sie es wir ihr nicht auch so als wie";
 const WINDOW: usize = 6000;
-const POOL: usize = 24;
+const NATIVE: &str = "words-gemma-4-E2B-Q4_K_M";
 const MAX_FRAME: usize = 512 * 1024;
 const STARTUP: Duration = Duration::from_secs(30);
 const INFERENCE: Duration = Duration::from_secs(12);
@@ -39,33 +42,37 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| {
 static TERM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+").unwrap());
 
 pub struct WordsConfig {
-    python: PathBuf,
-    script: PathBuf,
-    model: String,
+    mlx: Option<(PathBuf, PathBuf)>,
+    model: Option<String>,
 }
 
 impl WordsConfig {
     pub(crate) fn from_env() -> Result<Option<Self>, Box<dyn std::error::Error>> {
-        // Opt in for the independently deployed slices; no implicit extra model.
-        let Some(python) = env::var_os("TOT_WORDS_PYTHON").filter(|s| !s.is_empty()) else {
+        let model = env::var("TOT_WORDS_MODEL").ok();
+        let python = env::var_os("TOT_WORDS_PYTHON");
+        // Preserve the existing explicit off switch, unless native is requested.
+        if python.as_ref().is_some_and(|s| s.is_empty()) && model.as_deref() != Some(NATIVE) {
             return Ok(None);
+        }
+        let mlx = if model.as_deref() == Some(NATIVE) {
+            None
+        } else {
+            python.map(|python| {
+                let script = env::var_os("TOT_WORDS_SCRIPT")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| crate::config::worker_script("words_worker.py"));
+                (PathBuf::from(python), script)
+            })
         };
-        let script = env::var_os("TOT_WORDS_SCRIPT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| crate::config::worker_script("words_worker.py"))
-            .canonicalize()?;
-        let model = env::var("TOT_WORDS_MODEL").unwrap_or_else(|_| registry::WORDS.into());
-        Ok(Some(Self {
-            python: python.into(),
-            script,
-            model,
-        }))
+        Ok(Some(Self { mlx, model }))
     }
 }
 
 pub(crate) struct WordsWorker {
     config: WordsConfig,
     child: Mutex<Option<Connection>>,
+    native: WordsLane,
+    admission: Arc<Semaphore>,
 }
 
 impl WordsWorker {
@@ -73,20 +80,71 @@ impl WordsWorker {
         Self {
             config,
             child: Mutex::new(None),
+            native: WordsLane::default(),
+            admission: Arc::new(Semaphore::new(1)),
         }
     }
 
-    pub(crate) fn path(&self, registry: &Registry) -> Option<PathBuf> {
-        registry.words(&self.config.model)
+    fn model(&self, registry: &Registry) -> Option<&str> {
+        self.config.model.as_deref().or_else(|| {
+            if registry.gguf_path(NATIVE).is_some() {
+                Some(NATIVE)
+            } else {
+                self.config.mlx.as_ref().map(|_| registry::WORDS)
+            }
+        })
+    }
+
+    fn path(registry: &Registry, model: &str) -> Option<PathBuf> {
+        if model == NATIVE {
+            registry.gguf_path(model)
+        } else {
+            registry.words(model)
+        }
+    }
+
+    pub(crate) async fn unload(&self, registry: &Registry, checkpoint: &Path) -> io::Result<()> {
+        self.native.unload(Some(checkpoint)).await?;
+        let mlx = self.config.model.as_deref().unwrap_or(registry::WORDS);
+        if registry.words(mlx).as_deref() == Some(checkpoint) {
+            self.stop_child().await;
+        }
+        Ok(())
+    }
+
+    async fn run<T: DeserializeOwned + Send + 'static>(
+        &self,
+        path: PathBuf,
+        model: &str,
+        request: Request<'_>,
+        models: OwnedRwLockReadGuard<()>,
+        native: impl FnOnce(&mut Words, &AtomicBool) -> Result<T, String> + Send + 'static,
+    ) -> Option<T> {
+        // One independent words lane, no unbounded queue and no Tab admission.
+        let admission = self.admission.clone().try_acquire_owned().ok()?;
+        if model != NATIVE {
+            return self.request(&path, request).await;
+        }
+        self.stop_child().await;
+        let ready = self.native.ready();
+        let deadline = if ready {
+            INFERENCE
+        } else {
+            STARTUP + INFERENCE
+        };
+        self.native
+            .run(path, admission, models, deadline, native)
+            .await
     }
 
     async fn request<T: DeserializeOwned>(&self, path: &Path, request: Request<'_>) -> Option<T> {
         // No unbounded queue. Take the child out while working: cancellation kills
         // it rather than leaving an unread reply for the next request.
+        let (python, script) = self.config.mlx.as_ref()?;
         let mut slot = self.child.try_lock().ok()?;
         let mut conn = match slot.take() {
             Some(conn) => conn,
-            None => match timeout(STARTUP, Connection::start(&self.config, path)).await {
+            None => match timeout(STARTUP, Connection::start(python, script, path)).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(err)) => {
                     eprintln!("words worker startup failed: {err}");
@@ -129,6 +187,11 @@ impl WordsWorker {
     }
 
     pub(crate) async fn shutdown(&self) {
+        let _ = self.native.unload(None).await;
+        self.stop_child().await;
+    }
+
+    async fn stop_child(&self) {
         if let Some(mut conn) = self.child.lock().await.take() {
             let _ = conn.child.kill().await;
         }
@@ -142,9 +205,9 @@ struct Connection {
 }
 
 impl Connection {
-    async fn start(config: &WordsConfig, path: &Path) -> io::Result<Self> {
-        let mut child = Command::new(&config.python)
-            .arg(&config.script)
+    async fn start(python: &Path, script: &Path, path: &Path) -> io::Result<Self> {
+        let mut child = Command::new(python)
+            .arg(script)
             .arg(path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -237,31 +300,40 @@ pub(crate) async fn alternatives(
     Json(selection): Json<Selection>,
 ) -> Response {
     let registry = state.0.models.registry();
-    let _workers = registry.workers.read().await;
+    let workers = registry.workers.clone().read_owned().await;
     let start = Instant::now();
     let reply = if let Some(worker) = &state.0.words
+        && let Some(model) = worker.model(registry)
         && selection.word.chars().count() <= 128
         && is_word(&selection.word)
     {
-        let Some(path) = worker.path(registry) else {
-            return registry::not_installed(&worker.config.model).into_response();
+        let Some(path) = WordsWorker::path(registry, model) else {
+            return registry::not_installed(model).into_response();
         };
         let prefix = language_head(&selection.before, &selection.word);
         let suffix = format!("{}:", selection.word);
+        let native_suffix = suffix.clone();
         worker
-            .request::<Candidates>(
-                &path,
+            .run(
+                path,
+                model,
                 Request::Candidates {
                     prefix,
                     suffix: &suffix,
                     pool: POOL,
+                },
+                workers,
+                move |words, cancel| {
+                    words
+                        .candidates(prefix, &native_suffix, prefix == HEAD_DE, cancel)
+                        .map(|candidates| Candidates { candidates })
                 },
             )
             .await
             .map(|rows| {
                 (
                     rank(&selection.word, rows.candidates),
-                    worker.config.model.clone(),
+                    model,
                     start.elapsed().as_millis(),
                 )
             })
@@ -272,7 +344,7 @@ pub(crate) async fn alternatives(
     Json(Alternatives {
         alternatives,
         p_original: -1,
-        model,
+        model: model.into(),
         ms,
     })
     .into_response()
@@ -376,28 +448,36 @@ pub(crate) async fn surprise(
     Json(doc): Json<Document>,
 ) -> Response {
     let registry = state.0.models.registry();
-    let _workers = registry.workers.read().await;
+    let workers = registry.workers.clone().read_owned().await;
     let start = Instant::now();
     let text = &doc.text;
     let offset = tail_offset(text, WINDOW);
     let reply = if let Some(worker) = &state.0.words
+        && let Some(model) = worker.model(registry)
         && !text.trim().is_empty()
     {
-        let Some(path) = worker.path(registry) else {
-            return registry::not_installed(&worker.config.model).into_response();
+        let Some(path) = WordsWorker::path(registry, model) else {
+            return registry::not_installed(model).into_response();
         };
+        let part = &text[offset..];
+        let native_text = part.to_owned();
         worker
-            .request::<Tokens>(
-                &path,
-                Request::Score {
-                    text: &text[offset..],
+            .run(
+                path,
+                model,
+                Request::Score { text: part },
+                workers,
+                move |words, cancel| {
+                    words
+                        .score(&native_text, cancel)
+                        .map(|tokens| Tokens { tokens })
                 },
             )
             .await
             .map(|tokens| {
                 (
                     group(text, offset, tokens.tokens),
-                    worker.config.model.clone(),
+                    model,
                     start.elapsed().as_millis(),
                 )
             })
@@ -405,7 +485,12 @@ pub(crate) async fn surprise(
         None
     };
     let (words, model, ms) = reply.unwrap_or_default();
-    Json(Surprise { words, model, ms }).into_response()
+    Json(Surprise {
+        words,
+        model: model.into(),
+        ms,
+    })
+    .into_response()
 }
 
 #[derive(Deserialize)]

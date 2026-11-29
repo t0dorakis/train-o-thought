@@ -1,6 +1,7 @@
 //! In-process inference. Each lane owns one mapped model and one mutable context;
 //! no llama.cpp call (including destruction) belongs on an async executor thread.
 mod completion;
+pub(crate) mod words;
 
 use crate::fast::{GenerationError, GenerationRequest, GenerationResult};
 use completion::Completion;
