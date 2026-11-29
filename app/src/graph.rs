@@ -109,7 +109,7 @@ fn budget(s: &State, width: f32) -> El {
         && total > 0
         && window > 0
     {
-        let fill = (width * total as f32 / window as f32).clamp(2., width);
+        let fill = (width * total as f32 / window as f32).max(2.).min(width);
         let draft = fill * draft.unwrap_or(0).min(total) as f32 / total as f32;
         bar = bar.child(
             row()

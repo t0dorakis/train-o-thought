@@ -270,6 +270,11 @@ teh = (len(errors) + 1, len(typo))
 assert marks(grammar('caret-leaves', typo, away, 1.)) == expected_marks | {teh}
 back = [key(1., 'Right'), key(1.02, 'Right')]  # The caret lands on the mark's start again.
 assert marks(grammar('caret-returns', typo, away + back, 1.1)) == expected_marks
+# Typing re-checks the paragraph and keeps only the word at the caret quiet.
+assert marks(grammar('typed', errors, checked + [typed(.8, ' Teh'), ready(1.6)], 1.7, typo)) == expected_marks
+# A mark on the caret's own line opens its fix menu.
+n = grammar('open-caret-line', errors, checked + [dict(t=1.5, type='click', x=272, y=126)], 1.7)
+assert n['grammar-message']['text'] == 'incorrect indefinite article.'
 with TemporaryDirectory(dir=work) as directory:
     # Switches restored from app.json check the opened draft before any edit.
     (Path(directory) / '.train-o-thought').mkdir()
