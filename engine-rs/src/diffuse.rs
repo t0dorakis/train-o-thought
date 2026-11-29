@@ -1,4 +1,4 @@
-//! Text diffusion: the /diffuse route and its lazily started stdio worker.
+//! Text diffusion: the /diffuse route and its lazy inference backends.
 //!
 //! The worker holds Dream 7B (about 5 GB). It starts on the first request, never
 //! at engine start, and is reaped after an idle period. One request uses it at a
@@ -33,7 +33,10 @@ use tokio::{
     time::timeout,
 };
 
-use crate::registry::{DREAM, Registry};
+use crate::{
+    inference::rewrite::RewriteModel,
+    registry::{DREAM, Registry},
+};
 const BEFORE_CHARS: usize = 3000;
 const AFTER_CHARS: usize = 1500;
 const MAX_SPAN_CHARS: usize = 300;
@@ -43,26 +46,49 @@ const FRAME: Duration = Duration::from_secs(30);
 const QUEUE: Duration = Duration::from_secs(5);
 
 pub struct DiffuseConfig {
-    python: PathBuf,
-    script: PathBuf,
-    model_dir: Option<PathBuf>,
+    backend: Backend,
     idle: Duration,
+}
+
+enum Backend {
+    Mlx {
+        python: PathBuf,
+        script: PathBuf,
+        model_dir: Option<PathBuf>,
+    },
+    Native,
 }
 
 impl DiffuseConfig {
     /// A worker launched as `python script model_dir`, reaped after `idle`.
     pub fn new(python: PathBuf, script: PathBuf, model_dir: PathBuf, idle: Duration) -> Self {
         Self {
-            python,
-            script,
-            model_dir: Some(model_dir),
+            backend: Backend::Mlx {
+                python,
+                script,
+                model_dir: Some(model_dir),
+            },
             idle,
         }
     }
 
     /// Resolve the default checkpoint per request, so installation takes effect immediately.
     pub(crate) fn from_env() -> Option<Self> {
-        let python = env::var_os("TOT_DIFFUSE_PYTHON").filter(|s| !s.is_empty())?;
+        let idle = env::var("TOT_DIFFUSE_IDLE_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(Duration::from_secs(300), Duration::from_secs);
+        let python = env::var_os("TOT_DIFFUSE_PYTHON");
+        if python.as_ref().is_some_and(|p| p.is_empty()) {
+            return None;
+        }
+        if python.is_none() {
+            return Some(Self {
+                backend: Backend::Native,
+                idle,
+            });
+        }
+        let python = python?;
         let script = env::var_os("TOT_DIFFUSE_SCRIPT").map_or_else(
             || crate::config::worker_script("diffuse_worker.py"),
             PathBuf::from,
@@ -70,18 +96,16 @@ impl DiffuseConfig {
         let model_dir = env::var_os("TOT_DIFFUSE_MODEL_DIR")
             .map(PathBuf::from)
             .and_then(|p| p.canonicalize().ok());
-        let idle = env::var("TOT_DIFFUSE_IDLE_SECS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .map_or(Duration::from_secs(300), Duration::from_secs);
         let Ok(script) = script.canonicalize() else {
             eprintln!("diffusion off: no worker script at {}", script.display());
             return None;
         };
         Some(Self {
-            python: python.into(),
-            script,
-            model_dir,
+            backend: Backend::Mlx {
+                python: python.into(),
+                script,
+                model_dir,
+            },
             idle,
         })
     }
@@ -90,6 +114,7 @@ impl DiffuseConfig {
 pub(crate) struct DiffuseWorker {
     config: Arc<DiffuseConfig>,
     child: Arc<Mutex<Option<Connection>>>,
+    native: Arc<Mutex<Option<(PathBuf, RewriteModel)>>>,
     uses: Arc<AtomicU64>,
 }
 
@@ -98,6 +123,7 @@ impl DiffuseWorker {
         Self {
             config: Arc::new(config),
             child: Arc::default(),
+            native: Arc::default(),
             uses: Arc::default(),
         }
     }
@@ -106,10 +132,39 @@ impl DiffuseWorker {
         if let Some(mut conn) = self.child.lock().await.take() {
             let _ = conn.child.kill().await;
         }
+        {
+            let mut slot = self.native.clone().lock_owned().await;
+            let _ = tokio::task::spawn_blocking(move || {
+                *slot = None;
+            })
+            .await;
+        }
     }
 
     pub(crate) fn path(&self, registry: &Registry) -> Option<PathBuf> {
-        self.config.model_dir.clone().or_else(|| registry.dream())
+        self.native_path(registry)
+            .and_then(|p| p.parent().map(Path::to_owned))
+            .or_else(|| self.mlx_path(registry))
+    }
+
+    fn native_path(&self, registry: &Registry) -> Option<PathBuf> {
+        if matches!(
+            self.config.backend,
+            Backend::Mlx {
+                model_dir: Some(_),
+                ..
+            }
+        ) {
+            return None;
+        }
+        RewriteModel::installed(registry)
+    }
+
+    fn mlx_path(&self, registry: &Registry) -> Option<PathBuf> {
+        match &self.config.backend {
+            Backend::Mlx { model_dir, .. } => model_dir.clone().or_else(|| registry.dream()),
+            Backend::Native => None,
+        }
     }
 
     /// Starts the worker on first use and writes the request. Errors become the
@@ -241,9 +296,12 @@ struct Connection {
 
 impl Connection {
     async fn start(config: &DiffuseConfig, model_dir: &Path) -> io::Result<Self> {
-        let mut command = Command::new(&config.python);
+        let Backend::Mlx { python, script, .. } = &config.backend else {
+            return Err(io::Error::other("MLX diffusion is not configured"));
+        };
+        let mut command = Command::new(python);
         command
-            .arg(&config.script)
+            .arg(script)
             .arg(model_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -332,21 +390,30 @@ pub(crate) async fn diffuse(
             "span must hold 1 to 600 characters",
         );
     }
-    // The worker keeps a token window around the span; this bounds the frame.
-    let request = json!({
-        "op": "rewrite",
-        "before": tail(&selection.before, BEFORE_CHARS),
-        "span": selection.span,
-        "after": head(&selection.after, AFTER_CHARS),
-    });
-    let mut line = serde_json::to_vec(&request).unwrap_or_default();
-    line.push(b'\n');
-    let Ok(slot) = timeout(QUEUE, Arc::clone(&worker.child).lock_owned()).await else {
-        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "busy");
+    // Both backends keep a smaller token window; this bounds tokenizer inputs.
+    let selection = Selection {
+        before: tail(&selection.before, BEFORE_CHARS).to_owned(),
+        span: selection.span,
+        after: head(&selection.after, AFTER_CHARS).to_owned(),
     };
     let registry = state.0.models.registry();
     let lease = registry.workers.clone().read_owned().await;
-    let Some(model_dir) = worker.path(registry) else {
+    let Ok(mut slot) = timeout(QUEUE, Arc::clone(&worker.child).lock_owned()).await else {
+        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "busy");
+    };
+    if let Some(path) = worker.native_path(registry) {
+        if let Some(mut child) = slot.take() {
+            let _ = child.child.kill().await;
+        }
+        return native(worker, path, selection, (slot, lease)).await;
+    }
+    let line = encode(json!({
+        "op": "rewrite",
+        "before": selection.before,
+        "span": selection.span,
+        "after": selection.after,
+    }));
+    let Some(model_dir) = worker.mlx_path(registry) else {
         return unavailable(
             StatusCode::SERVICE_UNAVAILABLE,
             &format!("{DREAM} not installed"),
@@ -361,6 +428,70 @@ pub(crate) async fn diffuse(
         tx,
         Arc::clone(&worker.uses),
     ));
+    response(rx)
+}
+
+async fn native(
+    worker: &DiffuseWorker,
+    path: PathBuf,
+    selection: Selection,
+    guards: (
+        OwnedMutexGuard<Option<Connection>>,
+        tokio::sync::OwnedRwLockReadGuard<()>,
+    ),
+) -> Response {
+    let mut slot = worker.native.clone().lock_owned().await;
+    let idle = worker.config.idle;
+    let clock = worker.uses.clone();
+    let cache = OwnedMutexGuard::mutex(&slot).clone();
+    let ticket = clock.fetch_add(1, Ordering::SeqCst) + 1;
+    let (tx, rx) = mpsc::channel(64);
+    tokio::spawn(async move {
+        let frames = tx.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let _guards = guards;
+            if frames.is_closed() {
+                return Some(());
+            }
+            if slot.as_ref().is_none_or(|(current, _)| *current != path) {
+                *slot = None;
+                let model = RewriteModel::load(&path)?;
+                *slot = Some((path, model));
+            }
+            let (_, dream) = slot.as_mut()?;
+            dream.rewrite(
+                &selection.before,
+                &selection.span,
+                &selection.after,
+                3,
+                |frame| frames.blocking_send(encode(frame)).is_ok(),
+                || frames.is_closed(),
+            )
+        });
+        if !matches!(job.await, Ok(Some(()))) {
+            let _ = tx.send(error_line()).await;
+        }
+        drop(tx);
+        tokio::time::sleep(idle).await;
+        if let Ok(mut slot) = cache.try_lock_owned()
+            && clock.load(Ordering::SeqCst) == ticket
+        {
+            let _ = tokio::task::spawn_blocking(move || {
+                *slot = None;
+            })
+            .await;
+        }
+    });
+    response(rx)
+}
+
+fn encode(frame: Value) -> Vec<u8> {
+    let mut bytes = serde_json::to_vec(&frame).unwrap_or_default();
+    bytes.push(b'\n');
+    bytes
+}
+
+fn response(rx: mpsc::Receiver<Vec<u8>>) -> Response {
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|line| (Ok::<_, Infallible>(line), rx))
     });

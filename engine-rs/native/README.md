@@ -1,0 +1,7 @@
+# Dream's llama.cpp delta
+
+Like Hex's pinned `transcribe-cpp`/sys fork (`762cd9f9`), keep one upstream revision and a narrow, removable backend patch. There is no runtime patching, model conversion or network build step. `llama-cpp-sys-2/upstream.crate` is the unmodified crates.io 0.1.161 source archive (SHA-256 `e9bea77fde41bbc15a278891cd5edd2ba07c5260d162614b41080ba1f100b39b`, MIT/Apache-2.0 wrapper; bundled llama.cpp MIT). The local Cargo patch uses that package’s manifest, bindings and wrappers. Its build script extracts the upstream sources under `OUT_DIR` with tar, applies `dream.patch` with patch, then uses upstream bindgen/CMake. No registry checkout is modified.
+
+The patch enables KV memory and the cached attention graph for Dream only. A non-causal Dream batch may replace a contiguous interior range rather than append at `seq_pos_max + 1`; the caller removes that range first. All other validation and all non-Dream architectures retain upstream behavior. Only the fixed left/right rows survive between denoising passes, not the selected span from the previous alternative.
+
+On upgrade: replace the archive from the pinned Cargo release, verify its checksum against the registry, refresh the wrapper files/build script, and rebase the diff. Remove the Cargo patch entirely when upstream supports this mode. Test Gemma lanes as well as Dream's ignored right-context test, cold/warm real requests, cancellation and idle release before repinning.

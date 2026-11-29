@@ -1,0 +1,69 @@
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2371,7 +2371,6 @@
+         case LLM_ARCH_WAVTOKENIZER_DEC:
+         case LLM_ARCH_MODERN_BERT:
+         case LLM_ARCH_GEMMA_EMBEDDING:
+-        case LLM_ARCH_DREAM:
+         case LLM_ARCH_LLADA:
+         case LLM_ARCH_LLADA_MOE:
+         case LLM_ARCH_RND1:
+--- a/src/models/dream.cpp
++++ b/src/models/dream.cpp
+@@ -65,7 +65,7 @@
+     // inp_pos - contains the positions
+     ggml_tensor * inp_pos = build_inp_pos();
+ 
+-    auto * inp_attn = build_attn_inp_no_cache();
++    auto * inp_attn = build_attn_inp_kv();
+ 
+     ggml_tensor * inp_out_ids = build_inp_out_ids();
+ 
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -1767,7 +1767,11 @@
+         }
+     }
+ 
+-    if (!balloc->init(batch_inp, vocab, output_all)) {
++    // Dream reuses fixed left and right KV and rewrites a contiguous middle;
++    // the usual prev_max + 1 check is not appropriate. The caller removes
++    // exactly this position range from memory before submitting the batch.
++    const bool edit_span = model.arch == LLM_ARCH_DREAM && !cparams.causal_attn;
++    if (!balloc->init(batch_inp, vocab, output_all, edit_span)) {
+         LLAMA_LOG_ERROR("%s: failed to initialize batch\n", __func__);
+         return -1;
+     }
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -28,7 +28,8 @@
+ bool llama_batch_allocr::init(
+         const llama_batch_ext & batch_inp,
+         const llama_vocab & vocab,
+-        bool output_all) {
++        bool output_all,
++        bool edit_span) {
+     clear();
+ 
+     this->vocab     = &vocab;
+@@ -385,7 +386,7 @@
+ 
+             const llama_pos p0 = mem ? mem->seq_pos_max(s) : -1;
+ 
+-            if (p0 >= 0) {
++            if (p0 >= 0 && !edit_span) {
+                 bool ok = true;
+ 
+                 if (seq_pos_min(s) != p0 + 1) {
+--- a/src/llama-batch.h
++++ b/src/llama-batch.h
+@@ -150,7 +150,8 @@
+     bool init(
+             const llama_batch_ext & batch_inp,
+             const llama_vocab & vocab,
+-            bool output_all);
++            bool output_all,
++            bool edit_span = false);
+ 
+     const llama_batch & get_batch() const;
+ 

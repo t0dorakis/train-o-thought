@@ -29,5 +29,8 @@ uuid = { version = "1.29.3", features = ["v4"] }
 tempfile = "3.27.0"
 tokenizers = { version = "0.23.1", default-features = false, features = ["fancy-regex"] }
 
+[patch.crates-io]
+llama-cpp-sys-2 = { path = "native/llama-cpp-sys-2" }
+
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["test-util"] }

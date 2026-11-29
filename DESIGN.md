@@ -92,7 +92,7 @@ Selecting a sentence offers rewrites of it. Tab completion stays the default, an
 - **Quiet:** while the mode is open (not while the mark only offers it), word hover, grammar marks and surprise indices hide, because their positions belong to the original text. With no diffusion model installed, or the engine busy, the mark goes and nothing else appears.
 - **No states:** a backend that returns rewrites without intermediate states gets a calm synthetic reveal: the rewrite's characters settle from noise in a fixed scattered order over 0.8 s.
 
-**Implementation decision:** `/diffuse` streams frames as NDJSON, so the first real state appears after one model pass instead of after the whole run. The engine computes the context once per selection and reuses its keys and values for every step (Fast-dLLM dual cache), which made a 12-token rewrite about 3x faster with similar quality on the test sentences (the outputs differ from exact recomputation). Steps equal tokens up to 16, so spans longer than about 16 tokens settle several tokens per step and read worse.
+**Implementation decision:** `/diffuse` streams frames as NDJSON, so the first real state appears after one model pass instead of after the whole run. The engine computes the context once per selection and reuses its keys and values for every step (Fast-dLLM dual cache), which made a 12-token rewrite about 3x faster with similar quality on the test sentences (the outputs differ from exact recomputation). MLX caps the steps at 16; native Dream caps them at 11 and can reveal its first greedy tokens from a smaller two-sided window. Longer spans settle several tokens per step and can read worse.
 
 ## Surprise view
 

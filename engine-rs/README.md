@@ -1,6 +1,6 @@
 # Rust engine
 
-`engine/run.sh` execs the release binary on `127.0.0.1:8765`. Completion runs in-process for GGUF or uses a managed MLX worker on IPv6 loopback. Word tools support native GGUF and legacy MLX; diffusion uses a Python worker on first use. Build with `cargo build --release --locked` here (requires CMake and Clang/libclang), and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
+`engine/run.sh` execs the release binary on `127.0.0.1:8765`. Completion runs in-process for GGUF or uses a managed MLX worker on IPv6 loopback. Word tools and span rewrites prefer an installed native GGUF and retain their legacy MLX workers. Build with `cargo build --release --locked` here (requires CMake and Clang/libclang), and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
 
 ## Run on a private port
 
@@ -102,6 +102,8 @@ One request uses the words lane at a time; an overlapping request returns an emp
 
 ## Diffusion
 
-`/diffuse` runs `engine/diffuse_worker.py` (Dream-v0-Base-7B, MLX 4-bit, built locally from pinned source files by `engine/prepare_model.py`). The worker starts on the first request, never at engine start, and loads in about 2.5 s from a warm disk. It is reaped after `TOT_DIFFUSE_IDLE_SECS` without use and on shutdown. One rewrite uses it at a time; a second request waits up to 5 s, then gets 503. Headers go out once the worker is free; loading happens inside the stream, and a failed start ends it with an error frame. When the client disconnects, the engine writes `{"op":"cancel"}` to the worker, which stops between steps, so the next selection starts at once. Frames are relayed as typed JSON, capped at 256 KiB each; text is never logged.
+Install `dream-v0-base-7b-Q4_K_M` with `POST /models/download`. Each request resolves the installed checkpoint under a registry lease. With no GGUF the engine uses the configured MLX worker, if available. An explicit `TOT_DIFFUSE_MODEL_DIR` selects MLX; an empty `TOT_DIFFUSE_PYTHON` disables both. Installation doesn't load a model. One request holds admission through its last native operation; disconnect cancels between passes. Idle expiry and shutdown drop the context and mapped weights off the async executor.
 
-The worker computes the full sequence once with the span masked, keeps the keys and values of the context, and then recomputes only the span for each step (Fast-dLLM's dual cache, one block). The first alternative is greedy; the other two sample at temperature 0.8, top-p 0.95.
+Model code belongs in `src/inference/`: completion owns Gemma's generate/prefix-cache contract; `rewrite::RewriteModel` resolves, loads and rewrites with frame and cancellation callbacks. Today it is just Dream. Extend this model boundary (not HTTP) for another native diffusion implementation. The router owns admission, leases and transport, not tokenization or sampling.
+
+Dream uses a bidirectional dual cache. Longer selections reveal the first greedy step from nearby context, then all remaining steps and both sampled alternatives use the full 192/96-token window. At most 11 passes per alternative; greedy positions rank by the gap between the top two logits, sampled positions use temperature 0.8 and top-p 0.95 over the best 64 candidates. See [measurements](../docs/research/2026-11-30-dream-hill-climb.md) and [native patch maintenance](native/README.md).
