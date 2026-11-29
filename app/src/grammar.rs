@@ -18,8 +18,13 @@ pub struct Mark {
     pub fixes: Vec<String>,
 }
 
-pub fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
+fn overlaps(a: &Range<usize>, b: &Range<usize>) -> bool {
     !a.is_empty() && !b.is_empty() && a.start < b.end && b.start < a.end
+}
+
+/// A mark the caret sits in or at either edge of: the word still being written.
+pub fn at_caret(mark: &Range<usize>, caret: usize) -> bool {
+    mark.start <= caret && caret <= mark.end
 }
 
 fn dictionary(paths: &[String]) -> Arc<MergedDictionary> {
@@ -190,10 +195,16 @@ mod tests {
     }
 
     #[test]
-    fn empty_caret_line_does_not_overlap_marks() {
+    fn empty_ranges_do_not_overlap() {
         assert!(!overlaps(&(2..2), &(0..4)));
         assert!(!overlaps(&(0..2), &(2..4)));
         assert!(overlaps(&(0..3), &(2..4)));
+    }
+
+    #[test]
+    fn only_the_mark_at_the_caret_is_quiet() {
+        assert!(at_caret(&(4..8), 4) && at_caret(&(4..8), 6) && at_caret(&(4..8), 8));
+        assert!(!at_caret(&(4..8), 3) && !at_caret(&(4..8), 9));
     }
 }
 

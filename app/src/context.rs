@@ -168,6 +168,8 @@ impl Drop for Inspector {
 impl State {
     pub fn restore_preferences(&mut self) {
         self.grammar.enabled = self.inspector.prefs.grammar;
+        // A restored switch checks the opened draft without waiting for an edit.
+        self.grammar.invalidate(0.);
         self.sound.enable(self.inspector.prefs.sound);
         self.restore_surprise(self.inspector.prefs.surprise);
     }

@@ -83,12 +83,12 @@ Grammar checking marks mistakes and never rewrites. It is off by default.
 - **Switch:** Cmd+G turns it on and off. The white view shows a `grammar` row with `off` and `on`, styled like the other rows. Nothing appears on the writing surface to show the state.
 - **Engine:** Harper (harper-core, Rust, rule-based, offline), inside the app. English only. Paragraphs that are mostly German get no marks.
 - **Mark:** a dotted 1 px underline in Ghost grey under the flagged span, 3 px below the baseline: 1 px dots, 2 px gaps. It must read clearly differently from the solid hover underline.
-- **Quiet while writing:** the line holding the caret gets no marks. Checking runs about 0.5 s after typing stops, on the whole document except that line.
+- **Quiet while writing:** typing clears the marks, and checking runs about 0.5 s after typing stops, on the whole document. The mark the caret sits in or touches stays hidden, so the word being written is not flagged; every other mark shows, also on the caret's line. When grammar is on at launch, the opened draft is checked without waiting for an edit.
 - **Click a marked span:** the same column as word choice opens below it. The first line is Harper's short message in Ghost grey, 12 px, lowercase where possible (`missing article`). It cannot be selected. Below it are Harper's suggestions in body type, then the original as the last choice. Up/Down preview live, Enter applies that one fix as one undo step, Esc changes nothing.
 - **Spelling:** Harper's spelling lints count too, but names and words from the enabled context samples are not flagged.
 - Grammar marks and the Cmd+P surprise view can be on at the same time.
 
-**Implementation decision:** Harper parses the full Markdown source off the UI thread. Marks are tied to the current text revision; the display hides marks that touch the caret's source line, including any wrapped parts of that line. The spelling dictionary includes the full text of each enabled sample. With no enabled samples it uses Harper’s built-in words and names.
+**Implementation decision:** Harper parses the full Markdown source off the UI thread. Marks are tied to the current text revision; the display hides only a mark whose span contains or borders the caret. A whole-line rule hid every mark in a one-paragraph draft. The spelling dictionary includes the full text of each enabled sample. With no enabled samples it uses Harper’s built-in words and names.
 
 ## Sound
 

@@ -260,10 +260,22 @@ assert marks(grammar('switch-on', original, panel_on, 1.1)) == expected_marks
 assert not marks(grammar('switch-off', original, panel_on + [key(1.1, 'i', cmd=True),
                          press(1.2, 'grammar-0'), press(1.3, 'context-dot')], 1.4))
 assert not marks(grammar('shortcut-off', original, checked + [key(.8, 'g', cmd=True)], 1.))
-assert not marks(grammar('caret-line', errors, checked, .8))
-assert marks(grammar('caret-leaves', errors, checked + [key(.8, 'Enter'), ready(1.5)], 1.6,
-                     original)) == expected_marks
-assert not marks(grammar('caret-returns', original, checked + [key(.8, 'Up')], 1.))
+# A one-paragraph draft keeps its marks on the caret's line; only the word at the caret is quiet.
+assert marks(grammar('caret-line', errors, checked, .8)) == expected_marks
+typo = errors + ' Teh'
+assert marks(grammar('caret-word', typo, checked, .8)) == expected_marks
+away = checked + [key(.8 + i * .02, 'Left') for i in range(5)]
+teh = (len(errors) + 1, len(typo))
+assert marks(grammar('caret-leaves', typo, away, 1.)) == expected_marks | {teh}
+back = [key(1., 'Right'), key(1.02, 'Right')]  # The caret lands on the mark's start again.
+assert marks(grammar('caret-returns', typo, away + back, 1.1)) == expected_marks
+with TemporaryDirectory(dir=work) as directory:
+    # Switches restored from app.json check the opened draft before any edit.
+    (Path(directory) / '.train-o-thought').mkdir()
+    (Path(directory) / '.train-o-thought/app.json').write_text(json.dumps(dict(grammar=True, surprise=True)))
+    n = grammar('restored', errors, [ready(.7)], .8,
+                env=dict(os.environ, TOT_HOME=str(Path(directory).resolve())))
+    assert marks(n) == expected_marks and 'surprise-8' in n
 
 n = grammar('spans', original, on + [key(.2, 'p', cmd=True), ready(1.)], 1.1)
 assert marks(n) == expected_marks and 'surprise-8' in n

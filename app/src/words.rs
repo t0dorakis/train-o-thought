@@ -136,13 +136,10 @@ impl State {
     }
     pub fn grammar_selection(&self, focus: usize) -> bool {
         self.words.press_focus.is_some_and(|old| {
-            let line = self.edit.line_of_byte(old);
-            self.edit.line_of_byte(focus) != line
-                && self
-                    .grammar
-                    .marks
-                    .iter()
-                    .any(|m| m.range.contains(&focus) || m.range.end == focus)
+            self.grammar.marks.iter().any(|m| {
+                (m.range.contains(&focus) || m.range.end == focus)
+                    && !grammar::at_caret(&m.range, old)
+            })
         })
     }
     pub fn close_grammar_menu(&mut self) {
@@ -188,16 +185,16 @@ impl State {
         }
         let t = &self.edit.text;
         let quiet_focus = self.words.press_focus.unwrap_or(self.edit.focus);
-        let quiet = self.edit.line_range(self.edit.line_of_byte(quiet_focus));
-        let (a, b, grammar) = if grammar && grammar::overlaps(&quiet, &(a..b)) {
-            // An invisible mark must not intercept normal word choice on the caret line.
-            let Some(r) = ranges(&t[quiet.clone()]).into_iter().find(|r| {
-                let focus = self.edit.focus.saturating_sub(quiet.start);
-                r.start <= focus && focus <= r.end
-            }) else {
+        let (a, b, grammar) = if grammar && grammar::at_caret(&(a..b), quiet_focus) {
+            // An invisible mark must not intercept normal word choice at the caret.
+            let focus = self.edit.focus;
+            let Some(r) = ranges(t)
+                .into_iter()
+                .find(|r| r.start <= focus && focus <= r.end)
+            else {
                 return;
             };
-            (quiet.start + r.start, quiet.start + r.end, false)
+            (r.start, r.end, false)
         } else {
             (a, b, grammar)
         };
@@ -364,7 +361,7 @@ impl State {
     pub fn word_field(&self, mut field: El) -> El {
         if self.words.menu.is_none() && !self.edit.is_composing() {
             // Keep link indices stable when the caret moves on pointer-down.
-            // open_word distinguishes the visible marks from the caret line.
+            // open_word distinguishes the visible marks from the one at the caret.
             for mark in &self.grammar.marks {
                 let r = &mark.range;
                 field = field.link(rune::Link::new(
@@ -429,11 +426,8 @@ impl State {
         let baseline =
             rune::text::primary_extents(FONT).map_or(6., |(a, d)| (a - d.abs()) * 17. / 2.);
         if m.is_none() && !self.edit.is_composing() {
-            let quiet = self
-                .edit
-                .line_range(self.edit.line_of_byte(self.edit.focus));
             for mark in &self.grammar.marks {
-                if grammar::overlaps(&quiet, &mark.range) {
+                if grammar::at_caret(&mark.range, self.edit.focus) {
                     continue;
                 }
                 let mut rows: Vec<Rect> = vec![];
