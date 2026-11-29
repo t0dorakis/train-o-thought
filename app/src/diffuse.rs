@@ -97,12 +97,19 @@ fn render(segs: &[Seg], width: usize, frame: usize) -> (String, Vec<Range<usize>
                 cells += t.chars().count();
             }
             Seg::Masked(n) => {
-                let start = out.len();
-                for _ in 0..n * width {
-                    out.push(noise(cells, frame));
-                    cells += 1;
+                // Each noisy token reads like a word: a space, then its glyphs.
+                for _ in 0..*n {
+                    if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                        out.push(' ');
+                        cells += 1;
+                    }
+                    let start = out.len();
+                    for _ in 0..width.saturating_sub(1).max(1) {
+                        out.push(noise(cells, frame));
+                        cells += 1;
+                    }
+                    noisy.push(start..out.len());
                 }
-                noisy.push(start..out.len());
             }
         }
     }
