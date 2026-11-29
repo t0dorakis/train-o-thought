@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prove a change to Train of Thought, the Mac writing app: which checks a changed path needs, how to drive the editor headless with Rune --script and --snap, and how to smoke-test the engine with a real model on a private port. Use before committing or pushing, and when asked to verify, prove, snapshot or smoke-test a change.
+description: "Prove a change to Train of Thought, the Mac writing app: which checks a changed path needs, how to drive the editor headless with Rune --script and --snap, and how to smoke-test the engine with a real model on a private port. Use before committing or pushing, and when asked to verify, prove, snapshot or smoke-test a change."
 ---
 
 # Verify
@@ -77,7 +77,7 @@ A Tab in the script accepts the rest of its line; `DESIGN.md` under Sound has th
 .agents/skills/verify/scripts/smoke 8791
 ```
 
-It takes the model slot (`~/dev/_scratch/mephisto/model-slot`, waiting while another agent holds it), starts `engine/run.sh` on the port with a temporary `TOT_HOME` and the words worker off, waits for `/health`, posts three sentences to `/suggest`, then stops the engine, frees the slot and checks the port is free. Read every answer: a few words, at most one sentence, correct leading space, plausible as the next words. Add `--hold` after the port to keep the engine up for `look` until you press Ctrl+C. `/alternatives` and `/surprise` load a second model; the machine has room for one extra model, so test them only on `python3 app/proof/engine_journey.py fake` unless the owner grants a window.
+It takes the model slot (`~/dev/_scratch/mephisto/model-slot`, waiting while another agent holds it), starts `engine/run.sh` on the port with a temporary `TOT_HOME` and the words worker off, waits for `/health`, posts three sentences to `/suggest`, then stops the engine, frees the slot and checks the port is free. Read every answer: a few words, at most one sentence, correct leading space, plausible as the next words. Add `--hold` after the port to keep the engine up for `look`. It prints its own process id; stop it with `kill -TERM <pid>` (or Ctrl+C) as soon as you are done, since it holds the model slot. Exit 130 after that stop is expected. `/alternatives` and `/surprise` load a second model; the machine has room for one extra model, so test them only on `python3 app/proof/engine_journey.py fake` unless the owner grants a window.
 
 ## Evidence
 

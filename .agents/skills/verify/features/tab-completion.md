@@ -25,7 +25,7 @@ Preconditions: baseline; `--fake-suggest ' river'` stands in for the model.
 - **Dismiss:** type, then Esc.
   `.agents/skills/verify/scripts/look escape 'Rain falls' '[{"t":0.1,"type":"type","text":" on the","every":0.02},{"t":0.8,"type":"key","name":"Escape"}]' 1.2 --fake-suggest ' river'`
   Proof: `draft after: 'Rain falls on the'`, no `ghost` key, `feedback fake-1 escape ...`.
-- **Real model:** start `.agents/skills/verify/scripts/smoke 8791 --hold` in the background, then rerun the Accept command with `TOT_ENGINE_URL=http://127.0.0.1:8791` in front of it and no `--fake-suggest`. Proof: the draft grows by the model's words.
+- **Real model:** start `.agents/skills/verify/scripts/smoke 8791 --hold` in the background, then rerun the Accept command with `TOT_ENGINE_URL=http://127.0.0.1:8791` in front of it and no `--fake-suggest`. Proof: the draft grows by the model's words. Then stop the engine with the `kill -TERM <pid>` its hold line prints.
 
 ## Gotchas
 
