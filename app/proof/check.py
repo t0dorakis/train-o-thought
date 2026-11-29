@@ -55,7 +55,8 @@ for size in ('1080x720', '390x720'):
             assert n['budget-fill']['rect'][2] == 2  # A tiny share of the window stays visible.
             assert n['text-tokens-1']['text'] == '8 tokens'
             original_position = n['node-text:ferry.md']['rect'][:2]
-            assert requests[0] == ('/settings', None) and len(requests) == 3, requests
+            assert ('/settings', None) in requests and ('/models', None) in requests
+            assert len(requests) == 4, requests
             assert ('/context', {'text': draft[:-1]}) in requests
             assert ('/suggest', {'text': 'I hate Terrance Malick.', 'tier': 'fast'}) in requests
             assert not any(path in ('/displayed', '/feedback') for path, _ in requests)
@@ -112,6 +113,40 @@ for size in ('1080x720', '390x720'):
                 assert n['move-text:thesis/voice.md']['text'] == 'thesis'
                 assert (home / 'samples/ferry.md').read_text().endswith(' Again.')
             print(f'{size}: context graph, live preview, settings, Markdown edits and caret restore passed')
+
+# Explicit model installs do not select a model until the writer presses its installed row.
+for size in ('1080x720', '390x720'):
+    with TemporaryDirectory(dir=work) as directory:
+        home = Path(directory).resolve()
+        with context_fixture(home, models=True) as (url, state, requests):
+            env = dict(os.environ, TOT_ENGINE_URL=url, TOT_HOME=str(home), TOT_PROOF_SOUND='no-device')
+            def model_view(phase, actions, end):
+                return run(f'models-{size}-{phase}', draft, [key(.2, 'i', cmd=True), *actions], end,
+                           draft, realtime=True, fake=None, env=env, inspecting=True, size=size,
+                           snap=work / f'models-{size}-{phase}.png')
+
+            n = model_view('available', [], .65)
+            assert n['model-0']['text'].startswith('●') and n['model-2']['text'].startswith('↓')
+            assert 'diffusion · Dream 7B' in n['model-4']['text'] and 'words · Gemma E2B' in n['model-3']['text']
+            get = [press(.65, 'model-2')]
+            n = model_view('downloading', get, .97)
+            assert n['model-2']['text'].startswith('…') and n['model-progress-2']['rect'][2] > 20
+            assert ('/models/download', {'id': 'nano-imp-1b-4bit'}) in requests
+            assert state['model'] == 'gemma-4-E2B-4bit'
+            n = model_view('installed', [press(.65, 'model-2')], 1.02)
+            assert n['model-2']['text'].startswith('●') and 'model-delete-2' in n
+            assert state['model'] == 'nano-imp-1b-4bit'
+            n = model_view('confirm', [press(.65, 'model-delete-2')], .9)
+            assert n['model-delete-2']['text'] == '×?' and n['model-2']['text'].startswith('●')
+            assert not any(path == '/models/delete' for path, _ in requests)
+            n = model_view('removed', [press(.65, 'model-delete-2'), press(.85, 'model-delete-2')], 1.15)
+            assert n['model-2']['text'].startswith('↓') and 'model-delete-2' not in n
+            assert ('/models/delete', {'id': 'nano-imp-1b-4bit'}) in requests
+            n = model_view('retry', [press(.65, 'model-3')], 1.6)
+            assert n['model-3']['text'].startswith('↓') and 'interrupted' in n['model-error']['text']
+            n = model_view('words-installed', [press(.65, 'model-3')], 1.6)
+            assert n['model-3']['text'].startswith('○') and 'model-delete-3' in n
+            print(f'{size}: model catalog, download progress, selection, confirmed deletion and retry passed')
 
 run('partial', '', [typed(.1,'A'), typed(.49,' r')], .65, 'A r', 'iver')
 run('undo', '', [typed(.1,'A'), key(.5,'Tab'), key(.6,'z',cmd=True)], .69, 'A')

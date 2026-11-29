@@ -24,9 +24,22 @@ To borrow a completion server that already runs, set `TOT_FAST_URL='http://[::1]
 - Completions are non-streaming, capped at 256 KiB and 60 s. Health is a separate probe with a 1 s deadline.
 - The prompt takes the last 6,000 scalars of the draft, with trailing spaces and tabs removed. `suggest.rs` shapes the first nonblank line locally, returns at most one sentence, and on a token cap drops an incomplete final word when a whole word precedes it.
 
-### Trial models
+## Model registry
 
-`lfm2.5-2.6b-base-4bit` and `nano-imp-1b-4bit` are marked `trial` when installed and never become the default. Issue #24 has the pinned source revisions and the Nano RoPE translation; convert to MLX affine 4-bit with the locked engine environment and keep source snapshots outside the model menu, for example under `models/.conversion/`.
+The white view is the installer. The engine starts with an empty models directory; completion, words and Dream resolve through the registry on demand. Missing weights do not start a worker or fetch anything. Locally prepared checkpoints with a config and non-empty safetensors remain usable, including the old `.diffusion/dream-v0-base-7b-4bit` location. Symlinked model directories are not registered or removed. To keep a manual checkpoint outside the registry, use an explicit worker override.
+
+[`engine/models.json`](../engine/models.json) embeds the list of public repositories, pinned revisions, paths, download sizes and SHA-256 checksums. A ready MLX snapshot needs only `sources`. For upstream weights, `prepare` selects the local conversion in [`engine/prepare_model.py`](../engine/prepare_model.py); source files are verified before the converter sees them. Changing hosts requires replacing the source pins, sizes and hashes and, for ready MLX files, dropping `prepare`. The community Gemma 4 base MLX packages are not byte-for-byte the text-only conversions used in the original checkout. The words entry is an independently removable copy of E2B: set `TOT_WORDS_MODEL=gemma-4-E2B-4bit` to share the completion install instead. Inkling is retired; the A2D checkpoint is an experiment only.
+
+Partial and verified source files live under `$TOT_MODELS_DIR/.downloads/`. After interruption, click the same row to resume. An interrupted conversion can reuse the verified files; it needs space for both the downloaded sources and the output. Completed checkpoints appear atomically and need no restart. Only one transfer runs at a time. No text or prompts are sent to Hugging Face.
+
+The catalog's redistribution flag means redistribution is permitted **subject to the upstream terms**, not that the app redistributes anything:
+
+| Model | License and conditions |
+|---|---|
+| Gemma E2B / E4B, including words | [Apache-2.0](https://ai.google.dev/gemma/docs/gemma_4_license): include license and applicable notices and identify changes. |
+| Dream | [Apache-2.0](https://huggingface.co/Dream-org/Dream-v0-Base-7B): same conditions; retain upstream and GGUF provenance. |
+| LFM Base trial | [LFM Open License v1.0](https://huggingface.co/LiquidAI/LFM2.5-2.6B-Base/blob/c57bdaed1ef166fe3095dda07f4a5e789ad5321e/LICENSE): keep attribution, license and change notices; commercial use at $10M+ annual revenue requires a separate license. |
+| Nano.Imp trial | [Llama 3.2 Community License](https://www.llama.com/llama3_2/license/): retain the agreement and attribution, display “Built with Llama”, comply with acceptable-use and derivative naming terms, and check the 700M-user threshold. |
 
 ## Tools
 
@@ -51,27 +64,29 @@ The event log is `$TOT_HOME/.train-o-thought/events.jsonl`: generation, display 
 
 ## Configuration
 
-Read once at startup; restart to pick up changes, including new model directories.
+Environment variables are read at startup. Model installations and deletions are visible without restarting.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `TOT_HOME` | `~/Documents/Train of Thought` | `prompt.md` (created if missing), `samples/`, `.train-o-thought/` |
 | `TOT_SAMPLES` | `$TOT_HOME/samples` | Texts, read recursively; symlinks are skipped |
 | `TOT_ENGINE_PORT` | `8765` | App API on IPv4 loopback |
-| `TOT_MODELS_DIR` | `models/` in the main checkout | Shared by all worktrees. Each subdirectory with a base MLX `config.json` is a model id |
+| `TOT_MODELS_DIR` | `models/` in the main checkout | Shared by all worktrees. Registry-managed and local MLX checkpoints |
 | `TOT_FAST_MODEL` | `gemma-4-E2B-4bit` | Default completion model id |
-| `TOT_FAST_MODEL_DIR` | `$TOT_MODELS_DIR/$TOT_FAST_MODEL` when managed | Local directory of the default model |
+| `TOT_FAST_MODEL_DIR` | unset | Explicit local override, not removable through the registry |
 | `TOT_FAST_MANAGED_PORT` | the engine port, set by `run.sh` | IPv6 loopback port of the managed worker |
 | `TOT_FAST_URL` | `http://127.0.0.1:8081/v1/completions` | Borrowed completion server; literal loopback HTTP only |
 | `TOT_FAST_EXECUTABLE` | `engine/fast_worker` | Worker entry point, for fixtures or relocated installs |
 | `TOT_FAST_PYTHON` | `engine/.venv/bin/python` | Python used by the managed entry point |
 | `TOT_WORDS_PYTHON` | set by `run.sh` | Python that runs the words worker; empty disables word tools |
-| `TOT_WORDS_MODEL` | `gemma-4-E2B-4bit` | Word-tools model, independent of the completion model |
+| `TOT_WORDS_MODEL` | `words-gemma-4-E2B-4bit` | Word-tools model, independent of the completion model |
 | `TOT_WORDS_SCRIPT` | `engine/words_worker.py` | Words worker script, for relocated installs |
 | `TOT_DIFFUSE_PYTHON` | set by `run.sh` | Python that runs the diffusion worker; empty disables `/diffuse` |
-| `TOT_DIFFUSE_MODEL_DIR` | `$TOT_MODELS_DIR/.diffusion/dream-v0-base-7b-4bit` | Dream weights (MLX 4-bit, about 4 GB on disk, 5 GB resident). Missing weights turn `/diffuse` off; the engine still starts |
+| `TOT_DIFFUSE_MODEL_DIR` | unset | Optional local Dream directory override; otherwise use the registry |
 | `TOT_DIFFUSE_SCRIPT` | `engine/diffuse_worker.py` | Diffusion worker script, for relocated installs |
 | `TOT_DIFFUSE_IDLE_SECS` | `300` | Seconds of no `/diffuse` use before the worker and its 5 GB are released |
+| `TOT_MODEL_PREPARE_SCRIPT` | `prepare_model.py` beside the configured diffusion/words script (dev: `engine/`) | Local converter for verified non-MLX snapshots |
+| `TOT_MODEL_PYTHON` | configured diffusion/words Python, or `engine/.venv/bin/python` in dev | Interpreter for local conversion |
 
 Add routes through `router(state)`. Snapshot model and text choices before inference; never hold a state lock across worker I/O. The request body limit is 8 MiB.
 
@@ -81,6 +96,6 @@ The words worker handles only tokenization, token probability and KV caching. On
 
 ## Diffusion
 
-`/diffuse` runs `engine/diffuse_worker.py` (Dream-v0-Base-7B, MLX 4-bit, built by `experiments/diffusion/prepare.py`). The worker starts on the first request, never at engine start, and loads in about 2.5 s from a warm disk. It is reaped after `TOT_DIFFUSE_IDLE_SECS` without use and on shutdown. One rewrite uses it at a time; a second request waits up to 5 s, then gets 503. Headers go out once the worker is free; loading happens inside the stream, and a failed start ends it with an error frame. When the client disconnects, the engine writes `{"op":"cancel"}` to the worker, which stops between steps, so the next selection starts at once. Frames are relayed as typed JSON, capped at 256 KiB each; text is never logged.
+`/diffuse` runs `engine/diffuse_worker.py` (Dream-v0-Base-7B, MLX 4-bit, built locally from pinned source files by `engine/prepare_model.py`). The worker starts on the first request, never at engine start, and loads in about 2.5 s from a warm disk. It is reaped after `TOT_DIFFUSE_IDLE_SECS` without use and on shutdown. One rewrite uses it at a time; a second request waits up to 5 s, then gets 503. Headers go out once the worker is free; loading happens inside the stream, and a failed start ends it with an error frame. When the client disconnects, the engine writes `{"op":"cancel"}` to the worker, which stops between steps, so the next selection starts at once. Frames are relayed as typed JSON, capped at 256 KiB each; text is never logged.
 
 The worker computes the full sequence once with the span masked, keeps the keys and values of the context, and then recomputes only the span for each step (Fast-dLLM's dual cache, one block). The first alternative is greedy; the other two sample at temperature 0.8, top-p 0.95.

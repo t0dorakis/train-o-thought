@@ -4,7 +4,11 @@ use crate::{
     fast::GenerationRequest,
     prompt::{is_space, shape},
 };
-use axum::{Json, extract::State as ExtractState};
+use axum::{
+    Json,
+    extract::State as ExtractState,
+    response::{IntoResponse, Response},
+};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 use uuid::Uuid;
@@ -32,7 +36,8 @@ pub(crate) struct SuggestResponse {
 pub(crate) async fn suggest(
     ExtractState(state): ExtractState<State>,
     Json(body): Json<SuggestRequest>,
-) -> Json<SuggestResponse> {
+) -> Response {
+    let _workers = state.0.models.registry().workers.read().await;
     let start = Instant::now();
     let mut offer = SuggestResponse {
         suggestion: String::new(),
@@ -48,8 +53,11 @@ pub(crate) async fn suggest(
     })
     .await
     else {
-        return Json(offer);
+        return Json(offer).into_response();
     };
+    if !selection.installed {
+        return crate::registry::not_installed(&selection.choices.model).into_response();
+    }
     let choices = selection.choices;
     let mut confidence = None;
     if !prompt.trim_matches(is_space).is_empty() {
@@ -73,7 +81,7 @@ pub(crate) async fn suggest(
                     error: "base generation failed",
                 })
                 .await;
-            return Json(offer);
+            return Json(offer).into_response();
         };
         confidence = generated
             .logprobs
@@ -93,5 +101,5 @@ pub(crate) async fn suggest(
         .events
         .append(Event::generated(&offer, "fast", &draft, confidence))
         .await;
-    Json(offer)
+    Json(offer).into_response()
 }

@@ -65,6 +65,12 @@ enum Request {
 /// A reply from the settings worker: whether files were reread, what failed, and the view.
 type Reply = (bool, &'static str, Option<engine::Settings>);
 
+enum ModelsReply {
+    Catalog(Option<Vec<engine::Checkpoint>>),
+    Progress(u64, bool),
+    Finished(Result<(), String>, Option<Vec<engine::Checkpoint>>),
+}
+
 struct Draft {
     edit: TextEdit,
     saver: storage::Saver,
@@ -75,6 +81,11 @@ pub struct Inspector {
     pub open: bool,
     pub settings: Option<engine::Settings>,
     pub snapshot: Option<Context>,
+    pub catalog: Option<Vec<engine::Checkpoint>>,
+    pub model_transfer: Option<(String, u64, bool)>,
+    pub model_error: Option<String>,
+    pub confirm_model: Option<String>,
+    model_replies: Option<(mpsc::Sender<ModelsReply>, mpsc::Receiver<ModelsReply>)>,
     /// The trial seed line and the selected model's continuation; None while it is generating.
     pub seed: TextEdit,
     pub trial: Option<String>,
@@ -116,6 +127,11 @@ impl Inspector {
             open: false,
             settings: None,
             snapshot: None,
+            catalog: None,
+            model_transfer: None,
+            model_error: None,
+            confirm_model: None,
+            model_replies: None,
             seed,
             trial: None,
             confirm_delete: None,
@@ -176,6 +192,7 @@ impl State {
 
     pub fn setup_context(&mut self, w: Waker) {
         self.inspector.waker = Some(w.clone());
+        self.inspector.model_replies = Some(mpsc::channel());
         self.inspector.context.set_waker(w.clone());
         self.inspector.trial_answer.set_waker(w.clone());
         if let Some(engine) = self.engine.clone() {
@@ -231,7 +248,63 @@ impl State {
         self.inspector.context.cancel();
         self.inspector.snapshot = None;
         self.inspector.confirm_delete = None;
+        self.inspector.confirm_model = None;
         self.inspector.trial = None;
+        tx.instant();
+    }
+
+    fn refresh_models(&self) {
+        if self.inspector.model_transfer.is_some() {
+            return;
+        }
+        if let (Some(engine), Some((out, _)), Some(wake)) = (
+            self.engine.clone(),
+            &self.inspector.model_replies,
+            &self.inspector.waker,
+        ) {
+            let (out, wake) = (out.clone(), wake.clone());
+            thread::spawn(move || {
+                let _ = out.send(ModelsReply::Catalog(engine.models()));
+                wake();
+            });
+        }
+    }
+
+    pub fn model_action(&mut self, id: &str, delete: bool, tx: &mut Tx) {
+        let (Some(engine), Some((out, _)), Some(wake)) = (
+            self.engine.clone(),
+            &self.inspector.model_replies,
+            &self.inspector.waker,
+        ) else {
+            return;
+        };
+        if self.inspector.model_transfer.is_some() {
+            return;
+        }
+        self.inspector.model_error = None;
+        if delete && self.inspector.confirm_model.as_deref() != Some(id) {
+            self.inspector.confirm_model = Some(id.into());
+            tx.instant();
+            return;
+        }
+        self.inspector.confirm_model = None;
+        self.inspector.model_transfer = Some((id.into(), 0, false));
+        let (out, wake, id) = (out.clone(), wake.clone(), id.to_owned());
+        thread::spawn(move || {
+            let result = if delete {
+                engine
+                    .post::<Value>("models/delete", json!({"id": id}))
+                    .map(|_| ())
+                    .ok_or_else(|| "cannot remove model · try again".into())
+            } else {
+                engine.download_model(&id, |bytes, preparing| {
+                    let _ = out.send(ModelsReply::Progress(bytes, preparing));
+                    wake();
+                })
+            };
+            let _ = out.send(ModelsReply::Finished(result, engine.models()));
+            wake();
+        });
         tx.instant();
     }
 
@@ -327,6 +400,32 @@ impl State {
             self.enqueue(Request::Rescan);
         }
         let mut changed = false;
+        while let Some(reply) = self
+            .inspector
+            .model_replies
+            .as_ref()
+            .and_then(|(_, r)| r.try_recv().ok())
+        {
+            match reply {
+                ModelsReply::Catalog(catalog) if self.inspector.model_transfer.is_none() => {
+                    self.inspector.catalog = catalog
+                }
+                ModelsReply::Catalog(_) => {}
+                ModelsReply::Progress(bytes, preparing) => {
+                    if let Some((_, progress, prep)) = &mut self.inspector.model_transfer {
+                        *progress = bytes;
+                        *prep = preparing;
+                    }
+                }
+                ModelsReply::Finished(result, catalog) => {
+                    self.inspector.model_transfer = None;
+                    self.inspector.model_error = result.err();
+                    self.inspector.catalog = catalog;
+                    self.enqueue(Request::Read);
+                }
+            }
+            changed = true;
+        }
         while let Some((rescanned, failure, reply)) = self
             .inspector
             .replies
@@ -385,6 +484,7 @@ impl State {
         }
         self.inspector.open = !self.inspector.open;
         self.inspector.confirm_delete = None;
+        self.inspector.confirm_model = None;
         if self.inspector.open {
             self.finish_word_press(Outcome::Deviated);
             self.clear(Outcome::Superseded, Some(tx.clock()));
@@ -398,6 +498,7 @@ impl State {
             }
             self.inspector.snapshot = None;
             self.enqueue(Request::Read);
+            self.refresh_models();
         } else {
             self.inspector.context.cancel();
             self.save_seed();

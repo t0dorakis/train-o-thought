@@ -1,10 +1,10 @@
 use crate::{
     Config,
+    registry::{self, Registry},
     settings::{self, Choices, Files},
 };
 use axum::http::StatusCode;
 use std::{
-    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -12,9 +12,7 @@ use std::{
 use tokenizers::Tokenizer;
 
 pub(crate) struct Models {
-    default_checkpoint: Option<String>,
-    // Only startup-vetted local paths can go on the worker wire.
-    base: BTreeMap<String, Option<String>>,
+    registry: Registry,
     current: Mutex<Current>,
     tokenizer: Mutex<Option<CachedTokenizer>>,
     samples_dir: PathBuf,
@@ -36,6 +34,7 @@ struct Current {
 pub(crate) struct Selection {
     pub(crate) choices: Choices,
     pub(crate) path: Option<String>,
+    pub(crate) installed: bool,
     files: Arc<Files>,
 }
 
@@ -47,52 +46,18 @@ impl Selection {
 
 impl Models {
     pub(crate) fn new(config: &Config) -> io::Result<Self> {
-        if config.fast_model == RETIRED_ID {
-            return Err(io::Error::other("TOT_FAST_MODEL must select a base model"));
-        }
-        let mut base = BTreeMap::new();
-        if let Ok(entries) = fs::read_dir(&config.models_dir) {
-            for entry in entries.flatten() {
-                let Ok(id) = entry.file_name().into_string() else {
-                    continue;
-                };
-                if id == RETIRED_ID {
-                    continue;
-                }
-                if let Ok(path) = entry.path().canonicalize()
-                    && is_base_model(&path)
-                    && let Ok(path) = path.into_os_string().into_string()
-                {
-                    base.insert(id, Some(path));
-                }
-            }
-        }
-        // Preserve a borrowed worker's default unless explicitly overridden.
-        if config
-            .fast_model_dir
-            .as_deref()
-            .is_some_and(|path| !is_base_model(Path::new(path)))
-        {
-            return Err(io::Error::other(
-                "TOT_FAST_MODEL_DIR must select a base model",
-            ));
-        }
-        // A borrowed worker's implicit default has no wire selector. Retain its
-        // local checkpoint for compare.md when the owner explicitly names it.
-        let default_checkpoint = base.get(&config.fast_model).cloned().flatten();
-        base.insert(config.fast_model.clone(), config.fast_model_dir.clone());
+        let registry = Registry::new(config)?;
         let home = std::path::absolute(&config.home)?;
         let prompt_path = home.join("prompt.md");
         let settings_path = home.join(".train-o-thought/settings.json");
         let defaults = Choices::defaults(config.fast_model.clone());
         let mut choices = Choices::load(&settings_path, defaults)?;
-        if !base.contains_key(&choices.model) {
+        if !registry.known_completion(&choices.model) {
             choices.model.clone_from(&config.fast_model);
         }
         let files = Files::init(&prompt_path, &config.samples_dir)?;
         Ok(Self {
-            default_checkpoint,
-            base,
+            registry,
             current: Mutex::new(Current { choices, files }),
             tokenizer: Mutex::new(None),
             samples_dir: config.samples_dir.clone(),
@@ -105,9 +70,24 @@ impl Models {
         self.select(self.current.lock().unwrap().clone())
     }
 
+    pub(crate) fn registry(&self) -> &Registry {
+        &self.registry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn registry_mut(&mut self) -> &mut Registry {
+        &mut self.registry
+    }
+
+    pub(crate) fn clear_tokenizer(&self) {
+        *self.tokenizer.lock().unwrap() = None;
+    }
+
     fn select(&self, Current { choices, files }: Current) -> Selection {
+        let model = self.registry.completion(&choices.model);
         Selection {
-            path: self.base.get(&choices.model).cloned().flatten(),
+            installed: model.is_some(),
+            path: model.and_then(|m| m.path),
             choices,
             files,
         }
@@ -118,14 +98,17 @@ impl Models {
         let mut current = self.current.lock().unwrap().clone();
         let explicit_model = update.model.is_some();
         current.choices.apply(update, &current.files)?;
-        if !self.base.contains_key(&current.choices.model) {
+        if !self.registry.known_completion(&current.choices.model) {
             return Err("unknown model");
         }
         let mut selection = self.select(current);
+        if !selection.installed {
+            return Err("model not installed");
+        }
         if explicit_model && selection.path.is_none() {
             selection.path = Some(
-                self.default_checkpoint
-                    .clone()
+                self.registry
+                    .explicit_checkpoint(&selection.choices.model)
                     .ok_or("explicit model has no local checkpoint")?,
             );
         }
@@ -157,13 +140,14 @@ impl Models {
     pub(crate) fn update_settings(
         &self,
         update: settings::Update,
-    ) -> Result<settings::View, StatusCode> {
-        if update
-            .model
-            .as_ref()
-            .is_some_and(|id| !self.base.contains_key(id))
-        {
-            return Err(StatusCode::BAD_REQUEST);
+    ) -> Result<settings::View, settings::Failure> {
+        if let Some(id) = &update.model {
+            if !self.registry.known_completion(id) {
+                return Err(StatusCode::BAD_REQUEST.into());
+            }
+            if self.registry.completion(id).is_none() {
+                return Err(settings::Failure::NotInstalled(registry::not_installed(id)));
+            }
         }
         let mut current = self.current.lock().unwrap();
         let mut choices = current.choices.clone();
@@ -213,14 +197,7 @@ impl Models {
         let choices = &selection.choices;
         settings::View {
             model: choices.model.clone(),
-            models: self
-                .base
-                .keys()
-                .map(|id| settings::Model {
-                    id: id.clone(),
-                    trial: TRIAL_MODELS.contains(&id.as_str()),
-                })
-                .collect(),
+            models: self.registry.completions(),
             temperature: choices.temperature,
             tokens: choices.tokens,
             texts: selection.files.view(choices, tokenizer.as_deref()),
@@ -242,19 +219,4 @@ pub(crate) fn context_window(path: Option<&str>) -> Option<usize> {
 fn io_status(error: io::Error) -> StatusCode {
     eprintln!("settings I/O failed: {error}");
     StatusCode::INTERNAL_SERVER_ERROR
-}
-
-const TRIAL_MODELS: [&str; 2] = ["lfm2.5-2.6b-base-4bit", "nano-imp-1b-4bit"];
-// Exclude the retired chat snapshot even when it is stored under a local alias.
-const RETIRED_ID: &str = "inkling-2-mini-4bit";
-
-pub(crate) fn is_base_model(path: &Path) -> bool {
-    fs::read(path.join("config.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|config| {
-            !config["model_type"]
-                .as_str()
-                .is_some_and(|kind| kind.starts_with("inkling"))
-        })
 }

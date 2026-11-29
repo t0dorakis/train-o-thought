@@ -20,6 +20,7 @@ Run everything from the repo root, on the head you will push. Done means every c
 | `engine-rs/` | `scripts/check engine` |
 | ...and prompt, shaping or worker code | + a real-model smoke |
 | `engine/` | `(cd engine && uv run --locked python -m unittest discover -s fixtures)` + a real-model smoke |
+| `engine/models.json` or registry transfer/preparation | + download the smallest catalog checkpoint via `/models/download` on a private port and temporary `TOT_MODELS_DIR`, then remove via `/models/delete` |
 | `docs/seam.md`, or a route on either side | the `app/` and `engine-rs/` rows + `python3 app/proof/engine_journey.py fake` (models stubbed, port 8804) |
 | `experiments/` | `scripts/check experiments` |
 | `deny.toml`, `scripts/` | `scripts/check all --replay` |

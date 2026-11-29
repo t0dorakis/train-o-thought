@@ -7,7 +7,7 @@ Cmd+I or the 8 px dot opens the white settings view: token budget, a graph of te
 - `open`: `context-view` replaces `editor`; `context-mark` turns black.
 - `budget`: `budget-total`, `budget-voice`, `budget-draft`, and `budget-note` when the voice outweighs the draft.
 - `texts`: `node-text:<path>` with `text-on-N`, `text-share-N`, `open-text-N`, `delete-text-N`, and `add-text`.
-- `model`: `model-N`, `temperature-N`, `tokens-N`.
+- `model`: `model-N`, `model-progress-N`, `model-delete-N`, `model-error`, `temperature-N`, `tokens-N`.
 - `switches`: `grammar-0/1`, `sound-0/1`, `surprise-0/1`.
 
 ## How to get to it (user POV)
@@ -23,8 +23,10 @@ Preconditions: baseline; the view needs `/settings` and `/context`, so use `--co
   Proof: `budget-total` reads `18 tokens`, `node-text:ferry.md` and `model-0` present; look at `app/proof/work/look/white.png`.
 - **Full journey:** `scripts/check app --replay` drives settings, text edits and restore at both widths; `scripts/snap` renders `white-1080.png` and `white-390.png`.
 
+- **Model install/remove:** `cd app && python3 proof/check.py` (after a locked release build). The fake registry drives missing → progress → installed, explicit selection, two-press deletion, and failure/retry of a words download. Inspect `app/proof/work/models-{1080x720,390x720}-*.png` and the associated `.tree` and `.json` files.
+
 ## Gotchas
 
 - With `--fake-suggest` the view opens but reads `context unavailable` and shows no graph.
-- The fixture prints fixed counts; real token counts need a private engine.
+- The default `--context-fixture` has fixed counts and deliberately omits `/models`; the model replay enables the full registry fixture. For an actual download, use a private `TOT_MODELS_DIR`, `TOT_HOME` and engine port; do not write to shared models.
 - At 390 px the nodes stack in one column; scroll with a `wheel` event before clicking keys below the fold.

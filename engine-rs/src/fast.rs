@@ -120,6 +120,13 @@ impl FastWorker {
         }
     }
 
+    pub(crate) async fn unload(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(managed) = &self.managed {
+            managed.unload(path).await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn shutdown(&self) {
         if let Some(managed) = &self.managed {
             managed.shutdown().await;

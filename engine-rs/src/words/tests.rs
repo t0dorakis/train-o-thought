@@ -105,17 +105,21 @@ async fn bad_frame_retires_the_child_and_next_call_starts_cleanly() {
     let worker = WordsWorker::new(WordsConfig {
         python: "/bin/sh".into(),
         script: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/words-child.sh"),
-        path: "unused".into(),
         model: "fixture".into(),
     });
+    let path = Path::new("unused");
     let request = || Request::Score { text: "A\nCafé" };
     assert_eq!(
-        worker.request::<Tokens>(request()).await.unwrap().tokens,
+        worker
+            .request::<Tokens>(path, request())
+            .await
+            .unwrap()
+            .tokens,
         [(2, 7, -1.)]
     );
-    assert!(worker.request::<Tokens>(request()).await.is_none());
+    assert!(worker.request::<Tokens>(path, request()).await.is_none());
     assert!(worker.child.lock().await.is_none());
-    assert!(worker.request::<Tokens>(request()).await.is_some());
+    assert!(worker.request::<Tokens>(path, request()).await.is_some());
     worker.shutdown().await;
     assert!(worker.child.lock().await.is_none());
 }

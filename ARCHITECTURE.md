@@ -22,7 +22,7 @@
 
 **Installed app.** The unsigned DMG contains the editor, engine, Python worker sources and lockfile, and uv; never weights. The editor uses bundled uv to sync a private environment under `~/Library/Application Support/Train of Thought/python`, reusing it when its Python and lock fingerprint match. The engine runs from the bundle on a separate loopback port (8766 by default) and shuts down on EOF of its parent pipe. `TOT_APP_SUPPORT_DIR` overrides application support; `TOT_HOME` still controls documents and `TOT_MODELS_DIR` can override the installed models directory. `TOT_ENGINE_URL` opts out of setup and sidecar ownership.
 
-**Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model continues text, which is what Tab completion needs. The server's prefix cache means a keystroke costs only the new tokens. One completion model is resident at a time; the white view switches between the installed ones.
+**Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model continues text, which is what Tab completion needs. The server's prefix cache means a keystroke costs only the new tokens. One completion model is resident at a time; the white view installs models on request through the engine registry and switches between installed completion models.
 
 **Voice.** No training. The engine renders `prompt.md` with the enabled texts and the draft; each text contributes its chosen share. Word alternatives and surprise use a separate Gemma worker and no voice texts.
 
@@ -32,6 +32,7 @@ One Python-era run (2026-11-27, M4 Max 36 GB, 20 cuts of one test text, warm cac
 
 ## Decisions
 
+- **Models are separate downloads.** The engine embeds the pinned catalog in `engine/models.json`, not the weights. A verified download can either contain ready-to-use MLX files or be transformed by a local preparation step before it becomes visible to any worker.
 - **MLX over llama.cpp.** Apple-silicon work lands in MLX first, and `mlx_lm.server` has the token-level prefix cache Tab completion needs.
 - **Engine as a sidecar.** Models change weekly; the app should not. The sidecar also lets the bench use the exact production prompt.
 - **Python only as model workers.** llama.cpp from Rust was slower than MLX (148 vs 125 ms p50, #22), and PMetal cannot load Gemma 4 E2B yet (#31). [experiments/pmetal/README.md](experiments/pmetal/README.md) lists what must hold before the workers can go.

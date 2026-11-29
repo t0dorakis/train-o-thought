@@ -277,7 +277,18 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
         (width * 0.26).clamp(170., 248.)
     };
     let n = settings.texts.len() as f32;
-    let model_h = 86. + settings.models.len() as f32 * 20.;
+    let rows = s
+        .inspector
+        .catalog
+        .as_ref()
+        .map_or(settings.models.len(), Vec::len);
+    let model_h = 86.
+        + rows as f32 * 20.
+        + if s.inspector.model_error.is_some() {
+            40.
+        } else {
+            0.
+        };
     let (prompt, model, trial) = if compact {
         let y = n * (TEXT_H + TEXT_GAP) + ADD_H + 32.;
         (
@@ -392,7 +403,7 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
                     .on_press_tx(State::open_prompt),
             ),
         )
-        .child(model_card(model, settings))
+        .child(model_card(s, model, settings))
         .child(trial_card(s, trial))
 }
 
@@ -520,29 +531,45 @@ fn sample_card(
         )
 }
 
-fn model_card(node: Node, settings: &engine::Settings) -> El {
+fn model_card(s: &State, node: Node, settings: &engine::Settings) -> El {
     let mut card = node.card("model", "model", false);
-    for (i, model) in settings.models.iter().enumerate() {
-        let id = model.id.clone();
+    if let Some(catalog) = &s.inspector.catalog {
+        for (i, model) in catalog.iter().enumerate() {
+            card = card.child(model_row(s, model, &settings.model, i, node.w - 2. * INSET));
+        }
+    } else {
+        for (i, model) in settings.models.iter().enumerate() {
+            let id = model.id.clone();
+            card = card.child(
+                button(
+                    format!(
+                        "{} {}{}",
+                        if model.id == settings.model {
+                            "●"
+                        } else {
+                            "○"
+                        },
+                        model.id,
+                        if model.trial { " · new" } else { "" }
+                    ),
+                    model.id != settings.model,
+                )
+                .truncate()
+                .w_full()
+                .key(format!("model-{i}"))
+                .help(&model.id)
+                .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"model":id}), tx)),
+            );
+        }
+    }
+    if let Some(error) = &s.inspector.model_error {
         card = card.child(
-            button(
-                format!(
-                    "{} {}{}",
-                    if model.id == settings.model {
-                        "●"
-                    } else {
-                        "○"
-                    },
-                    model.id,
-                    if model.trial { " · new" } else { "" }
-                ),
-                model.id != settings.model,
-            )
-            .truncate()
-            .w_full()
-            .key(format!("model-{i}"))
-            .help(&model.id)
-            .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"model":id}), tx)),
+            label(error, true)
+                .key("model-error")
+                .w_full()
+                .wrap()
+                .max_lines(2)
+                .h(40.),
         );
     }
     let mut temperature = row().gap(8.).child(label("temperature", true));
@@ -568,6 +595,112 @@ fn model_card(node: Node, settings: &engine::Settings) -> El {
         );
     }
     card.child(temperature).child(tokens)
+}
+
+fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, width: f32) -> El {
+    let id = &model.id;
+    let completion = model.kind == "completion";
+    let selected = completion && id == selected;
+    let transfer = s
+        .inspector
+        .model_transfer
+        .as_ref()
+        .filter(|(key, _, _)| key == id);
+    let progress = transfer.map(|(_, bytes, _)| *bytes).or(model.downloading);
+    let state = if let Some((_, _, true)) = transfer {
+        "preparing"
+    } else if progress.is_some() && !model.installed {
+        "downloading"
+    } else if model.installed {
+        "installed"
+    } else {
+        "not installed · click to download"
+    };
+    let symbol = match (state, selected) {
+        ("preparing" | "downloading", _) => "…",
+        ("installed", true) => "●",
+        ("installed", false) => "○",
+        _ => "↓",
+    };
+    let title = match model.kind.as_str() {
+        "words" => "words · Gemma E2B",
+        "diffusion" => "diffusion · Dream 7B",
+        _ => id,
+    };
+    let size = model.size.map_or(String::new(), |bytes| {
+        format!(" · {:.2} GB", bytes as f64 / 1e9)
+    });
+    let license = model
+        .license
+        .as_ref()
+        .map_or(String::new(), |license| format!(" · {license}"));
+    let help = format!("{id} · {state}{size}{license}");
+    let title = format!(
+        "{symbol} {title}{}",
+        if model.trial { " · new" } else { "" }
+    );
+    let idle = progress.is_none();
+    let clickable = (model.installed && completion && !selected)
+        || (!model.installed && idle && s.inspector.model_transfer.is_none());
+    let mut name = label(title, !selected)
+        .key(format!("model-{i}"))
+        .w((width - 24.).max(1.))
+        .truncate()
+        .help(&help);
+    if clickable {
+        let id = id.clone();
+        let installed = model.installed;
+        name = name
+            .role("button")
+            .label(&help)
+            .cursor(Cursor::Pointer)
+            .on_press_tx(move |s: &mut State, tx| {
+                if installed {
+                    s.update_setting(json!({"model": id}), tx);
+                } else {
+                    s.model_action(&id, false, tx);
+                }
+            });
+    }
+    let mut line = row().w_full().h(20.).child(name);
+    if let (Some(bytes), Some(total)) = (progress, model.size)
+        && !model.installed
+        && total > 0
+    {
+        line = line.child(
+            el().absolute(0., 18.)
+                .w(width)
+                .h(2.)
+                .fill(ink("#E6E6E6"))
+                .child(
+                    el().key(format!("model-progress-{i}"))
+                        .w(width * (bytes.min(total) as f32 / total as f32))
+                        .h(2.)
+                        .fill(ink("#888888")),
+                ),
+        );
+    }
+    if model.removable && s.inspector.model_transfer.is_none() {
+        let confirm = s.inspector.confirm_model.as_deref() == Some(id);
+        let help = format!(
+            "{} {id}",
+            if confirm {
+                "Confirm removal of"
+            } else {
+                "Remove"
+            }
+        );
+        let id = id.clone();
+        line = line.child(
+            button(if confirm { "×?" } else { "×" }, true)
+                .w(24.)
+                .key(format!("model-delete-{i}"))
+                .help(&help)
+                .label(&help)
+                .on_press_tx(move |s: &mut State, tx| s.model_action(&id, true, tx)),
+        );
+    }
+    line
 }
 
 fn choice(value: impl Into<String>, selected: bool) -> El {

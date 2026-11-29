@@ -46,7 +46,7 @@ Every reply has `text` (the whole new text), `generated` (only the new part), `m
 
 **Why the 0.6B model is only a probe.** It was tuned on chat data only. Raw prose collapses into ",,,,,," unless the text sits inside an assistant turn, so the frame opens one for it. Even then its prose is weak and its German is poor.
 
-**Downloads: 9.6 GB in total.** That is the Dream Q8_0 GGUF (8.10 GB, sha256 checked against the Hub), the 0.6B model (1.50 GB) and Dream's tokenizer and config files (5 MB). The network gave only about 1-5 MB/s, so the 15.2 GB bf16 Dream checkpoint was not an option. All weights live under `models/.diffusion/`, which the engine's model scan skips: the scan only reads direct children of `models/` that hold a `config.json`. Delete `models/.diffusion/src/` (8.1 GB) once the 4-bit folder is built.
+**Downloads: 9.6 GB in total.** That is the Dream Q8_0 GGUF (8.10 GB, sha256 checked against the Hub), the 0.6B model (1.50 GB) and Dream's tokenizer and config files (5 MB). The network gave only about 1-5 MB/s, so the 15.2 GB bf16 Dream checkpoint was not an option. Experiment weights live under `models/.diffusion/`. The engine registry recognizes an existing Dream install there; fresh Dream downloads go into the flat registry layout. The A2D speed probe is not an app model. Delete `models/.diffusion/src/` (8.1 GB) once the 4-bit folder is built.
 
 ### Options I did not pick
 

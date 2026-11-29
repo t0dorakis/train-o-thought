@@ -139,6 +139,14 @@ impl Supervisor {
         }
     }
 
+    pub(crate) async fn unload(&self, path: &std::path::Path) -> io::Result<()> {
+        let mut slot = self.slot.lock().await;
+        if slot.model.as_deref().map(std::path::Path::new) == Some(path) {
+            slot.retire().await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn healthy(&self, worker: &FastWorker) -> bool {
         let Ok(mut slot) = self.slot.try_lock() else {
             return false;

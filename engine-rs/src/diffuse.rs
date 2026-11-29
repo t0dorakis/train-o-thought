@@ -33,7 +33,7 @@ use tokio::{
     time::timeout,
 };
 
-const MODEL: &str = "dream-v0-base-7b-4bit";
+use crate::registry::{DREAM, Registry};
 const BEFORE_CHARS: usize = 3000;
 const AFTER_CHARS: usize = 1500;
 const MAX_SPAN_CHARS: usize = 300;
@@ -45,7 +45,7 @@ const QUEUE: Duration = Duration::from_secs(5);
 pub struct DiffuseConfig {
     python: PathBuf,
     script: PathBuf,
-    model_dir: PathBuf,
+    model_dir: Option<PathBuf>,
     idle: Duration,
 }
 
@@ -55,34 +55,35 @@ impl DiffuseConfig {
         Self {
             python,
             script,
-            model_dir,
+            model_dir: Some(model_dir),
             idle,
         }
     }
 
-    /// Diffusion is optional: a missing interpreter, script or weights turns it
-    /// off with one log line and never stops the engine from starting.
-    pub(crate) fn from_env(models: &Path) -> Option<Self> {
+    /// Resolve the default checkpoint per request, so installation takes effect immediately.
+    pub(crate) fn from_env() -> Option<Self> {
         let python = env::var_os("TOT_DIFFUSE_PYTHON").filter(|s| !s.is_empty())?;
         let script = env::var_os("TOT_DIFFUSE_SCRIPT").map_or_else(
             || crate::config::worker_script("diffuse_worker.py"),
             PathBuf::from,
         );
         let model_dir = env::var_os("TOT_DIFFUSE_MODEL_DIR")
-            .map_or_else(|| models.join(".diffusion").join(MODEL), PathBuf::from);
+            .map(PathBuf::from)
+            .and_then(|p| p.canonicalize().ok());
         let idle = env::var("TOT_DIFFUSE_IDLE_SECS")
             .ok()
             .and_then(|s| s.parse().ok())
             .map_or(Duration::from_secs(300), Duration::from_secs);
-        if !model_dir.join("config.json").is_file() {
-            eprintln!("diffusion off: no weights at {}", model_dir.display());
-            return None;
-        }
         let Ok(script) = script.canonicalize() else {
             eprintln!("diffusion off: no worker script at {}", script.display());
             return None;
         };
-        Some(Self::new(python.into(), script, model_dir, idle))
+        Some(Self {
+            python: python.into(),
+            script,
+            model_dir,
+            idle,
+        })
     }
 }
 
@@ -107,15 +108,20 @@ impl DiffuseWorker {
         }
     }
 
+    pub(crate) fn path(&self, registry: &Registry) -> Option<PathBuf> {
+        self.config.model_dir.clone().or_else(|| registry.dream())
+    }
+
     /// Starts the worker on first use and writes the request. Errors become the
     /// stream's last frame: the response headers have already gone out.
     async fn send(
         slot: &mut OwnedMutexGuard<Option<Connection>>,
         config: &DiffuseConfig,
+        model_dir: &Path,
         request: &[u8],
     ) -> bool {
         if slot.is_none() {
-            match timeout(STARTUP, Connection::start(config)).await {
+            match timeout(STARTUP, Connection::start(config, model_dir)).await {
                 Ok(Ok(conn)) => **slot = Some(conn),
                 Ok(Err(err)) => {
                     eprintln!("diffusion worker startup failed: {err}");
@@ -143,11 +149,13 @@ impl DiffuseWorker {
     async fn relay(
         mut slot: OwnedMutexGuard<Option<Connection>>,
         config: Arc<DiffuseConfig>,
+        model: (PathBuf, tokio::sync::OwnedRwLockReadGuard<()>),
         request: Vec<u8>,
         out: mpsc::Sender<Vec<u8>>,
         uses: Arc<AtomicU64>,
     ) {
-        if !Self::send(&mut slot, &config, &request).await {
+        let (model_dir, _lease) = model;
+        if !Self::send(&mut slot, &config, &model_dir, &request).await {
             let _ = out.send(error_line()).await;
             return;
         }
@@ -232,10 +240,11 @@ struct Connection {
 }
 
 impl Connection {
-    async fn start(config: &DiffuseConfig) -> io::Result<Self> {
+    async fn start(config: &DiffuseConfig, model_dir: &Path) -> io::Result<Self> {
         let mut command = Command::new(&config.python);
         command
-            .args([config.script.as_os_str(), config.model_dir.as_os_str()])
+            .arg(&config.script)
+            .arg(model_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -335,10 +344,19 @@ pub(crate) async fn diffuse(
     let Ok(slot) = timeout(QUEUE, Arc::clone(&worker.child).lock_owned()).await else {
         return unavailable(StatusCode::SERVICE_UNAVAILABLE, "busy");
     };
+    let registry = state.0.models.registry();
+    let lease = registry.workers.clone().read_owned().await;
+    let Some(model_dir) = worker.path(registry) else {
+        return unavailable(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &format!("{DREAM} not installed"),
+        );
+    };
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(DiffuseWorker::relay(
         slot,
         Arc::clone(&worker.config),
+        (model_dir, lease),
         line,
         tx,
         Arc::clone(&worker.uses),

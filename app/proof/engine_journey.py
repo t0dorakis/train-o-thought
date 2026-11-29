@@ -104,13 +104,14 @@ def prove(opt):
         for path in [model_root / BASE, model_root / OTHER]:
             path.mkdir(parents=True, exist_ok=True)
             (path / 'config.json').write_text('{}')
+            (path / 'model.safetensors').write_text('fixture')
             (path / 'children').unlink(missing_ok=True)
         for src, dest in [('managed-fast.py', 'fast'), ('journey-stdio.py', 'stdio')]:
             shutil.copyfile(FIXTURES / src, proof / dest)
             (proof / dest).chmod(0o755)
         shutil.copyfile(FIXTURES / 'mlx-success.json', proof / 'mlx-success.json')
         env.update(TOT_MODELS_DIR=str(model_root), TOT_FAST_EXECUTABLE=str(proof / 'fast'),
-                   TOT_WORDS_PYTHON=str(proof / 'stdio'))
+                   TOT_WORDS_PYTHON=str(proof / 'stdio'), TOT_WORDS_MODEL=BASE)
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 

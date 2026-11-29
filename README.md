@@ -14,7 +14,7 @@ Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the ve
 
 ## Run from source
 
-On Apple silicon, install the pinned Rust toolchain and `uv`. Put local MLX Gemma weights in `models/gemma-4-E2B-4bit/` (or set `TOT_MODELS_DIR` to their parent). The launcher does not download weights.
+On Apple silicon, install the pinned Rust toolchain and `uv`. Models are not bundled or downloaded by the launcher. Once the engine and app are running, open the white view with Cmd+I and click the down arrow beside Gemma E2B to install Tab completion. Existing MLX checkpoints in `models/` (or `TOT_MODELS_DIR`) still work.
 
 ```sh
 (cd engine && uv sync --locked)

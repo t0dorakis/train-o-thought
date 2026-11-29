@@ -25,13 +25,7 @@ impl Config {
         let port = var("TOT_ENGINE_PORT", "8765")?.parse()?;
         let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-4bit")?;
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(shared_models, PathBuf::from);
-        let dir = env::var_os("TOT_FAST_MODEL_DIR")
-            .map(PathBuf::from)
-            .or_else(|| {
-                let default = models_dir.join(&fast_model);
-                (env::var_os("TOT_FAST_MANAGED_PORT").is_some() && default.exists())
-                    .then_some(default)
-            });
+        let dir = env::var_os("TOT_FAST_MODEL_DIR").map(PathBuf::from);
         let fast_model_dir = if let Some(dir) = dir.filter(|dir| !dir.as_os_str().is_empty()) {
             let local = dir.canonicalize()?;
             if !local.join("config.json").is_file() {
@@ -55,8 +49,8 @@ impl Config {
             managed_fast,
             fast_model,
             fast_model_dir,
-            words: crate::words::WordsConfig::from_env(&models_dir)?,
-            diffuse: crate::diffuse::DiffuseConfig::from_env(&models_dir),
+            words: crate::words::WordsConfig::from_env()?,
+            diffuse: crate::diffuse::DiffuseConfig::from_env(),
             event_log: home.join(".train-o-thought/events.jsonl"),
             home,
             models_dir,

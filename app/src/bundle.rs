@@ -135,11 +135,8 @@ impl Bundle {
             env::var_os("TOT_MODELS_DIR").map_or_else(|| support.join("models"), PathBuf::from);
         let models = std::path::absolute(models)?;
         fs::create_dir_all(&models)?;
-        let word_model =
-            env::var_os("TOT_WORDS_MODEL").unwrap_or_else(|| "gemma-4-E2B-4bit".into());
-        let words_python = if env::var_os("TOT_WORDS_PYTHON").is_some_and(|v| v.is_empty())
-            || !models.join(word_model).join("config.json").is_file()
-        {
+        // The engine resolves words weights on demand, including after a fresh install.
+        let words_python = if env::var_os("TOT_WORDS_PYTHON").is_some_and(|v| v.is_empty()) {
             Path::new("")
         } else {
             &python

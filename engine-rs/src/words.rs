@@ -9,7 +9,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use axum::{Json, extract::State};
+use crate::registry::{self, Registry};
+use axum::{
+    Json,
+    extract::State,
+    response::{IntoResponse, Response},
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
@@ -36,12 +41,11 @@ static TERM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+").un
 pub struct WordsConfig {
     python: PathBuf,
     script: PathBuf,
-    path: PathBuf,
     model: String,
 }
 
 impl WordsConfig {
-    pub(crate) fn from_env(models: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    pub(crate) fn from_env() -> Result<Option<Self>, Box<dyn std::error::Error>> {
         // Opt in for the independently deployed slices; no implicit extra model.
         let Some(python) = env::var_os("TOT_WORDS_PYTHON").filter(|s| !s.is_empty()) else {
             return Ok(None);
@@ -50,19 +54,10 @@ impl WordsConfig {
             .map(PathBuf::from)
             .unwrap_or_else(|| crate::config::worker_script("words_worker.py"))
             .canonicalize()?;
-        let models = models.canonicalize()?;
-        let model = env::var("TOT_WORDS_MODEL").unwrap_or_else(|_| "gemma-4-E2B-4bit".into());
-        let path = models.join(&model).canonicalize()?;
-        if !path.starts_with(&models) || !crate::models::is_base_model(&path) {
-            return Err(io::Error::other(
-                "TOT_WORDS_MODEL must select a local model in TOT_MODELS_DIR",
-            )
-            .into());
-        }
+        let model = env::var("TOT_WORDS_MODEL").unwrap_or_else(|_| registry::WORDS.into());
         Ok(Some(Self {
             python: python.into(),
             script,
-            path,
             model,
         }))
     }
@@ -81,13 +76,17 @@ impl WordsWorker {
         }
     }
 
-    async fn request<T: DeserializeOwned>(&self, request: Request<'_>) -> Option<T> {
+    pub(crate) fn path(&self, registry: &Registry) -> Option<PathBuf> {
+        registry.words(&self.config.model)
+    }
+
+    async fn request<T: DeserializeOwned>(&self, path: &Path, request: Request<'_>) -> Option<T> {
         // No unbounded queue. Take the child out while working: cancellation kills
         // it rather than leaving an unread reply for the next request.
         let mut slot = self.child.try_lock().ok()?;
         let mut conn = match slot.take() {
             Some(conn) => conn,
-            None => match timeout(STARTUP, Connection::start(&self.config)).await {
+            None => match timeout(STARTUP, Connection::start(&self.config, path)).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(err)) => {
                     eprintln!("words worker startup failed: {err}");
@@ -143,9 +142,10 @@ struct Connection {
 }
 
 impl Connection {
-    async fn start(config: &WordsConfig) -> io::Result<Self> {
+    async fn start(config: &WordsConfig, path: &Path) -> io::Result<Self> {
         let mut child = Command::new(&config.python)
-            .args([config.script.as_os_str(), config.path.as_os_str()])
+            .arg(&config.script)
+            .arg(path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -235,20 +235,28 @@ pub(crate) struct Alternatives {
 pub(crate) async fn alternatives(
     State(state): State<crate::State>,
     Json(selection): Json<Selection>,
-) -> Json<Alternatives> {
+) -> Response {
+    let registry = state.0.models.registry();
+    let _workers = registry.workers.read().await;
     let start = Instant::now();
     let reply = if let Some(worker) = &state.0.words
         && selection.word.chars().count() <= 128
         && is_word(&selection.word)
     {
+        let Some(path) = worker.path(registry) else {
+            return registry::not_installed(&worker.config.model).into_response();
+        };
         let prefix = language_head(&selection.before, &selection.word);
         let suffix = format!("{}:", selection.word);
         worker
-            .request::<Candidates>(Request::Candidates {
-                prefix,
-                suffix: &suffix,
-                pool: POOL,
-            })
+            .request::<Candidates>(
+                &path,
+                Request::Candidates {
+                    prefix,
+                    suffix: &suffix,
+                    pool: POOL,
+                },
+            )
             .await
             .map(|rows| {
                 (
@@ -267,6 +275,7 @@ pub(crate) async fn alternatives(
         model,
         ms,
     })
+    .into_response()
 }
 
 fn tail_offset(text: &str, max_chars: usize) -> usize {
@@ -365,17 +374,25 @@ pub(crate) struct Surprise {
 pub(crate) async fn surprise(
     State(state): State<crate::State>,
     Json(doc): Json<Document>,
-) -> Json<Surprise> {
+) -> Response {
+    let registry = state.0.models.registry();
+    let _workers = registry.workers.read().await;
     let start = Instant::now();
     let text = &doc.text;
     let offset = tail_offset(text, WINDOW);
     let reply = if let Some(worker) = &state.0.words
         && !text.trim().is_empty()
     {
+        let Some(path) = worker.path(registry) else {
+            return registry::not_installed(&worker.config.model).into_response();
+        };
         worker
-            .request::<Tokens>(Request::Score {
-                text: &text[offset..],
-            })
+            .request::<Tokens>(
+                &path,
+                Request::Score {
+                    text: &text[offset..],
+                },
+            )
             .await
             .map(|tokens| {
                 (
@@ -388,7 +405,7 @@ pub(crate) async fn surprise(
         None
     };
     let (words, model, ms) = reply.unwrap_or_default();
-    Json(Surprise { words, model, ms })
+    Json(Surprise { words, model, ms }).into_response()
 }
 
 #[derive(Deserialize)]

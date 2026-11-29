@@ -339,6 +339,7 @@ fn model_dir(root: &Path, id: &str) -> String {
     let path = root.join(id);
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("config.json"), "{}").unwrap();
+    fs::write(path.join("model.safetensors"), "fixture").unwrap();
     path.canonicalize()
         .unwrap()
         .into_os_string()
@@ -616,15 +617,34 @@ async fn fast_keeps_first_nonempty_line() {
 }
 
 #[tokio::test]
-async fn retired_models_route_is_not_served() {
-    let (worker, _) = worker(StatusCode::OK, GOOD).await;
-    let engine = engine(worker.port).await;
-    for method in [reqwest::Method::GET, reqwest::Method::POST] {
-        assert_eq!(
-            request(&engine, "models", method, None).await.status(),
-            StatusCode::NOT_FOUND
-        );
+async fn registry_lists_uninstalled_kinds_and_refuses_unknown_downloads() {
+    let engine = engine(9).await;
+    let rows: Vec<Value> = request(&engine, "models", reqwest::Method::GET, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    for (kind, id) in [
+        ("completion", "nano-imp-1b-4bit"),
+        ("words", "words-gemma-4-E2B-4bit"),
+        ("diffusion", "dream-v0-base-7b-4bit"),
+    ] {
+        let row = rows.iter().find(|r| r["id"] == id).unwrap();
+        assert_eq!(row["kind"], kind);
+        assert_eq!(row["installed"], false);
+        assert!(row["size"].as_u64().unwrap() > 0 && row["license"].is_string());
     }
+    assert_eq!(
+        request(
+            &engine,
+            "models/download",
+            reqwest::Method::POST,
+            Some(json!({"id":"../models"}))
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]

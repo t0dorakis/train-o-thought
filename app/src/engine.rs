@@ -20,6 +20,18 @@ pub struct Model {
     pub id: String,
     pub trial: bool,
 }
+#[derive(Clone, serde::Deserialize)]
+pub struct Checkpoint {
+    pub id: String,
+    pub kind: String,
+    pub size: Option<u64>,
+    pub license: Option<String>,
+    pub trial: bool,
+    pub installed: bool,
+    pub removable: bool,
+    pub downloading: Option<u64>,
+}
+
 #[derive(serde::Deserialize)]
 pub struct Sample {
     pub path: String,
@@ -130,6 +142,52 @@ impl Engine {
             }
         }
     }
+    pub fn models(&self) -> Option<Vec<Checkpoint>> {
+        self.agent
+            .get(format!("{}/models", self.base))
+            .call()
+            .ok()?
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024)
+            .read_json()
+            .ok()
+    }
+
+    pub fn download_model(&self, id: &str, mut each: impl FnMut(u64, bool)) -> Result<(), String> {
+        use std::io::BufRead;
+        let response = self
+            .agent
+            .post(format!("{}/models/download", self.base))
+            .config()
+            .timeout_global(None)
+            .build()
+            .send_json(json!({"id": id}))
+            .map_err(|_| "download unavailable".to_owned())?;
+        let reader = response
+            .into_body()
+            .into_with_config()
+            .limit(128 * 1024)
+            .reader();
+        for line in std::io::BufReader::new(reader).lines() {
+            let Some(frame) = line
+                .ok()
+                .and_then(|line| serde_json::from_str::<Value>(&line).ok())
+            else {
+                break;
+            };
+            if frame["done"].as_bool() == Some(true) {
+                return frame["error"]
+                    .as_str()
+                    .map_or(Ok(()), |err| Err(err.to_owned()));
+            }
+            if let Some(bytes) = frame["bytes"].as_u64() {
+                each(bytes, frame["preparing"].as_bool() == Some(true));
+            }
+        }
+        Err("download interrupted · click to resume".into())
+    }
+
     pub fn settings(&self) -> Option<Settings> {
         self.agent
             .get(format!("{}/settings", self.base))

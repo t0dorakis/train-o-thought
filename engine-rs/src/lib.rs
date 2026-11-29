@@ -8,6 +8,7 @@ mod events;
 pub mod fast;
 mod models;
 pub mod prompt;
+mod registry;
 mod settings;
 pub mod stats;
 mod suggest;
@@ -43,8 +44,8 @@ struct Engine {
 
 impl State {
     pub fn new(mut config: Config) -> Result<Self, Box<dyn std::error::Error>> {
-        let fast = fast::FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
         let models = models::Models::new(&config)?;
+        let fast = fast::FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
         let words = config.words.take().map(words::WordsWorker::new);
         let diffuse = config.diffuse.take().map(diffuse::DiffuseWorker::new);
         let events = events::EventLog::new(config.event_log.clone());
@@ -58,11 +59,15 @@ impl State {
     }
 
     pub async fn start_fast(&self) {
+        let _workers = self.0.models.registry().workers.read().await;
         let selection = self.0.models.snapshot();
-        self.0.fast.start(selection.path.as_deref()).await;
+        if selection.installed {
+            self.0.fast.start(selection.path.as_deref()).await;
+        }
     }
 
     pub async fn shutdown_fast(&self) {
+        self.0.models.registry().stopping.send_replace(true);
         self.0.fast.shutdown().await;
     }
 
@@ -84,6 +89,9 @@ pub fn router(state: State) -> Router {
         .route("/feedback", post(events::feedback))
         .route("/health", get(health))
         .route("/settings", get(settings::get).post(settings::post))
+        .route("/models", get(registry::list))
+        .route("/models/download", post(registry::download))
+        .route("/models/delete", post(registry::delete))
         .route("/rescan", post(settings::rescan))
         .route("/texts/delete", post(settings::delete))
         .route("/alternatives", post(words::alternatives))

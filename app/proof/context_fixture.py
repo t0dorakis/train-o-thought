@@ -2,11 +2,12 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import time
 from threading import Thread
 
 
 @contextmanager
-def context_fixture(home, port=0):
+def context_fixture(home, port=0, *, models=False):
     home.mkdir(parents=True, exist_ok=True)
     samples = home / 'samples'
     samples.mkdir(exist_ok=True)
@@ -19,6 +20,19 @@ def context_fixture(home, port=0):
                  models=[dict(id=id, trial=trial) for id, trial in [
                      ('gemma-4-E2B-4bit', False), ('LFM2.5-2.6B-Base', True), ('Nano.Imp-1B', True)]],
                  temperature=0, tokens=8, texts=[], prompt_path=str(prompt))
+
+    def checkpoint(id, kind, installed=False, trial=False):
+        return dict(id=id, kind=kind, size=1000, license='Apache-2.0', installed=installed,
+                    removable=installed, trial=trial, downloading=None)
+
+    catalog = [checkpoint('gemma-4-E2B-4bit', 'completion', True),
+               checkpoint('gemma-4-E4B-4bit', 'completion'),
+               checkpoint('nano-imp-1b-4bit', 'completion', trial=True),
+               checkpoint('words-gemma-4-E2B-4bit', 'words'),
+               checkpoint('dream-v0-base-7b-4bit', 'diffusion')]
+    failed_words = False
+    if models:
+        state['models'] = [dict(id=c['id'], trial=c['trial']) for c in catalog if c['installed']]
 
     def scan():
         old = {t['path']: t for t in state['texts']}
@@ -46,10 +60,13 @@ def context_fixture(home, port=0):
             requests.append((self.path, None))
             if self.path == '/settings':
                 self.reply(state)
+            elif self.path == '/models' and models:
+                self.reply(catalog)
             else:
                 self.send_error(404)
 
         def do_POST(self):
+            nonlocal failed_words
             body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             requests.append((self.path, body))
             if self.path == '/settings':
@@ -61,6 +78,32 @@ def context_fixture(home, port=0):
                         state[key] = value
                 scan()
                 self.reply(state)
+            elif models and self.path in ('/models/download', '/models/delete'):
+                entry = next(c for c in catalog if c['id'] == body['id'])
+                if self.path.endswith('/delete'):
+                    entry.update(installed=False, removable=False)
+                    state['models'] = [m for m in state['models'] if m['id'] != entry['id']]
+                    self.reply(dict(id=entry['id'], installed=False))
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/x-ndjson')
+                self.end_headers()
+                def frame(value):
+                    self.wfile.write((json.dumps(value) + '\n').encode())
+                    self.wfile.flush()
+                try:
+                    frame(dict(bytes=400, total=1000))
+                    time.sleep(.70)
+                    if entry['kind'] == 'words' and not failed_words:
+                        failed_words = True
+                        frame(dict(done=True, error='download interrupted · click to resume'))
+                        return
+                    entry.update(installed=True, removable=True)
+                    if entry['kind'] == 'completion':
+                        state['models'].append(dict(id=entry['id'], trial=entry['trial']))
+                    frame(dict(done=True, bytes=1000, total=1000))
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
             elif self.path == '/rescan':
                 scan()
                 self.reply(state)

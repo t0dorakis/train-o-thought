@@ -3,6 +3,7 @@ use axum::{
     Json,
     extract::{State as ExtractState, rejection::JsonRejection},
     http::StatusCode,
+    response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
@@ -282,12 +283,34 @@ pub(crate) async fn get(
     task(state, |models| Ok(models.settings())).await
 }
 
+pub(crate) enum Failure {
+    Status(StatusCode),
+    NotInstalled((StatusCode, Json<serde_json::Value>)),
+}
+
+impl From<StatusCode> for Failure {
+    fn from(status: StatusCode) -> Self {
+        Self::Status(status)
+    }
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Status(status) => status.into_response(),
+            Self::NotInstalled(error) => error.into_response(),
+        }
+    }
+}
+
 pub(crate) async fn post(
     ExtractState(state): ExtractState<State>,
     body: Result<Json<Update>, JsonRejection>,
-) -> Result<Json<View>, StatusCode> {
+) -> Result<Json<View>, Failure> {
     let Json(update) = body.map_err(|_| StatusCode::BAD_REQUEST)?;
-    task(state, |models| models.update_settings(update)).await
+    tokio::task::spawn_blocking(move || state.0.models.update_settings(update).map(Json))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
 #[derive(Deserialize)]
