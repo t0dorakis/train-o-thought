@@ -103,14 +103,23 @@ fn budget(s: &State, width: f32) -> El {
                 .sum();
         }
     }
-    let mut bar = row().gap(2.).w(width).h(3.).fill(ink("#E6E6E6"));
-    if let (Some(total), Some(voice), Some(draft)) = (total, voice, draft)
+    // The bar fills by total / context window; the draft's share is grey inside the fill.
+    let mut bar = row().w(width).h(3.).fill(ink("#E6E6E6"));
+    if let (Some(total), Some(window)) = (total, window)
         && total > 0
+        && window > 0
     {
-        let ratio = (width - 4.).max(0.) / total as f32;
-        bar = bar
-            .child(el().w(voice as f32 * ratio).h_full().fill(Color::BLACK))
-            .child(el().w(draft as f32 * ratio).h_full().fill(ink("#999999")));
+        let fill = (width * total as f32 / window as f32).clamp(2., width);
+        let draft = fill * draft.unwrap_or(0).min(total) as f32 / total as f32;
+        bar = bar.child(
+            row()
+                .key("budget-fill")
+                .w(fill)
+                .h_full()
+                .fill(Color::BLACK)
+                .child(el().w(fill - draft).h_full())
+                .child(el().w(draft).h_full().fill(ink("#999999"))),
+        );
     }
     let used = match window {
         Some(window) => format!("{} / {} tokens", count(total), grouped(window)),
@@ -525,7 +534,7 @@ fn model_card(node: Node, settings: &engine::Settings) -> El {
                         "○"
                     },
                     model.id,
-                    if model.trial { " · trial" } else { "" }
+                    if model.trial { " · new" } else { "" }
                 ),
                 model.id != settings.model,
             )

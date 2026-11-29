@@ -51,7 +51,8 @@ for size in ('1080x720', '390x720'):
                     env=env, inspecting=True, size=size, snap=work / f'{name}-white.png')
             assert n['context-mark']['fill'] == '#000000ff' and n['ground']['fill'] == '#ffffffff'
             assert n['trial-text']['text'] == 'stayed just above the water.' and n['trial-seed']['text'] == 'I hate Terrance Malick.'
-            assert n['budget-total']['text'] == '18 tokens' and 'budget-note' in n
+            assert n['budget-total']['text'] == '18 / 131,072 tokens' and 'budget-note' in n
+            assert n['budget-fill']['rect'][2] == 2  # A tiny share of the window stays visible.
             assert n['text-tokens-1']['text'] == '8 tokens'
             original_position = n['node-text:ferry.md']['rect'][:2]
             assert requests[0] == ('/settings', None) and len(requests) == 3, requests
@@ -91,7 +92,7 @@ for size in ('1080x720', '390x720'):
             assert prefs['positions']['text:ferry.md'] == [10., 4.]
             n = run(name + '-restored', draft, inspect, .65, draft, realtime=True, fake=None,
                     env=env, inspecting=True, size=size, snap=work / f'{name}-restored.png')
-            assert n['model-1']['text'].startswith('●')
+            assert n['model-1']['text'].startswith('●') and n['model-1']['text'].endswith(' · new')
             assert n['node-text:ferry.md']['rect'][:2] == [original_position[0] + 10, original_position[1] + 4]
             assert n['temperature-3']['color'] == '#000000ff' and n['tokens-12']['color'] == '#000000ff'
             if size == '1080x720':

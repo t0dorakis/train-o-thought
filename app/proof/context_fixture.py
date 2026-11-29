@@ -71,7 +71,8 @@ def context_fixture(home, port=0):
                     parts.append(dict(kind='separator', chars=9, tokens=3))
                 text = body['text']
                 parts.append(dict(kind='draft', chars=len(text), tokens=len(text.split())))
-                self.reply(dict(parts=parts, tokens=sum(p['tokens'] for p in parts)))
+                self.reply(dict(parts=parts, tokens=sum(p['tokens'] for p in parts),
+                                context_window=131072))
             elif self.path == '/suggest':
                 self.reply(dict(id=f'offer-{len(requests)}', suggestion=' stayed just above the water.',
                                 model=state['model'], ms=2))

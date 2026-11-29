@@ -54,10 +54,10 @@ See [the approved instrument and superseded map sketches](design/sketches/).
 
 Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot turns black. The draft and its selection stay intact; the inline ghost disappears.
 
-- Geist Mono 12/20, white ground, black and grey only. The top bar shows the total token count and the shares for voice and draft; separators and special tokens account for the remaining space. When the voice outweighs the draft, say so with a quiet underlined note. A dash means the tokenizer count is unavailable.
+- Geist Mono 12/20, white ground, black and grey only. The top bar shows the total tokens against the model's context window, with the voice and draft counts as text. Its 3 px bar fills by total / context window, at least 2 px once any token is used; inside the fill, the draft's share is grey and the rest is black. With no known context window the bar stays empty. When the voice outweighs the draft, say so with a quiet underlined note. A dash means the tokenizer count is unavailable.
 - Each text is one node: name, on/off dot, share line, token count and `open`. Drag the line to keep 5–100% of the text. The wires carry the texts into `prompt.md`, then into the model and its live ghost preview. Line weight follows share; an off wire is dashed grey. The wide layout reads left to right; narrow windows stack the nodes in one scrollable column. Drag node titles to arrange them; the app saves the offsets.
 - The dashed `+ text` node creates and opens a new Markdown sample. `open` on a text or prompt edits it in the ordinary black editor, with the same type and measure as the draft. The dot or Cmd+I returns to the graph after the file is saved. The next return to writing restores the draft exactly as left, including its selection and undo history.
-- The model node lists ids, marks trials, and offers temperature and completion length. Below the graph are three persistent switches: grammar, sound and surprise. The ghost is a preview, not an inline offer; it sends neither display nor acceptance feedback.
+- The model node lists ids, tags trial models `· new`, and offers temperature and completion length. Below the graph are three persistent switches: grammar, sound and surprise. The ghost is a preview, not an inline offer; it sends neither display nor acceptance feedback.
 
 ## App icon
 
