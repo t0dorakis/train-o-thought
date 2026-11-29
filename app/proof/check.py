@@ -265,11 +265,24 @@ assert n['editor']['selection'] == [11, 40], n['editor']
 # After the pause one grey block sits above the selection's end, and nothing starts by itself.
 n, asked = diffuse('hint', [select], 2.6)
 assert not asked and 'diffuse-list' not in n and n['editor']['selection'] == [11, 40], asked
-glyph, end = n['diffuse-hint-glyph'], n['diffuse-hint-at']['rect']
+def anchor(nodes):
+    """The selection's last glyph on its first visual line."""
+    rects = [v['rect'] for k, v in nodes.items() if k and k.startswith('diffuse-hint-at-')]
+    top = min(r[1] for r in rects)
+    return max((r for r in rects if r[1] == top), key=lambda r: r[0])
+
+glyph, end = n['diffuse-hint-glyph'], anchor(n)
 assert glyph['text'] == '▒' and glyph['color'] == '#5c5c5cff', glyph
 assert end[0] + end[2] - 2 <= glyph['rect'][0] <= end[0] + end[2] + 4, (glyph['rect'], end)
 assert glyph['rect'][1] + glyph['rect'][3] <= end[1] + end[3] / 2, (glyph['rect'], end)  # above the middle
-assert not any(k and k.startswith('diffuse-hint') and 'label' in v for k, v in n.items() if k != 'diffuse-hint-at')
+assert not n['diffuse-hint'].get('label') and not n['diffuse-hint'].get('text'), n['diffuse-hint']  # no words
+# A selection that wraps gets the mark above its first line's right edge, off the selection ground.
+para = 'Rain fell hard on the platform. We were walking at the river with our coats open and nobody said a word for a long time. Then night came.'
+n, asked = diffuse('hint-wrap', [dict(select, x=283, y=126, dx=10, dy=56)], 1.6, para, initial=para)
+end, glyph = anchor(n), n['diffuse-hint-glyph']['rect']
+assert not asked and n['editor']['selection'][1] - n['editor']['selection'][0] > 64, n['editor']
+assert end[1] == min(v['rect'][1] for k, v in n.items() if k and k.startswith('diffuse-hint-at-'))
+assert end[0] + end[2] - 2 <= glyph[0] and glyph[1] + glyph[3] <= end[1] + end[3] / 2, (glyph, end)
 # Hover turns it Ink.
 n, asked = diffuse('hint-hover', [select, dict(t=1.4, type='move', key='diffuse-hint')], 1.6)
 assert n['diffuse-hint-glyph']['color'] == '#e6e6e6ff' and not asked
@@ -280,6 +293,12 @@ assert len(asked) == 1 and 'diffuse-hint' not in n and 'diffuse-list' in n, (ask
 # Tab starts it the same way.
 n, asked = diffuse('hint-tab', [select, go], 3.6, rendered=first)
 assert len(asked) == 1 and 'diffuse-hint' not in n and 'diffuse-list' in n, (asked, n.keys())
+# Tab works during the pause too, before the mark has faded in.
+n, asked = diffuse('hint-early-tab', [select, key(.8, 'Tab')], 3.6, rendered=first)
+assert len(asked) == 1 and 'diffuse-hint' not in n, asked
+# Delete removes the span as always, with no request.
+n, asked = diffuse('hint-delete', [select, key(1.4, 'Backspace')], 1.6, story.replace(span, ''))
+assert 'diffuse-hint' not in n and not asked
 # The mark leaves when the selection changes, collapses or is typed over, on Esc and in the white view.
 n, asked = diffuse('hint-shift', [select, key(1.4, 'Right', shift=True)], 1.6)
 assert 'diffuse-hint' not in n and not asked and n['editor']['selection'] in ([11, 41], [41, 11])

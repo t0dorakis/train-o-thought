@@ -50,10 +50,11 @@ def diffuse_fixture(mode='states', delay=.06, hold=.4):
                 return self.diffuse()
             reply = b'{"id":"none","suggestion":"","model":"","ms":0}' if self.path == '/suggest' else b'{}'
             if self.path == '/surprise':
-                # Every word after the first at 5%, so the surprise indices show.
+                # Every word after the first at 5%, "river" at 50% (greyed), so the indices show.
                 text = body.get('text', '').encode()
                 spans = [m.span() for m in re.finditer(rb'[A-Za-z]+', text)][1:]
-                reply = json.dumps({'words': [{'start': a, 'end': b, 'p': .05} for a, b in spans],
+                reply = json.dumps({'words': [{'start': a, 'end': b, 'p': .5 if text[a:b] == b'river' else .05}
+                                              for a, b in spans],
                                     'model': 'fixture', 'ms': 1}).encode()
             self.send_response(200)
             self.send_header('Content-Length', str(len(reply)))

@@ -5,13 +5,13 @@ Selecting three or more words and pausing 0.7 s shows one small grey `▒` mark 
 ## Sub-features
 
 - `pause`: nothing is requested or drawn before 0.7 s of a still selection.
-- `mark`: after the pause `diffuse-hint` (glyph `diffuse-hint-glyph`, `▒`, `#5c5c5cff`; Ink on hover) sits at the top right of `diffuse-hint-at`, the selection's last glyph. No `/diffuse` request until a click or Tab.
-- `mark-leaves`: Shift+arrows, a caret move, typing, Esc and the white view remove it; Cmd+C keeps it. After Esc, Tab does not start that selection.
+- `mark`: after the pause `diffuse-hint` (glyph `diffuse-hint-glyph`, `▒`, `#5c5c5cff`; Ink on hover) sits at the top right of the selection's first visual line: the last `diffuse-hint-at-<byte>` glyph on the top row (the selection's end when it fits on one line). No `/diffuse` request until a click or Tab, which also works during the pause.
+- `mark-leaves`: Shift+arrows, a caret move, typing, Backspace, Esc and the white view remove it; Cmd+C keeps it. After Esc, Tab does not start that selection.
 - `dissolve`: `editor` text shows `░▒▓█` in place of the span; `diffuse-list` with `diffuse-alt-N` rows appears.
 - `crystallize`: settled words replace glyphs step by step; the first rewrite previews inline.
 - `pick` / `keep`: Down previews row 1 inline (Ink), Enter writes it as one undo step.
 - `escape` / `leave`: Esc restores and does not restart; typing, Shift+arrows or a click leave the mode.
-- `unavailable`: no weights or a busy engine: nothing appears.
+- `unavailable`: no weights or a busy engine: the mark still shows (the app does not ask first); after the click or Tab the mark goes and nothing else appears.
 
 ## How to get to it (user POV)
 

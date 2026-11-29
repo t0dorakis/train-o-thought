@@ -565,17 +565,18 @@ impl State {
     }
 
     pub fn diffuse_field(&self, mut field: El) -> El {
-        // Track the selection's last visible glyph so the mark can sit above it.
+        // Per-glyph geometry finds the end of the selection's first visual line.
         if let Some((a, b)) = self.offered()
             && let Some(span) = self.edit.text.get(a..b)
-            && let Some((i, c)) = span.trim_end().char_indices().next_back()
         {
-            field = field.text_highlight(
-                rune::TextHighlight::new(a + i..a + i + c.len_utf8(), Color::TRANSPARENT)
-                    .key("diffuse-hint-at")
-                    .pad(0.)
-                    .vpad(0.),
-            );
+            for (i, c) in span.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+                field = field.text_highlight(
+                    rune::TextHighlight::new(a + i..a + i + c.len_utf8(), Color::TRANSPARENT)
+                        .key(format!("diffuse-hint-at-{}", a + i))
+                        .pad(0.)
+                        .vpad(0.),
+                );
+            }
         }
         let Some(run) = self.diffuse.run.as_ref().filter(|r| r.open) else {
             return field;
@@ -651,13 +652,27 @@ impl State {
 }
 
 impl State {
-    /// One dithered block at the top right of the selection's last glyph, in the
-    /// band the surprise indices use. Grey, Ink on hover; a click starts.
+    /// One dithered block at the top right of the selection's first visual line
+    /// (its end, for a one-line selection), in the band the surprise indices use,
+    /// so it never sits on the selection ground. Grey, Ink on hover; a click starts.
     fn diffuse_hint(&self, root: El, cx: &mut Cx<State>) -> El {
-        let Some((_, at)) = self.diffuse.hint else {
+        let Some(((a, b), at)) = self.diffuse.hint else {
             return root;
         };
-        let Some([x, y, w, h]) = cx.window_layout("diffuse-hint-at") else {
+        let mut first: Option<[f32; 4]> = None;
+        for (i, c) in self.edit.text[a..b].char_indices() {
+            if c.is_whitespace() {
+                continue;
+            }
+            let Some(rect) = cx.window_layout(&format!("diffuse-hint-at-{}", a + i)) else {
+                continue;
+            };
+            match first {
+                Some(f) if rect[1] > f[1] + 1. => break,
+                _ => first = Some(rect),
+            }
+        }
+        let Some([x, y, w, h]) = first else {
             return root;
         };
         let fade = ((self.diffuse.now - at) / HINT_FADE).clamp(0., 1.) as f32;
