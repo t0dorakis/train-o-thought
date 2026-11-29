@@ -10,7 +10,7 @@ const INSET: f32 = 12.;
 const TEXT_H: f32 = 72.;
 const TEXT_GAP: f32 = 8.;
 const ADD_H: f32 = 36.;
-const TRIAL_H: f32 = 112.;
+const TRIAL_H: f32 = 124.;
 
 fn label(value: impl Into<String>, quiet: bool) -> El {
     text(value.into())
