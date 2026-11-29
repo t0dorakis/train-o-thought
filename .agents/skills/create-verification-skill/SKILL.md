@@ -6,6 +6,8 @@ disable-model-invocation: true
 
 # Create a verification skill
 
+Source: [cursor/plugins — create-verification-skill](https://github.com/cursor/plugins/tree/4483dcd246c3212ff38890bd53977c16d7b54fb7/pstack/skills/create-verification-skill). License: [MIT](../LICENSE-PSTACK).
+
 Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a project-local skill (`.agents/skills/verify/`, with a relative symlink at `.claude/skills/verify`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
 
 ## 1. Interview the repo, not the user

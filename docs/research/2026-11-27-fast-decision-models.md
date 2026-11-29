@@ -185,7 +185,7 @@ Missing fields that block measurement: a request id that links request, display 
 [2] Liquid AI (2026). "d1-omni-600M". Liquid Docs. https://docs.liquid.ai/lfm/models/d1-omni-600m (2026-11-27)
 [3] LiquidAI (2026). "LiquidAI/d1-omni-600M". Hugging Face model card. https://huggingface.co/LiquidAI/d1-omni-600M (2026-11-27)
 [4] nativ-community (2026). "decider-2b". Hugging Face model card (MLX build of Mapika's model). https://huggingface.co/nativ-community/decider-2b (2026-11-27)
-[5] Blaizzy/mlx-vlm (2026). Installed package mlx-vlm 0.8.1: `decide.py`, `decision.py`, `server/decisions.py`, `server/cli.py`, `models/*/`, package METADATA. Local file, ~/dev/train-o-thought/engine/.venv/lib/python3.12/site-packages/mlx_vlm (read 2026-11-27)
+[5] Blaizzy/mlx-vlm (2026). Installed package mlx-vlm 0.8.1: `decide.py`, `decision.py`, `server/decisions.py`, `server/cli.py`, `models/*/`, package METADATA. Installed in `engine/.venv/` (read 2026-11-27)
 [6] ml-explore/mlx-lm (2026). Installed package mlx-lm 0.32.2: `server.py`. Local file, same venv (read 2026-11-27)
 [7] Cursor (2025). "Improving Cursor Tab with online RL". Cursor blog. https://cursor.com/blog/tab-rl (2026-11-27)
 [8] thakkarparth007 (2022). "Copilot internals". copilot-explorer. https://thakkarparth007.github.io/copilot-explorer/posts/copilot-internals.html (2026-11-27)
@@ -213,7 +213,7 @@ Missing fields that block measurement: a request id that links request, display 
 [30] Mapika (2026). "decider: System One style models fine-tuned from Qwen3.5". GitHub, via search result. https://github.com/Mapika/decider (2026-11-27)
 [31] ml-explore (2026). "mlx_lm SERVER.md". https://github.com/ml-explore/mlx-lm/blob/main/mlx_lm/SERVER.md (2026-11-27)
 [32] DEV Community (2026). "How to Get 2x Speed on Gemma 4 with Multi-Token Prediction in llama.cpp". Search result, https://dev.to/everylocalai/how-to-get-2x-speed-on-gemma-4-with-multi-token-prediction-in-llamacpp-1b8e (2026-11-27)
-[33] Train of Thought repo (2026). ARCHITECTURE.md, PRODUCT.md, AGENTS.md, `engine/serve.py`, `engine/run.sh`, `app/src/main.rs`, `app/src/engine.rs`, and the events log. Local files, ~/dev/train-o-thought (read 2026-11-27)
+[33] Train of Thought repo (2026). ARCHITECTURE.md, PRODUCT.md, AGENTS.md, `engine/serve.py`, `engine/run.sh`, `app/src/main.rs`, `app/src/engine.rs`, and the events log. Local checkout (read 2026-11-27)
 [34] Train of Thought repo (2026). `docs/benchmarks/2026-11-27-models.md` and `docs/research/2026-11-27-local-inference-runtimes-apple-silicon.md`. Local files (read 2026-11-27)
 [35] Authors of arXiv:2607.28529 (2026). "CoGate: Confidence-Gated Co-Decoding for Secure Code Generation". Search result, https://arxiv.org/html/2607.28529 (2026-11-27).
 [36] ARahim3 (2026). "mlx-dspark". GitHub. https://github.com/ARahim3/mlx-dspark (2026-11-27)

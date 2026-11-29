@@ -46,7 +46,7 @@ The catalog's redistribution flag means redistribution is permitted **subject to
 From `engine-rs/`:
 
 ```sh
-cargo run --release --locked -- voice ~/Downloads/thesis.pdf --name thesis
+cargo run --release --locked -- voice ~/Downloads/essay.pdf --name essays
 cargo run --release --locked -- stats --since 24
 cargo run --release --locked -- bench --port 8804 essay.md > essay-bench.md
 cargo run --release --locked -- compare "The last ferry cast off"

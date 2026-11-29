@@ -97,12 +97,12 @@ Surface the URL (and the `?variant=` keys). The user will flip through whenever 
 
 ### 6. Capture the answer and clean up
 
-Once a variant has won, record which variant won, why it won, and the observed evidence in the owning issue, plan, or notes. Integrate the winner only when that work is separately authorized. Do not require an archival branch, publication, or follow-up task. Preserve the prototype only when the user asks; otherwise remove the variants and switcher after recording the decision evidence:
+Once a variant has won, capture the answer (which variant and why), then capture the prototype the way the [SKILL](SKILL.md) describes. Fold the winner into the real code and move the rest onto the throwaway branch, not into main:
 
-- **Sub-shape A**: when integration is authorized, fold the winner into the existing page and drop the losing variants and switcher.
-- **Sub-shape B**: when integration is authorized, promote the winning variant to a real route and drop the throwaway route and switcher.
+- **Sub-shape A**: fold the winner into the existing page; drop the losing variants and the switcher from main.
+- **Sub-shape B**: promote the winning variant to a real route; drop the throwaway route and the switcher from main.
 
-If the user requests preservation, keep the full variant set in the requested or repository-approved location and point back to the decision evidence. Do not leave prototype code in the main product path by default.
+The full set of variants is the primary source, so it lands on the throwaway branch, not the bin, since variant components and the switcher left in the main branch rot fast and confuse the next reader.
 
 ## Anti-patterns
 

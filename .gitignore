@@ -6,6 +6,8 @@ target/
 .DS_Store
 app/build.log
 app/proof/work/
+/.mephisto-proof/
+/REPORT.md
 .venv/
 __pycache__/
 node_modules/

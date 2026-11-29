@@ -5,6 +5,8 @@ description: Build a throwaway prototype to answer a design question. Use when t
 
 # Prototype
 
+Source: [mattpocock/skills — prototype](https://github.com/mattpocock/skills/tree/321658273cb1d20b76026717d027d505790106d4/skills/engineering/prototype). License: [MIT](../LICENSE-MATT-POCOCK).
+
 A prototype is **throwaway code that answers a question**. The question decides the shape.
 
 ## Pick a branch
@@ -23,4 +25,4 @@ The two branches produce very different artifacts, so getting this wrong wastes 
 3. **No persistence by default.** State lives in memory. Persistence is the thing the prototype is _checking_, not something it should depend on. If the question explicitly involves a database, hit a scratch DB or a local file with a clear "PROTOTYPE, wipe me" name.
 4. **Skip the polish.** No tests, no error handling beyond what makes the prototype _runnable_, no abstractions. The point is to learn something fast.
 5. **Surface the state.** After every action (logic) or on every variant switch (UI), print or render the full relevant state so the user can see what changed.
-6. **Capture the decision when done.** Record the question, the observed result, and the validated decision in the owning issue, plan, or notes. Do not automatically integrate the decision into production, create an archival branch, publish the prototype, or open a follow-up task. Integrate it only when separately authorized. Preserve the prototype itself only when the user asks; otherwise remove it after recording the decision evidence. If preservation is requested, use the requested or repository-approved location and point back to the decision evidence.
+6. **Capture it when done.** Fold any validated decision into the real code, then capture the prototype itself as a **primary source**: commit it to a throwaway branch, out of main, and leave a context pointer to that branch on the implementation issue. Capture the answer too (the verdict and the question it settled) in the issue or a commit. The main branch keeps only the validated decision.

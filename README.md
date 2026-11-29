@@ -44,3 +44,7 @@ The editor imports Markdown and plain text. For a PDF, export it as text first, 
 - [engine-rs/README.md](engine-rs/README.md): engine configuration, stats and benchmarking.
 
 The repo and binary use the short name `train-o-thought`.
+
+## License
+
+Train of Thought is licensed under the [MIT License](LICENSE).

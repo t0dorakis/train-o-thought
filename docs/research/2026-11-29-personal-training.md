@@ -35,7 +35,7 @@ mkdir -p "$T/corpus" "$T/v1/data"
 # Write the file names of the texts that will NEVER be trained on into
 # "$T/heldout.txt", one per line: about 8 if you can spare them, recent, both languages.
 
-cd ~/dev/train-o-thought/engine     # the locked mlx-lm 0.32.2 environment
+cd engine     # from the repo root; uses the locked mlx-lm 0.32.2 environment
 
 # 1. Build train/valid/test rows and count tokens with the served model's tokenizer.
 #    test.jsonl holds only the held-out texts; it is for scoring, never for training.
@@ -105,7 +105,7 @@ SFTTrainer(model="google/gemma-4-E2B", args=args, peft_config=lora,
 EOF
 # Merge the best checkpoint into bf16 (PEFT merge_and_unload), save it with the
 # tokenizer, copy the folder to the Mac, then on the Mac:
-cd ~/dev/train-o-thought/engine
+cd engine     # from the repo root
 uv run mlx_lm.convert --hf-path ~/merged --mlx-path ../models/gemma-4-E2B-owner-v2-4bit \
   -q --q-bits 4 --q-group-size 64 --q-mode affine
 ```
@@ -115,7 +115,7 @@ uv run mlx_lm.convert --hf-path ~/merged --mlx-path ../models/gemma-4-E2B-owner-
 The loop cannot start on today's log (see section 2). The first steps are a count and a plan:
 
 ```sh
-cd ~/dev/train-o-thought/engine-rs
+cd engine-rs     # from the repo root
 cargo run --release --locked -- stats --since 168    # displayed and accepted per week
 ```
 
