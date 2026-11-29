@@ -1,4 +1,4 @@
-use super::{Model, Registry};
+use super::{Format, Model, Registry};
 use crate::State;
 use axum::{
     Json,
@@ -112,8 +112,12 @@ pub(crate) async fn download(
     ExtractState(state): ExtractState<State>,
     Json(Id { id }): Json<Id>,
 ) -> Result<Response, Failure> {
-    let model =
-        Registry::model(&id).ok_or_else(|| failure(StatusCode::NOT_FOUND, "unknown model"))?;
+    let model = state
+        .0
+        .models
+        .registry()
+        .model(&id)
+        .ok_or_else(|| failure(StatusCode::NOT_FOUND, "unknown model"))?;
     start(state, model)
 }
 
@@ -182,9 +186,15 @@ pub(crate) async fn delete(
         .workers
         .try_write()
         .map_err(|_| failure(StatusCode::CONFLICT, "model in use; try again"))?;
-    let path = registry.local(&id).ok_or_else(|| not_installed(&id))?;
+    let (path, checkpoint) = if registry.is_gguf(&id) {
+        let file = registry.gguf_path(&id).ok_or_else(|| not_installed(&id))?;
+        (file.parent().unwrap().to_path_buf(), file)
+    } else {
+        let dir = registry.local(&id).ok_or_else(|| not_installed(&id))?;
+        (dir.clone(), dir)
+    };
     // Retire only workers that might own this checkpoint. They can restart on demand.
-    state.0.fast.unload(&path).await.map_err(|err| {
+    state.0.fast.unload(&checkpoint).await.map_err(|err| {
         failure(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("cannot unload model: {err}"),
@@ -212,7 +222,14 @@ pub(crate) async fn delete(
 
 async fn install(registry: &Registry, model: &Model, progress: &mut Progress) -> io::Result<()> {
     let dest = registry.directory(&model.id).unwrap();
-    if registry.local(&model.id).is_some() {
+    let installed = match model.format {
+        Format::Mlx => registry.local(&model.id).is_some(),
+        Format::Gguf => registry
+            .canonical_local(&dest)
+            .and_then(|dir| model.gguf_checkpoint(&dir))
+            .is_some(),
+    };
+    if installed {
         return Ok(());
     }
     if fs::symlink_metadata(&dest).await.is_ok() {
@@ -247,6 +264,29 @@ async fn install(registry: &Registry, model: &Model, progress: &mut Progress) ->
             .await?;
             received += file.size;
         }
+    }
+    if model.format == Format::Gguf {
+        if model.gguf_checkpoint(&stage).is_none() {
+            return Err(io::Error::other(
+                "download did not contain the pinned GGUF file",
+            ));
+        }
+        let notice = model
+            .notice
+            .as_deref()
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| io::Error::other("GGUF catalog entry is missing its notice"))?;
+        let notice_path = stage.join("ARTIFACT-NOTICE.txt");
+        match fs::remove_file(&notice_path).await {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+            _ => {}
+        }
+        let mut file = fs::File::create_new(notice_path).await?;
+        file.write_all(notice.as_bytes()).await?;
+        file.flush().await?;
+        // Publish only after all weights and notices verify. Never run local conversion.
+        // Keep the rename synchronous so cancellation cannot release the transfer lock midway.
+        return std::fs::rename(&stage, &dest);
     }
     let prepared = if let Some(mode) = &model.prepare {
         let _ = progress

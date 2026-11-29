@@ -35,6 +35,30 @@ fn catalog_has_pinned_sources_and_consistent_totals() {
             }
         }
         assert_eq!(model.size, size);
+        if model.prepare.as_deref() == Some("nano") {
+            assert!(
+                model
+                    .native_unavailable
+                    .as_ref()
+                    .is_some_and(|reason| !reason.is_empty())
+            );
+        }
+        if model.format == Format::Gguf {
+            assert!(model.prepare.is_none());
+            assert!(
+                model
+                    .notice
+                    .as_ref()
+                    .is_some_and(|notice| !notice.is_empty())
+            );
+            assert!(names.iter().any(|name| *name == "LICENSE"));
+            assert!(!names.iter().any(|name| *name == "ARTIFACT-NOTICE.txt"));
+            assert_eq!(
+                names.iter().filter(|name| name.ends_with(".gguf")).count(),
+                1
+            );
+            assert!(model.gguf_file().unwrap().size > 4);
+        }
     }
 }
 
@@ -89,20 +113,7 @@ async fn http_transfer_resumes_checksums_and_deletes() {
     )
     .await;
     let temp = tempfile::tempdir().unwrap();
-    let config = Config {
-        listen: "127.0.0.1:0".parse().unwrap(),
-        fast_url: "http://127.0.0.1:9/v1/completions".parse().unwrap(),
-        managed_fast: None,
-        fast_model: "gemma-4-E2B-4bit".into(),
-        fast_model_dir: None,
-        words: None,
-        diffuse: None,
-        event_log: temp.path().join("events"),
-        home: temp.path().join("home"),
-        models_dir: temp.path().join("models"),
-        samples_dir: temp.path().join("samples"),
-    };
-    let mut state = State::new(config).unwrap();
+    let mut state = State::new(fixture_config(temp.path())).unwrap();
     Arc::get_mut(&mut state.0)
         .unwrap()
         .models
@@ -213,6 +224,157 @@ async fn http_transfer_resumes_checksums_and_deletes() {
         .unwrap();
     assert_eq!(missing.status(), StatusCode::CONFLICT);
     assert_eq!(calls.load(Ordering::SeqCst), 3);
+    engine.abort();
+    server.abort();
+}
+
+fn fixture_config(dir: &Path) -> Config {
+    Config {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        fast_url: "http://127.0.0.1:9/v1/completions".parse().unwrap(),
+        managed_fast: None,
+        fast_model: "gemma-4-E2B-4bit".into(),
+        fast_model_dir: None,
+        words: None,
+        diffuse: None,
+        event_log: dir.join("events"),
+        home: dir.join("home"),
+        models_dir: dir.join("models"),
+        samples_dir: dir.join("samples"),
+    }
+}
+
+static GGUF: std::sync::LazyLock<Vec<Model>> = std::sync::LazyLock::new(|| {
+    serde_json::from_value(json!([{
+        "id":"gemma-fixture-Q4_K_M", "kind":"completion", "format":"gguf", "size":20,
+        "license":"fixture", "license_url":"https://example.test/license", "redistributable":true,
+        "notice":"GGUF fixture attribution.",
+        "sources":[{"repo":"test/gguf","revision":"fixture","files":[
+            {"name":"LICENSE","size":14,"sha256":"4ce99dd032b384a65ef7848719dac1c12563e640aa3e4f0656a4771ffb8ef2df"},
+            {"name":"model.gguf","size":6,"sha256":"0786b7d4d03e3d17c982465d360cea951a5ac0c0f24a0ecd37cb4e7b4a5bf283"}
+        ]}]
+    }])).unwrap()
+});
+
+#[tokio::test]
+async fn gguf_http_download_resume_verify_remove_and_reinstall() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    let (hub, server) = serve(
+        Router::new()
+            .route(
+                "/test/gguf/resolve/fixture/LICENSE",
+                get(|| async { "fixture notice" }),
+            )
+            .route(
+                "/test/gguf/resolve/fixture/model.gguf",
+                get(move |headers: HeaderMap| {
+                    let n = count.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        if n == 1 {
+                            assert_eq!(headers[header::RANGE], "bytes=4-");
+                            return (
+                                StatusCode::PARTIAL_CONTENT,
+                                [(header::CONTENT_RANGE, "bytes 4-5/6")],
+                                "XX",
+                            )
+                                .into_response();
+                        }
+                        assert!(headers.get(header::RANGE).is_none());
+                        match n {
+                            0 => "GGUF".into_response(),
+                            2 | 3 => "GGUFab".into_response(),
+                            _ => panic!("unexpected download"),
+                        }
+                    }
+                }),
+            ),
+    )
+    .await;
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = State::new(fixture_config(temp.path())).unwrap();
+    let registry = Arc::get_mut(&mut state.0).unwrap().models.registry_mut();
+    registry.catalog = &GGUF;
+    registry.transfers.hub = hub;
+    let registry = state.0.models.registry();
+    let id = &GGUF[0].id;
+    let dir = registry.root.join(id);
+    let staged = registry.root.join(".downloads").join(id).join("model.gguf");
+    let (url, engine) = serve(router(state.clone())).await;
+    let client = Client::new();
+    let transfer = || async {
+        let response = client
+            .post(url.join("models/download").unwrap())
+            .json(&json!({"id":id}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let frames: Vec<Value> = response
+            .text()
+            .await
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(frames[0], json!({"bytes":0,"total":20}));
+        assert!(frames.iter().all(|frame| frame.get("preparing").is_none()));
+        frames.last().unwrap().clone()
+    };
+    assert!(!dir.exists());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(
+        transfer().await["error"]
+            .as_str()
+            .unwrap()
+            .contains("interrupted")
+    );
+    assert_eq!(fs::read(&staged).await.unwrap(), b"GGUF");
+    assert!(!dir.exists());
+    assert!(
+        transfer().await["error"]
+            .as_str()
+            .unwrap()
+            .contains("SHA-256 mismatch")
+    );
+    assert!(!staged.exists() && !dir.exists());
+    let done = json!({"done":true,"bytes":20,"total":20});
+    assert_eq!(transfer().await, done);
+    let file = dir.canonicalize().unwrap().join("model.gguf");
+    assert_eq!(registry.gguf_path(id).as_ref(), Some(&file));
+    assert_eq!(fs::read(&file).await.unwrap(), b"GGUFab");
+    assert_eq!(
+        fs::read(dir.join("LICENSE")).await.unwrap(),
+        b"fixture notice"
+    );
+    assert_eq!(
+        fs::read(dir.join("ARTIFACT-NOTICE.txt")).await.unwrap(),
+        b"GGUF fixture attribution."
+    );
+    assert!(!staged.exists());
+    assert!(!registry.known_completion(id));
+    assert!(registry.completion(id).is_none() && registry.words(id).is_none());
+    assert!(registry.entries().iter().all(|entry| entry.id != *id));
+    assert_eq!(transfer().await, done); // Already published; never overwrite in place.
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    let delete = || async {
+        client
+            .post(url.join("models/delete").unwrap())
+            .json(&json!({"id":id}))
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    let worker = registry.workers.read().await;
+    assert_eq!(delete().await, StatusCode::CONFLICT);
+    drop(worker);
+    assert_eq!(delete().await, StatusCode::OK);
+    assert!(!dir.exists() && registry.gguf_path(id).is_none());
+    assert_eq!(transfer().await, done);
+    assert_eq!(registry.gguf_path(id).as_ref(), Some(&file));
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
+    assert_eq!(delete().await, StatusCode::OK);
     engine.abort();
     server.abort();
 }

@@ -23,6 +23,14 @@ pub(crate) enum Kind {
     Diffusion,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Format {
+    #[default]
+    Mlx,
+    Gguf,
+}
+
 #[derive(Deserialize)]
 struct Model {
     id: String,
@@ -33,8 +41,32 @@ struct Model {
     license_url: String,
     #[serde(default)]
     trial: bool,
+    #[serde(default)]
+    format: Format,
+    notice: Option<String>,
+    #[cfg(test)]
+    native_unavailable: Option<String>,
     prepare: Option<String>,
     sources: Vec<Source>,
+}
+
+impl Model {
+    fn gguf_file(&self) -> Option<&File> {
+        if self.format != Format::Gguf {
+            return None;
+        }
+        self.sources
+            .iter()
+            .flat_map(|source| &source.files)
+            .find(|file| file.name.ends_with(".gguf"))
+    }
+
+    fn gguf_checkpoint(&self, dir: &Path) -> Option<PathBuf> {
+        let file = self.gguf_file()?;
+        let path = dir.join(&file.name);
+        let meta = fs::symlink_metadata(&path).ok()?;
+        (meta.is_file() && meta.len() == file.size).then_some(path)
+    }
 }
 
 #[derive(Deserialize)]
@@ -56,6 +88,7 @@ static CATALOG: LazyLock<Vec<Model>> = LazyLock::new(|| {
 });
 
 pub(crate) struct Registry {
+    catalog: &'static [Model],
     root: PathBuf,
     default: String,
     explicit: Option<String>,
@@ -86,7 +119,10 @@ struct Entry {
 impl Registry {
     pub(crate) fn new(config: &Config) -> io::Result<Self> {
         if config.fast_model == RETIRED
-            || Self::model(&config.fast_model).is_some_and(|model| model.kind != Kind::Completion)
+            || CATALOG.iter().any(|model| {
+                model.id == config.fast_model
+                    && (model.kind != Kind::Completion || model.format != Format::Mlx)
+            })
             || config
                 .fast_model_dir
                 .as_deref()
@@ -97,6 +133,7 @@ impl Registry {
             ));
         }
         Ok(Self {
+            catalog: &CATALOG,
             root: std::path::absolute(&config.models_dir)?,
             default: config.fast_model.clone(),
             explicit: config.fast_model_dir.clone(),
@@ -107,8 +144,8 @@ impl Registry {
         })
     }
 
-    fn model(id: &str) -> Option<&'static Model> {
-        CATALOG.iter().find(|m| m.id == id)
+    fn model(&self, id: &str) -> Option<&'static Model> {
+        self.catalog.iter().find(|m| m.id == id)
     }
 
     fn directory(&self, id: &str) -> Option<PathBuf> {
@@ -119,6 +156,9 @@ impl Registry {
     }
 
     fn local(&self, id: &str) -> Option<PathBuf> {
+        if self.is_gguf(id) {
+            return None;
+        }
         let direct = self.directory(id)?;
         let path = if usable(&direct) {
             direct
@@ -127,10 +167,26 @@ impl Registry {
         } else {
             return None;
         };
+        let resolved = self.canonical_local(&path)?;
+        base(&resolved).then_some(resolved)
+    }
+
+    fn canonical_local(&self, path: &Path) -> Option<PathBuf> {
         let root = self.root.canonicalize().ok()?;
         let resolved = path.canonicalize().ok()?;
-        (resolved == root.join(path.strip_prefix(&self.root).ok()?) && base(&resolved))
-            .then_some(resolved)
+        (resolved == root.join(path.strip_prefix(&self.root).ok()?)).then_some(resolved)
+    }
+
+    pub(crate) fn is_gguf(&self, id: &str) -> bool {
+        self.model(id)
+            .is_some_and(|model| model.format == Format::Gguf)
+    }
+
+    /// The installed GGUF file, not its enclosing installation directory.
+    pub(crate) fn gguf_path(&self, id: &str) -> Option<PathBuf> {
+        let model = self.model(id)?;
+        let dir = self.canonical_local(&self.directory(id)?)?;
+        model.gguf_checkpoint(&dir)
     }
 
     pub(crate) fn completion(&self, id: &str) -> Option<Completion> {
@@ -139,7 +195,7 @@ impl Registry {
                 path: self.explicit.clone(),
             });
         }
-        if Self::model(id).is_some_and(|m| m.kind != Kind::Completion) {
+        if self.model(id).is_some_and(|m| m.kind != Kind::Completion) {
             return None;
         }
         Some(Completion {
@@ -149,7 +205,9 @@ impl Registry {
 
     pub(crate) fn known_completion(&self, id: &str) -> bool {
         id == self.default
-            || Self::model(id).is_some_and(|m| m.kind == Kind::Completion)
+            || self
+                .model(id)
+                .is_some_and(|m| m.kind == Kind::Completion && m.format == Format::Mlx)
             || self.completion(id).is_some()
     }
 
@@ -158,7 +216,7 @@ impl Registry {
     }
 
     pub(crate) fn words(&self, id: &str) -> Option<PathBuf> {
-        if Self::model(id).is_some_and(|m| m.kind == Kind::Diffusion) {
+        if self.model(id).is_some_and(|m| m.kind == Kind::Diffusion) {
             return None;
         }
         self.local(id)
@@ -180,8 +238,13 @@ impl Registry {
     }
 
     fn entries(&self) -> Vec<Entry> {
-        let mut entries: BTreeMap<_, _> =
-            CATALOG.iter().map(|m| (m.id.as_str(), Some(m))).collect();
+        // Keep the app's catalog on MLX until the corresponding native consumers land.
+        let mut entries: BTreeMap<_, _> = self
+            .catalog
+            .iter()
+            .filter(|m| m.format == Format::Mlx)
+            .map(|m| (m.id.as_str(), Some(m)))
+            .collect();
         let ids: Vec<_> = fs::read_dir(&self.root)
             .into_iter()
             .flatten()

@@ -178,6 +178,7 @@
     "redistributable": true,
     "trial": true,
     "prepare": "nano",
+    "native_unavailable": "The candidate GGUF names this exact merge, but its source chain lacks the required Llama 3.2 redistribution notices.",
     "sources": [
       {
         "repo": "NovaCorp/Nano.Imp-Creative.Writing-Heretic-3.2-1B",
@@ -331,6 +332,200 @@
             "name": "Dream-v0-Base-7B.Q8_0.gguf",
             "size": 8098525600,
             "sha256": "7627ead119f7b93acedb212e2f29d3d627f324cb9c6f88d3f8b0ba0f0d851a45"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-E2B-Q4_K_M",
+    "kind": "completion",
+    "format": "gguf",
+    "size": 3426654596,
+    "license": "Apache-2.0",
+    "license_url": "https://huggingface.co/Xylolabs/gemma-4-E2B-GGUF/blob/cd2cb8dfded7f36df362ace08049f4c595d5d50d/LICENSE",
+    "redistributable": true,
+    "notice": "Google gemma-4-E2B. Language-model-only conversion and Q4_K_M quantization by Xylolabs. See LICENSE, NOTICE and README.md.",
+    "sources": [
+      {
+        "repo": "Xylolabs/gemma-4-E2B-GGUF",
+        "revision": "cd2cb8dfded7f36df362ace08049f4c595d5d50d",
+        "files": [
+          {
+            "name": "gemma-4-E2B-Q4_K_M.gguf",
+            "size": 3426640128,
+            "sha256": "6b6c105d4ea4e126578b34d92a29b4d551f4ad5407bc43750f92463355c41a6a"
+          },
+          {
+            "name": "README.md",
+            "size": 2856,
+            "sha256": "a4f30db827472eaa30640e936855c68b8b1f1eabcd28274e5a54cb5f202a5ff5"
+          },
+          {
+            "name": "LICENSE",
+            "size": 11358,
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          },
+          {
+            "name": "NOTICE",
+            "size": 254,
+            "sha256": "fcc0af523d95c3ebd8364c8dc8c615d477b687fc2a93f2b2449d761f9974a6dd"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "gemma-4-E4B-Q4_K_M",
+    "kind": "completion",
+    "format": "gguf",
+    "size": 5335289308,
+    "license": "Apache-2.0",
+    "license_url": "https://huggingface.co/Xylolabs/gemma-4-E2B-GGUF/blob/cd2cb8dfded7f36df362ace08049f4c595d5d50d/LICENSE",
+    "redistributable": true,
+    "notice": "Google gemma-4-E4B. GGUF conversion and Q4_K_M quantization by mradermacher. See LICENSE and README.md.",
+    "sources": [
+      {
+        "repo": "mradermacher/gemma-4-E4B-GGUF",
+        "revision": "acfe21759f5a05011e51df074e8c69734def8956",
+        "files": [
+          {
+            "name": "gemma-4-E4B.Q4_K_M.gguf",
+            "size": 5335273984,
+            "sha256": "17434a48d7b466313d2f7249500448074138856faecf1c03cd83ad13ca63aa52"
+          },
+          {
+            "name": "README.md",
+            "size": 3966,
+            "sha256": "d6c3cd04c4cf7ee65cd4fc6da15d4370cd6bee604465a048117f15f7c0bcf98a"
+          }
+        ]
+      },
+      {
+        "repo": "Xylolabs/gemma-4-E2B-GGUF",
+        "revision": "cd2cb8dfded7f36df362ace08049f4c595d5d50d",
+        "files": [
+          {
+            "name": "LICENSE",
+            "size": 11358,
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "words-gemma-4-E2B-Q4_K_M",
+    "kind": "words",
+    "format": "gguf",
+    "size": 3426654596,
+    "license": "Apache-2.0",
+    "license_url": "https://huggingface.co/Xylolabs/gemma-4-E2B-GGUF/blob/cd2cb8dfded7f36df362ace08049f4c595d5d50d/LICENSE",
+    "redistributable": true,
+    "notice": "Google gemma-4-E2B. Language-model-only conversion and Q4_K_M quantization by Xylolabs. See LICENSE, NOTICE and README.md.",
+    "sources": [
+      {
+        "repo": "Xylolabs/gemma-4-E2B-GGUF",
+        "revision": "cd2cb8dfded7f36df362ace08049f4c595d5d50d",
+        "files": [
+          {
+            "name": "gemma-4-E2B-Q4_K_M.gguf",
+            "size": 3426640128,
+            "sha256": "6b6c105d4ea4e126578b34d92a29b4d551f4ad5407bc43750f92463355c41a6a"
+          },
+          {
+            "name": "README.md",
+            "size": 2856,
+            "sha256": "a4f30db827472eaa30640e936855c68b8b1f1eabcd28274e5a54cb5f202a5ff5"
+          },
+          {
+            "name": "LICENSE",
+            "size": 11358,
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          },
+          {
+            "name": "NOTICE",
+            "size": 254,
+            "sha256": "fcc0af523d95c3ebd8364c8dc8c615d477b687fc2a93f2b2449d761f9974a6dd"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "dream-v0-base-7b-Q4_K_M",
+    "kind": "diffusion",
+    "format": "gguf",
+    "size": 4683088904,
+    "license": "Apache-2.0",
+    "license_url": "https://huggingface.co/Xylolabs/gemma-4-E2B-GGUF/blob/cd2cb8dfded7f36df362ace08049f4c595d5d50d/LICENSE",
+    "redistributable": true,
+    "notice": "Dream-org Dream-v0-Base-7B. GGUF conversion and Q4_K_M quantization by mradermacher. See LICENSE and README.md.",
+    "sources": [
+      {
+        "repo": "mradermacher/Dream-v0-Base-7B-GGUF",
+        "revision": "725c9d28205b37ec81e7ff7e208ba8a9e87f9eec",
+        "files": [
+          {
+            "name": "Dream-v0-Base-7B.Q4_K_M.gguf",
+            "size": 4683073952,
+            "sha256": "900edb50ef08928066ea10fa49df4db40ae7de0c4d2db6b26b2969f70facccc0"
+          },
+          {
+            "name": "README.md",
+            "size": 3594,
+            "sha256": "0c8963110aaaa8c2316f57fc95314da719b6962cdcb0abe1f51c78add7868914"
+          }
+        ]
+      },
+      {
+        "repo": "Xylolabs/gemma-4-E2B-GGUF",
+        "revision": "cd2cb8dfded7f36df362ace08049f4c595d5d50d",
+        "files": [
+          {
+            "name": "LICENSE",
+            "size": 11358,
+            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "lfm2.5-2.6b-base-Q4_K_M",
+    "kind": "completion",
+    "format": "gguf",
+    "size": 1674468360,
+    "license": "LFM Open License v1.0",
+    "license_url": "https://huggingface.co/LiquidAI/LFM2.5-2.6B-Base/blob/c57bdaed1ef166fe3095dda07f4a5e789ad5321e/LICENSE",
+    "redistributable": true,
+    "trial": true,
+    "notice": "LiquidAI LFM2.5-2.6B-Base. GGUF conversion and Q4_K_M quantization by mradermacher. The LFM license imposes conditions including a commercial revenue threshold. See LICENSE and README.md.",
+    "sources": [
+      {
+        "repo": "mradermacher/LFM2.5-2.6B-Base-GGUF",
+        "revision": "1eebf385d6a8f7dcd9b628db69a69f65b92d40e7",
+        "files": [
+          {
+            "name": "LFM2.5-2.6B-Base.Q4_K_M.gguf",
+            "size": 1674454080,
+            "sha256": "bff5a7302b24181e863cc9423821c1b0da641d086f775df0c01960a526799dfd"
+          },
+          {
+            "name": "README.md",
+            "size": 3706,
+            "sha256": "f6902289cba8d9f74c88ce00c2c6879b9ecab852a4d110c53353e786df5454e6"
+          }
+        ]
+      },
+      {
+        "repo": "LiquidAI/LFM2.5-2.6B-Base",
+        "revision": "c57bdaed1ef166fe3095dda07f4a5e789ad5321e",
+        "files": [
+          {
+            "name": "LICENSE",
+            "size": 10574,
+            "sha256": "4d28ca14dedc0b3d0fcc2b3339f0e79931faa33874f3d24f522183a8fc70068c"
           }
         ]
       }
