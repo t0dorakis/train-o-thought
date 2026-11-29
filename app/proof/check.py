@@ -257,7 +257,7 @@ assert not asked and 'diffuse-list' not in n and n['editor']['selection'] == [11
 # During the run the span is noise and the rewrites settle; the draft is untouched.
 with diffuse_fixture() as (url, requests):
     env = dict(os.environ, TOT_ENGINE_URL=url)
-    for name, at in [('dissolve', 1.28), ('crystal', 1.62), ('settled', 2.6)]:
+    for name, at in [('dissolve', 1.5), ('crystal', 2.25), ('settled', 3.5)]:
         draft, script, tree = (work / f'diffuse-{name}{ext}' for ext in ('.md', '.json', '.tree'))
         draft.write_text(story)
         script.write_text(json.dumps(dict(events=[select])))
@@ -279,30 +279,36 @@ with diffuse_fixture() as (url, requests):
             assert rows(nodes) == ALTERNATIVES and nodes['diffuse-alt-0']['color'] == '#e6e6e6ff', rows(nodes)
     asked = [body for path, body in requests if path == '/diffuse']
     assert asked[0] == {'before': 'Rain fell. ', 'span': span, 'after': ' Then night came.'}, asked
-settled = [select, key(2.3, 'Down')]
-n, _ = diffuse('pick', settled, 2.5, rendered=story.replace(span, ALTERNATIVES[1]))
+settled = [select, key(3.4, 'Down')]
+n, _ = diffuse('pick', settled, 3.6, rendered=story.replace(span, ALTERNATIVES[1]))
 assert n['diffuse-alt-1']['color'] == '#e6e6e6ff'
-diffuse('keep', settled + [key(2.6, 'Enter')], 2.8, story.replace(span, ALTERNATIVES[1]))
-diffuse('keep-undo', settled + [key(2.6, 'Enter'), key(2.8, 'z', cmd=True)], 3.)
+diffuse('keep', settled + [key(3.7, 'Enter')], 3.9, story.replace(span, ALTERNATIVES[1]))
+diffuse('keep-undo', settled + [key(3.7, 'Enter'), key(3.9, 'z', cmd=True)], 4.1)
 # Enter before the chosen rewrite is final changes nothing and inserts no newline.
-diffuse('early-enter', [select, key(1.25, 'Enter'), key(1.35, 'Escape')], 1.5)
+diffuse('early-enter', [select, key(1.5, 'Enter'), key(1.6, 'Escape')], 1.75)
 # Esc puts the original back, keeps the selection and does not start again.
-n, asked = diffuse('escape', [select, key(1.8, 'Escape')], 3.)
+n, asked = diffuse('escape', [select, key(2., 'Escape')], 3.2)
 assert 'diffuse-list' not in n and n['editor']['selection'] == [11, 40] and len(asked) == 1
 # Typing leaves the mode and replaces the selection as always.
-n, _ = diffuse('type', [select, typed(1.8, 'x')], 2.1, story.replace(span, 'x'))
+n, _ = diffuse('type', [select, typed(2., 'x')], 2.3, story.replace(span, 'x'))
 assert 'diffuse-list' not in n
 # Shift+arrows still extend the selection; the mode leaves and waits for a new pause.
-n, _ = diffuse('shift', [select, key(1.8, 'Right', shift=True)], 2.)
+n, _ = diffuse('shift', [select, key(2., 'Right', shift=True)], 2.2)
 assert 'diffuse-list' not in n and n['editor']['selection'] in ([11, 41], [41, 11]), n['editor']
 # Two words are a word-level edit, not a rewrite: no request.
 n, asked = diffuse('short', [dict(select, dx=72)], 1.6)
 assert not asked and 'diffuse-list' not in n
 # A backend without intermediate states still crystallizes (synthetic reveal) and keeps.
-diffuse('text-only', settled + [key(2.6, 'Enter')], 2.8, story.replace(span, ALTERNATIVES[1]), mode='text')
-# Weights missing: nothing appears and the selection stays.
-n, asked = diffuse('unavailable', [select], 1.8, mode='off')
-assert len(asked) == 1 and 'diffuse-list' not in n and n['editor']['selection'] == [11, 40]
+diffuse('text-only', settled + [key(3.7, 'Enter')], 3.9, story.replace(span, ALTERNATIVES[1]), mode='text')
+# Weights missing: nothing appears at any moment (no dissolve frame) and the selection stays.
+for at in (1.21, 1.25, 1.4, 1.8):
+    n, asked = diffuse(f'unavailable-{at}', [select], at, mode='off')
+    assert 'diffuse-list' not in n and n['editor']['selection'] == [11, 40], at
+assert len(asked) == 1
+# Opening the white view mid-run drops the mode; the draft comes back unchanged.
+n, _ = diffuse('white-view', [select, dict(t=1.8, type='click', key='context-dot'),
+                              dict(t=2.1, type='click', key='context-dot')], 2.6)
+assert 'diffuse-list' not in n
 print('Diffusion checks passed (pause, dissolve, real states, pick, keep, undo, Esc, typing, unavailable)')
 
 # An explicit script mark waits for the real Harper check, independent of CPU timing.

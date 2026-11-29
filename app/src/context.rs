@@ -389,6 +389,7 @@ impl State {
             self.finish_word_press(Outcome::Deviated);
             self.clear(Outcome::Superseded, Some(tx.clock()));
             self.close_words();
+            self.leave_diffuse();
             self.inspector.restore_graph_scroll = self.editing_context();
             if self.editing_context() {
                 self.finish_context_edit();
@@ -422,6 +423,7 @@ impl State {
     }
 
     fn reset_editor(&mut self) {
+        self.leave_diffuse();
         self.last_len = self.edit.text.len();
         self.selection = (self.edit.anchor, self.edit.focus);
         self.spans = markdown::spans(&self.edit.text);

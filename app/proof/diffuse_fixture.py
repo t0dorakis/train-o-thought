@@ -36,7 +36,7 @@ def states(text):
 
 
 @contextmanager
-def diffuse_fixture(mode='states', delay=.06):
+def diffuse_fixture(mode='states', delay=.06, hold=.4):
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -72,8 +72,15 @@ def diffuse_fixture(mode='states', delay=.06):
                 lines.append({'alt': i, 'text': text, 'keep': True})
             lines.append({'done': True, 'model': 'fixture', 'ms': 1})
             try:
+                seen = set()
                 for line in lines:
+                    # Holds before the first and the second rewrite give the replay
+                    # wide, stable windows to sample the dissolve and the crystal.
                     time.sleep(delay)
+                    alt = line.get('alt')
+                    if alt in (0, 1) and alt not in seen:
+                        seen.add(alt)
+                        time.sleep(hold + .1 * alt)
                     self.wfile.write((json.dumps(line) + '\n').encode())
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):

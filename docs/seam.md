@@ -26,12 +26,12 @@ The app talks to the engine only over HTTP on loopback: `http://127.0.0.1:8765`,
 
 ## Rewrite (diffusion)
 
-- `POST /diffuse` with `{"before": "<text before the span>", "span": "<selected text>", "after": "<text after it>"}` rewrites the span so it fits both sides. The span holds 1 to 600 characters; anything else returns 400. The engine keeps a window around the span (the last 3,000 characters before and the first 1,500 after, then 192 tokens before and 96 after in the worker).
+- `POST /diffuse` with `{"before": "<text before the span>", "span": "<selected text>", "after": "<text after it>"}` rewrites the span so it fits both sides. The span holds 1 to 300 characters; anything else returns 400. A span over 64 tokens ends the stream with the error frame. The engine keeps a window around the span (the last 3,000 characters before and the first 1,500 after, then 192 tokens before and 96 after in the worker).
 - Success is 200 with `Content-Type: application/x-ndjson`, one JSON object per line, in this order:
   - `{"alts": 3, "tokens": 12, "steps": 12}` once: how many alternatives follow, the span length in tokens and the number of denoising steps (one per token, at most 16).
   - `{"alt": 0, "step": 1, "state": [" When", 3, " fell", 2]}` per step: the alternative's current state. Strings are settled text; integers count tokens that are still noise. States cover the span without its leading and trailing whitespace. These lines are optional: a backend without intermediate states sends none, and the app reveals the final text itself.
   - `{"alt": 0, "text": "<replacement>", "keep": true}` per alternative: the exact text that replaces `span`, including its leading and trailing whitespace. `keep` is false for a repeat of an earlier alternative or of the original; the app drops it.
   - `{"done": true, "model": "dream-v0-base-7b-4bit", "ms": 980}` last. A cancelled run ends with `{"done": true, "cancelled": true}` and a failed one with `{"done": true, "error": "diffusion failed"}`.
-- `{"available": false, "error": "..."}` with 503 means no diffusion model is installed or configured, the worker failed to start, or another rewrite held the worker for more than 5 s. The app then shows nothing.
+- `{"available": false, "error": "..."}` with 503 means no diffusion model is installed or configured, or another rewrite held the worker for more than 5 s. The response headers come back before the worker loads, so the app can start its dissolve at once; a worker that fails to start ends the stream with the error frame. In every such case the app shows nothing more.
 - Closing the connection cancels the run between two steps. The app closes it when the writer leaves the mode.
 - The contract is backend-neutral: alternatives plus optional states. Only the Dream worker exists today; it is English-first.

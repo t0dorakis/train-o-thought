@@ -12,7 +12,7 @@ use std::{
 
 const PAUSE: f64 = 0.7;
 const MIN_WORDS: usize = 3;
-const MAX_CHARS: usize = 600;
+const MAX_CHARS: usize = 300;
 const NOISE: [char; 8] = ['░', '▒', '▓', '█', '▒', '░', '▓', '▒'];
 const FPS: f64 = 12.;
 // A backend that sends no states gets a calm synthetic reveal of its text.
@@ -54,6 +54,8 @@ struct Run {
     started: std::time::Instant,
     first_state: bool,
     first_final: bool,
+    // The engine accepted the request: only then does the span dissolve.
+    open: bool,
     done: bool,
 }
 
@@ -185,11 +187,16 @@ impl Run {
         let mut dirty = false;
         for f in frames {
             dirty = true;
-            if f.get("available") == Some(&Value::Bool(false)) || f.get("error").is_some() {
-                self.done = true;
-                if self.alts.iter().all(|a| !a.ready()) {
-                    self.alts.clear();
-                }
+            if f.get("open") == Some(&Value::Bool(true)) {
+                self.open = true;
+                continue;
+            }
+            if f.get("available") == Some(&Value::Bool(false))
+                || f.get("error").is_some()
+                || f.get("end").is_some()
+                || f.get("cancelled").is_some()
+            {
+                self.finish();
                 continue;
             }
             if let Some(n) = f.get("alts").and_then(Value::as_u64) {
@@ -198,8 +205,8 @@ impl Run {
                 continue;
             }
             if f.get("done").is_some() {
-                self.done = true;
                 timing("done", self);
+                self.finish();
                 continue;
             }
             let Some(alt) = f
@@ -239,6 +246,30 @@ impl Run {
         dirty
     }
 
+    /// The run is over: drop rows that never got a text or were rejected.
+    fn finish(&mut self) {
+        if self.done {
+            return;
+        }
+        self.done = true;
+        let selected = self.selected;
+        let mut kept = 0;
+        let mut index = 0;
+        let mut next = 0;
+        self.alts.retain(|a| {
+            let keep = a.ready();
+            if keep {
+                if index == selected {
+                    next = kept;
+                }
+                kept += 1;
+            }
+            index += 1;
+            keep
+        });
+        self.selected = next.min(self.alts.len().saturating_sub(1));
+    }
+
     fn visible(&self) -> Vec<usize> {
         (0..self.alts.len())
             .filter(|&i| !self.alts[i].hidden())
@@ -270,7 +301,7 @@ impl State {
     }
 
     pub fn diffusing(&self) -> bool {
-        self.diffuse.run.is_some()
+        self.diffuse.run.as_ref().is_some_and(|r| r.open)
     }
 
     fn qualifies(&self, a: usize, b: usize) -> bool {
@@ -329,7 +360,7 @@ impl State {
         let body = json!({"before": &t[..range.0], "span": original, "after": &t[range.1..]});
         let (sink, stop, waker) = (inbox.clone(), cancel.clone(), self.diffuse.waker.clone());
         std::thread::spawn(move || {
-            engine.diffuse(body, |frame| {
+            let push = |frame: Value| {
                 if stop.load(Ordering::Relaxed) {
                     return false;
                 }
@@ -338,7 +369,10 @@ impl State {
                     w();
                 }
                 true
-            });
+            };
+            engine.diffuse(body, push);
+            // A stream that breaks before its done frame still ends the run.
+            push(json!({"end": true}));
         });
         let run = Run {
             range: range.0..range.1,
@@ -353,6 +387,7 @@ impl State {
             started: std::time::Instant::now(),
             first_state: false,
             first_final: false,
+            open: false,
             done: false,
         };
         timing("start", &run);
@@ -414,7 +449,16 @@ impl State {
     /// it and then does what it always does (Shift+arrows extend the selection).
     pub fn diffuse_key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         let plain = !k.mods.shift && !k.mods.cmd && !k.mods.alt && !k.mods.ctrl;
-        if self.diffuse.run.is_none() {
+        if !self.diffusing() {
+            if self.diffuse.run.is_some() {
+                // Requested but not yet visible: any key leaves quietly.
+                let run = self.diffuse.run.take().unwrap();
+                if k.key == Key::Escape && plain {
+                    self.diffuse.dismissed = Some((run.range.start, run.range.end));
+                    return true;
+                }
+                return false;
+            }
             if k.key == Key::Escape
                 && plain
                 && let Some((_, range)) = self.diffuse.due.take()
@@ -454,7 +498,7 @@ impl State {
 
     /// The draft with the selected alternative in place of the span.
     pub fn diffuse_preview(&self) -> Option<TextEdit> {
-        let run = self.diffuse.run.as_ref()?;
+        let run = self.diffuse.run.as_ref().filter(|r| r.open)?;
         let (shown, _) = if run.alts.is_empty() {
             run_dissolve(run, self.diffuse.now)
         } else {
@@ -468,7 +512,7 @@ impl State {
     }
 
     pub fn diffuse_field(&self, mut field: El) -> El {
-        let Some(run) = &self.diffuse.run else {
+        let Some(run) = self.diffuse.run.as_ref().filter(|r| r.open) else {
             return field;
         };
         let (shown, noisy) = if run.alts.is_empty() {
@@ -499,7 +543,7 @@ impl State {
 
     /// The alternatives, quiet and small, directly below the span's last line.
     pub fn diffuse_overlay(&self, root: El, cx: &mut Cx<State>, left: f32, width: f32) -> El {
-        let Some(run) = &self.diffuse.run else {
+        let Some(run) = self.diffuse.run.as_ref().filter(|r| r.open) else {
             return root;
         };
         let Some([_, y, _, h]) = cx.window_layout("diffuse-end") else {

@@ -981,3 +981,19 @@ async fn a_bad_frame_retires_the_worker_and_idle_reaps_it() {
         3
     );
 }
+
+#[tokio::test]
+async fn a_worker_that_cannot_start_ends_the_stream_with_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    let mut config = config(9, home.path());
+    config.diffuse = Some(DiffuseConfig::new(
+        "/bin/sh".into(),
+        home.path().join("missing-worker.sh"),
+        home.path().into(),
+        std::time::Duration::from_secs(60),
+    ));
+    let engine = engine_with(config).await;
+    let (status, lines) = diffuse_lines(engine.port, "a b c").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lines, [json!({"done":true,"error":"diffusion failed"})]);
+}

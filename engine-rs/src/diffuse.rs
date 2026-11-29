@@ -36,7 +36,7 @@ use tokio::{
 const MODEL: &str = "dream-v0-base-7b-4bit";
 const BEFORE_CHARS: usize = 3000;
 const AFTER_CHARS: usize = 1500;
-const MAX_SPAN_CHARS: usize = 600;
+const MAX_SPAN_CHARS: usize = 300;
 const MAX_FRAME: usize = 256 * 1024;
 const STARTUP: Duration = Duration::from_secs(90);
 const FRAME: Duration = Duration::from_secs(30);
@@ -86,7 +86,7 @@ impl DiffuseConfig {
 }
 
 pub(crate) struct DiffuseWorker {
-    config: DiffuseConfig,
+    config: Arc<DiffuseConfig>,
     child: Arc<Mutex<Option<Connection>>>,
     uses: Arc<AtomicU64>,
 }
@@ -94,7 +94,7 @@ pub(crate) struct DiffuseWorker {
 impl DiffuseWorker {
     pub(crate) fn new(config: DiffuseConfig) -> Self {
         Self {
-            config,
+            config: Arc::new(config),
             child: Arc::default(),
             uses: Arc::default(),
         }
@@ -106,47 +106,51 @@ impl DiffuseWorker {
         }
     }
 
-    /// Waits briefly for the worker, starting it on first use. On success the
-    /// request has been written and the returned guard owns the connection.
-    async fn begin(
-        &self,
+    /// Starts the worker on first use and writes the request. Errors become the
+    /// stream's last frame: the response headers have already gone out.
+    async fn send(
+        slot: &mut OwnedMutexGuard<Option<Connection>>,
+        config: &DiffuseConfig,
         request: &[u8],
-    ) -> Result<OwnedMutexGuard<Option<Connection>>, &'static str> {
-        let mut slot = timeout(QUEUE, Arc::clone(&self.child).lock_owned())
-            .await
-            .map_err(|_| "busy")?;
+    ) -> bool {
         if slot.is_none() {
-            match timeout(STARTUP, Connection::start(&self.config)).await {
-                Ok(Ok(conn)) => *slot = Some(conn),
+            match timeout(STARTUP, Connection::start(config)).await {
+                Ok(Ok(conn)) => **slot = Some(conn),
                 Ok(Err(err)) => {
                     eprintln!("diffusion worker startup failed: {err}");
-                    return Err("diffusion not available");
+                    return false;
                 }
                 Err(_) => {
                     eprintln!("diffusion worker startup timed out");
-                    return Err("diffusion not available");
+                    return false;
                 }
             }
         }
         let conn = slot.as_mut().unwrap();
-        if conn.stdin.write_all(request).await.is_err() {
-            eprintln!("diffusion worker retired: broken pipe");
-            if let Some(mut conn) = slot.take() {
-                let _ = conn.child.kill().await;
-            }
-            return Err("diffusion not available");
+        if conn.stdin.write_all(request).await.is_ok() {
+            return true;
         }
-        Ok(slot)
+        eprintln!("diffusion worker retired: broken pipe");
+        if let Some(mut conn) = slot.take() {
+            let _ = conn.child.kill().await;
+        }
+        false
     }
 
     /// Forwards frames until the worker's done frame. A closed client turns into a
     /// cancel line; the run is still drained so the worker stays in step.
     async fn relay(
         mut slot: OwnedMutexGuard<Option<Connection>>,
+        config: Arc<DiffuseConfig>,
+        request: Vec<u8>,
         out: mpsc::Sender<Vec<u8>>,
         uses: Arc<AtomicU64>,
-        idle: Duration,
     ) {
+        if !Self::send(&mut slot, &config, &request).await {
+            let _ = out.send(error_line()).await;
+            return;
+        }
+        let idle = config.idle;
         let mut cancelled = false;
         let finished = loop {
             let conn = slot.as_mut().unwrap();
@@ -327,16 +331,16 @@ pub(crate) async fn diffuse(
     });
     let mut line = serde_json::to_vec(&request).unwrap_or_default();
     line.push(b'\n');
-    let slot = match worker.begin(&line).await {
-        Ok(slot) => slot,
-        Err(error) => return unavailable(StatusCode::SERVICE_UNAVAILABLE, error),
+    let Ok(slot) = timeout(QUEUE, Arc::clone(&worker.child).lock_owned()).await else {
+        return unavailable(StatusCode::SERVICE_UNAVAILABLE, "busy");
     };
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(DiffuseWorker::relay(
         slot,
+        Arc::clone(&worker.config),
+        line,
         tx,
         Arc::clone(&worker.uses),
-        worker.config.idle,
     ));
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|line| (Ok::<_, Infallible>(line), rx))

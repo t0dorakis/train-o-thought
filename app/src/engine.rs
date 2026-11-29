@@ -110,6 +110,9 @@ impl Engine {
             each(json!({"available": false}));
             return;
         };
+        if !each(json!({"open": true})) {
+            return;
+        }
         let reader = res
             .into_body()
             .into_with_config()
