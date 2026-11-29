@@ -1,0 +1,19 @@
+# Live UI loop: run `bacon` in app/ (install once: cargo install --locked bacon).
+# Each save in src/, Cargo.* or ../design/fonts closes the window, rebuilds in about two seconds
+# and reopens it on the draft in proof/work/dev/. Set TOT_ENGINE_URL for a private engine.
+default_job = "dev"
+
+[jobs.dev]
+command = [
+    "cargo", "run", "--locked", "--target-dir", "target/dev-loop",
+    "--config", 'profile.dev.package."*".opt-level=3',
+    "--config", "profile.dev.debug=0",
+    "--config", "profile.dev.opt-level=1",
+    "--", "proof/work/dev/draft.md",
+]
+need_stdout = true
+background = false
+allow_warnings = true
+on_change_strategy = "kill_then_restart"
+kill = ["kill", "-s", "TERM"]
+watch = ["Cargo.lock", "../design/fonts"]

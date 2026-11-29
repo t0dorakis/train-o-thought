@@ -17,6 +17,8 @@ engine/run.sh                                    # Rust engine and its MLX worke
 app/target/release/train-o-thought notes.md
 ```
 
+While you work on the UI, run `bacon` in `app/` (install it once with `cargo install --locked bacon`). Each save in `app/src` rebuilds the app and reopens its window within a few seconds.
+
 Ctrl+C in the engine terminal shuts down its workers. Your texts are the `.md` and `.txt` files in `~/Documents/Train of Thought/samples/`. Add them there, create them with `+ text` in the white view, or import a longer document. A text you add from outside starts switched off; switch it on in the white view.
 
 ```sh
