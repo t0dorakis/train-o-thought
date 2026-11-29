@@ -9,6 +9,8 @@ source-count: 36
 
 # Fast decision models next to Gemma 4 E2B
 
+> Status 2026-11-29: of the build order, `events.jsonl` now records display, feedback with outcome and visible time, and log-probability confidence fields. The richer context features of step 1 and steps 3 to 5 are open. The page describes the Python-era engine: `engine/serve.py`, `engine/bench.py`, the Inkling slow tier and the two local pages cited as [34] are gone; `engine-rs/` and `tot-engine bench` replaced them.
+
 ## Executive Summary
 
 The owner asked whether Gemma 4 E2B can be paired with a "really, really super fast local decision model". The evidence says yes, but the first build should be a gate, not a second model. Copilot, Cursor, JetBrains and a VS Code study all decide whether to show a suggestion with a small model: logistic regression, gradient-boosted trees, or a policy trained into the main model [7][8][10][11]. These gates cost under 1 ms on a CPU [9] and raised acceptance by 28% to 48% while hiding 13% to 35% of suggestions [7][10][11]. Gemma's own token log-probabilities, which the installed mlx_lm.server can return in the same request, are the cheapest input [6].

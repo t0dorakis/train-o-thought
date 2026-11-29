@@ -1,51 +1,41 @@
 # Train of Thought: Architecture
 
-Status: Rust engine with managed MLX workers; the editor uses the same loopback API.
-
 ## Shape
 
 ```
-+-----------------------------+   POST /suggest    +------------------------------+
-| app/  (Rust, Rune)          | -----------------> | engine-rs/  (Rust)  :8765    |
-| black editor, ghost text,   | <----------------- | prompt shape, trimming, log |
-| Tab accepts suggestions     |   POST /feedback   +------------------------------+
-+-----------------------------+                            |
-                                                    /              \
-                                      mlx_lm.server [::1]:8765    words_worker.py
-                                         base completion         word tools
++-----------------------------+   docs/seam.md    +------------------------------+
+| app/  (Rust, Rune)          | ----------------> | engine-rs/  (Rust)           |
+| editor, ghost text, white   | <---------------- | 127.0.0.1:8765               |
+| view, grammar, sound        |   HTTP, loopback  | prompt, shaping, event log   |
++-----------------------------+                   +------------------------------+
+                                                      |                    |
+                                          engine/fast_worker      engine/words_worker.py
+                                          mlx_lm.server on [::1]  JSON Lines, on demand
+                                          completion              alternatives, surprise
 ```
-
-The contract between app and engine lives in AGENTS.md under "The seam".
 
 ## Parts
 
-**Editor app (`app/`).** Native Mac app in Rust on [Rune](https://github.com/anomalyco/rune), pinned to one `dev` revision. It edits one Markdown file, autosaves it, and draws the suggestion as grey text at the caret. It never builds prompts and never knows model names. DESIGN.md defines its look.
+**Editor (`app/`).** Native Mac app in Rust on [Rune](https://github.com/anomalyco/rune), pinned to one `dev` revision. It edits one Markdown file, autosaves it, and draws the suggestion as grey text at the caret. The white view edits the texts, the prompt and all settings. Grammar marks (Harper) and key sounds (CPAL) run inside the app. It never builds prompts and never interprets model ids. [DESIGN.md](DESIGN.md) specifies its behaviour.
 
-**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns prompt policy, model and sample selection, response shaping and JSONL event logging. MLX stays in separate Python workers. The launcher manages the base server over IPv6 loopback and starts the words child on demand over JSON Lines. It reaps owned children on shutdown; an explicit external base URL is borrowed, never restarted or stopped by Rust.
+**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns the prompt, model and text selection, response shaping and the JSONL event log. It spawns the completion worker on IPv6 loopback and the words worker on first use, and reaps both on shutdown. A completion server named by an explicit URL is borrowed: never restarted or stopped.
 
-**Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model simply continues text, which is what tab completion needs. The server's prefix cache means a new keystroke only costs the new tokens.
+**Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model continues text, which is what Tab completion needs. The server's prefix cache means a keystroke costs only the new tokens. One completion model is resident at a time; the white view switches between the installed ones.
 
-**Style.** No training. The engine renders `prompt.md` with the enabled samples and the draft. Each sample contributes its chosen share, cut at a word boundary. The editor calls `/rescan` after saving a sample or the prompt. Word alternatives and surprise use a separate Gemma worker and do not use voice samples.
+**Voice.** No training. The engine renders `prompt.md` with the enabled texts and the draft; each text contributes its chosen share. Word alternatives and surprise use a separate Gemma worker and no voice texts.
 
-## Measured on this Mac (M4 Max, 36 GB)
+## Measured
 
-See `docs/benchmarks/2026-11-27-models.md`. Summary on a test text with 20 cuts:
-
-| Model | Latency p50 | First word match |
-|---|---|---|
-| Gemma 4 E2B base, 4-bit | 113 ms | 55% |
-| Gemma 4 E4B base, 4-bit | 180 ms | 25% |
-| Inkling 2 Mini, 4-bit | 2.3 s | 65% |
-
-The test text is short and not the writer's own, so treat the match rates as rough. These are historical Python-era measurements. To measure the current pipeline, use `engine-rs/target/release/tot-engine bench <your texts>` against the running engine; see the [benchmark instructions](engine-rs/README.md#tools) for comparing tiers and models.
+One Python-era run (2026-11-27, M4 Max 36 GB, 20 cuts of one test text, warm cache): Gemma 4 E2B base 113 ms p50 and 55% first-word match; E4B base 180 ms and 25%; Inkling 2 Mini 2.3 s and 65%. The slow second tier that used Inkling was removed in #18. Measure the current pipeline with `tot-engine bench` ([engine-rs/README.md](engine-rs/README.md#tools)).
 
 ## Decisions
 
-- **MLX over llama.cpp.** MLX is where Apple-silicon work happens in 2026, and `mlx_lm.server` has the prefix cache the fast tier needs. llama.cpp stays installed as a comparison point. Research: `docs/research/2026-11-27-local-inference-runtimes-apple-silicon.md`.
-- **Engine as a sidecar, not embedded in the app.** Models change weekly; the Rust app should not. The sidecar also lets the bench reuse the exact production prompt shape.
+- **MLX over llama.cpp.** Apple-silicon work lands in MLX first, and `mlx_lm.server` has the token-level prefix cache Tab completion needs.
+- **Engine as a sidecar.** Models change weekly; the app should not. The sidecar also lets the bench use the exact production prompt.
+- **Python only as model workers.** llama.cpp from Rust was slower than MLX (148 vs 125 ms p50, #22), and PMetal cannot load Gemma 4 E2B yet (#31). [experiments/pmetal/README.md](experiments/pmetal/README.md) lists what must hold before the workers can go.
 - **The five-month rule** applies to the app framework and the models. Runtimes are judged by release cadence instead.
 
 ## Open questions
 
-- Gemma 4 E4B scored worse than E2B on the test text, with very short answers. This may be a prompt-shape issue rather than the model.
-- Retrieval of similar passages from the writer's archive, instead of a fixed sample block.
+- Show fewer, better suggestions: gate on the model's own token log-probabilities, which the event log already records as confidence fields. Evidence and build order: [docs/research/2026-11-27-fast-decision-models.md](docs/research/2026-11-27-fast-decision-models.md).
+- Retrieve similar passages from the writer's archive instead of fixed texts.

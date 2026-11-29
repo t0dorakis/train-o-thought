@@ -1,10 +1,8 @@
 # Train of Thought
 
-Train of Thought is a personal writing app for the Mac. It suggests the next words as you type, in your own style. A local model makes every suggestion. Your text never leaves your Mac.
+A personal writing app for the Mac. It suggests the next words as you type, in your own style. A local model makes every suggestion, and your text never leaves your Mac.
 
-Status: first working version.
-
-Pause while writing to see a grey inline completion. Press Tab to accept it or Esc to dismiss it. Click a word for thesaurus choices, use Cmd+P for the surprise view, or use Cmd+G to toggle grammar checking. Cmd+I or the dot opens the white context graph, where you can edit samples and the prompt, choose the completion model, and change settings.
+Pause while writing to see a grey inline completion. Tab accepts it and Esc dismisses it. Click a word for other word choices. Cmd+P shows how expected each word was, and Cmd+G toggles grammar marks. Cmd+I or the dot opens the white view: switch your texts on and off, edit them and the prompt, choose the model, and set temperature, length and sound.
 
 ## Run it
 
@@ -14,26 +12,23 @@ On Apple silicon, install the pinned Rust toolchain and `uv`. Put local MLX Gemm
 (cd engine && uv sync --locked)
 (cd engine-rs && cargo build --release --locked)
 (cd app && cargo build --release --locked)
-engine/run.sh                                    # Rust + managed MLX workers on loopback
+engine/run.sh                                    # Rust engine and its MLX workers on loopback
 # In another terminal:
 app/target/release/train-o-thought notes.md
 ```
 
-The editor connects to `127.0.0.1:8765`. Ctrl+C in the engine terminal shuts down its workers. Put a few `.md` or `.txt` files in `~/Documents/Train of Thought/samples/` or import a longer document:
+Ctrl+C in the engine terminal shuts down its workers. Your texts are the `.md` and `.txt` files in `~/Documents/Train of Thought/samples/`. Add them there, create them with `+ text` in the white view, or import a longer document. A text you add from outside starts switched off; switch it on in the white view.
 
 ```sh
 engine-rs/target/release/tot-engine voice essay.md --name essays
 ```
 
-See [the engine guide](engine-rs/README.md) for configuration, stats and benchmarking.
-
 ## Read next
 
 - [PRODUCT.md](PRODUCT.md): who it is for and what it must do.
 - [VISION.md](VISION.md): where it is heading.
-- [DESIGN.md](DESIGN.md): how it looks.
-- [ARCHITECTURE.md](ARCHITECTURE.md): how it works and what we measured.
+- [DESIGN.md](DESIGN.md): how it looks, behaves and sounds.
+- [ARCHITECTURE.md](ARCHITECTURE.md): how the parts fit.
+- [engine-rs/README.md](engine-rs/README.md): engine configuration, stats and benchmarking.
 
-## Name
-
-The app is called Train of Thought. The repo and binary use the short form `train-o-thought`. Early research pages still use the old working name, Handschrift.
+The repo and binary use the short name `train-o-thought`.

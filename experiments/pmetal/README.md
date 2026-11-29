@@ -26,7 +26,7 @@ python3 experiments/pmetal/replay.py \
   --voice-file "$HOME/Documents/Train of Thought/samples/thesis/thesis.md"
 ```
 
-Use `--voice-file` when the lead has no active voice, rather than switching it; omit the flag to use `/context` for the current voice and verify the assembled prompt. The driver imports #22's model-slot lock, MLX client, settings and percentile calculation and uses the same 20 growing ferry cuts. It explicitly uses #22's newline stop even if the lead's saved settings differ. Each cut gets an immediate exact repeat. Only the first model-matched run is eligible for the agreement counts. The driver runs only one trial server at a time on `127.0.0.1:8860` and stops the child before releasing the lock. Results include raw text and must stay out of Git. The baseline includes HTTP and was taken without the trial server loaded. Server startup is process-to-health, not disk-cache cold; first request and `ps` RSS are separate.
+Use `--voice-file` when the lead has no active voice, rather than switching it; omit the flag to use `/context` for the current voice and verify the assembled prompt. The driver takes the shared model-slot lock and uses the 20 growing ferry cuts of the #22 trial, with a newline stop even if the lead's saved settings differ. Each cut gets an immediate exact repeat. Only the first model-matched run is eligible for the agreement counts. The driver runs only one trial server at a time on `127.0.0.1:8860` and stops the child before releasing the lock. Results include raw text and must stay out of Git. The baseline includes HTTP and was taken without the trial server loaded. Server startup is process-to-health, not disk-cache cold; first request and `ps` RSS are separate.
 
 ## Word tools and next decision
 
@@ -37,10 +37,4 @@ Use `--voice-file` when the lead has no active voice, rather than switching it; 
 
 ## Gates
 
-```sh
-cd experiments/pmetal
-cargo fmt --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-cargo deny --config ../../deny.toml --locked check
-```
+`scripts/check experiments` from the repository root.

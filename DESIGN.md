@@ -1,7 +1,5 @@
 # Train of Thought: Design
 
-Status: draft v1.
-
 ## Idea
 
 A black box for writing. It feels like a terminal, made for prose. Swiss design guides every choice: one typeface, a strict grid, flush-left text, and nothing that is not the writing itself.
@@ -54,7 +52,7 @@ The writing window shows your text, a suggestion and one silent dot. It shows no
 
 See [the approved instrument and superseded map sketches](design/sketches/).
 
-Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot turns black. The draft and its selection stay intact; the inline ghost disappears. No front-matter mirror.
+Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot turns black. The draft and its selection stay intact; the inline ghost disappears.
 
 - Geist Mono 12/20, white ground, black and grey only. The top bar shows the total token count and the shares for voice and draft; separators and special tokens account for the remaining space. When the voice outweighs the draft, say so with a quiet underlined note. A dash means the tokenizer count is unavailable.
 - Each text is one node: name, on/off dot, share line, token count and `open`. Drag the line to keep 5–100% of the text. The wires carry the texts into `prompt.md`, then into the model and its live ghost preview. Line weight follows share; an off wire is dashed grey. The wide layout reads left to right; narrow windows stack the nodes in one scrollable column. Drag node titles to arrange them; the app saves the offsets.
@@ -63,22 +61,20 @@ Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot t
 
 ## App icon
 
-The owner's pen sketch is the mark: a loose black line doubles back through uneven loops and trails off below. The grey paper was removed and Potrace smoothed the scan noise without redrawing the line. The trace sits centered on a white rounded square, inset 100 px on a transparent 1024 px canvas. The mark stays inside the 824 px macOS icon field with clear space on all sides.
-
-`design/icon.svg` is the source. Run `design/render-icon.sh` on macOS with ImageMagick to rebuild `design/AppIcon.icns` at all five Apple icon sizes (16, 32, 128, 256 and 512 pt at 1× and 2×). Run `scripts/bundle-app.sh` to build `dist/Train of Thought.app` with the checked-in icon. The bundle is for local use and does not include the suggestion engine.
+The owner's pen sketch, traced, centered on a white rounded square inside the 824 px macOS icon field. `design/icon.svg` is the source. `design/render-icon.sh` (macOS, ImageMagick) rebuilds `design/AppIcon.icns`. `scripts/bundle-app.sh` builds `dist/Train of Thought.app` for local use, without the engine.
 
 ## Word choice
 
 - **Hover:** a word under the pointer gets a 1 px Ghost underline, 3 px below the baseline, exactly as wide as the word. No glow, no colour, no animation.
 - **Click a word:** a column of choices opens directly below the word, left-aligned with it. It has a black ground, so text underneath does not show through, and no border. It closes when you press Esc, click outside it, or type.
-- **Each choice** is set in body type (Geist Mono 17/28). Its probability sits at its top right as a small index in Geist Mono 9 px, Ghost grey, like a footnote mark: `waiting¹⁶%`. Use whole percent from 1% up and one decimal below (`.4%`). This small number is the brutalist detail. It is data, not decoration.
+- **Each choice** is set in body type (Geist Mono 17/28). Its probability sits at its top right as a small index in Geist Mono 9 px, Ghost grey, like a footnote mark: `waiting¹⁶%`. Use whole percent from 1% up and one decimal below (`.4%`). It is data, not decoration.
 - **Order:** the original word first (with an index if the engine returned a probability), then the alternatives from most to least likely.
 - **Selected choice** in Ink, others in Ghost. Up and Down move the selection, and the word in the text changes live so you read it in its sentence. Enter or a click keeps it as one undo step. Esc puts the original back.
 - **While waiting** for the first list (about 0.2 to 0.4 s), the underline stays and nothing else is drawn.
 
 ## Surprise view
 
-Cmd+P shows how expected each word was. Every word gets its probability as the same 9 px Ghost index at its top right. Words above 20% probability, the predictable ones, turn Ghost grey. Everything else stays Ink. The view refreshes about 0.6 s after typing stops. Cmd+P again hides it.
+Cmd+P shows how expected each word was. Every word gets its probability as the same 9 px Ghost index at its top right. Words above 20% probability, the predictable ones, turn Ghost grey. Everything else stays Ink. The view refreshes about 0.6 s after typing stops. A 12 px Ghost caption at the bottom edge explains the numbers; it sits on a black band and hides while a word menu is open. Cmd+P again hides the view.
 
 ## Grammar
 
@@ -100,7 +96,9 @@ Typing has a quiet, dry click with a short pitched tail, synthesized locally wit
 
 Sound defaults to on and remembers the last setting. Use `sound off on` in the white view to mute or restore it; muting cuts the startup cue too, and restoring sound does not replay it. There is no icon or indicator on the writing surface. The output follows the system volume. The editor never waits for audio and stays usable without an output device.
 
-**Implementation decision:** CPAL opens one Core Audio stream off the UI thread. A bounded single-producer/single-consumer queue feeds the mixer without blocking either thread. Keep the device's buffer settings; key-to-buffer latency depends on the output device. Tab and startup use filtered noise and detuned pulses at a reduced sample rate, held at the output rate, with a 4-bit quantized prediction residual for grit. They use no samples or console codec. Tab (Ratchet, 11.025 kHz) and startup (Motor, 22.05 kHz) select their families independently through `TAB_FAMILY` and `STARTUP_FAMILY` in `app/src/sound.rs`. `train-o-thought --render-sound typing.txt out.wav` renders the same startup, then the typing and accepts at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace. A literal Tab takes the rest of its line (or file) as the accepted text; that text and its terminating LF are not played as keystrokes.
+**Implementation decision:** CPAL opens one Core Audio stream off the UI thread, fed through a bounded single-producer/single-consumer queue so neither thread blocks. Keep the device's buffer settings. Tab (Ratchet, 11.025 kHz) and startup (Motor, 22.05 kHz) use filtered noise and detuned pulses at a reduced sample rate with a 4-bit quantized prediction residual for grit; `TAB_FAMILY` and `STARTUP_FAMILY` in `app/src/sound.rs` select them.
+
+**Listen file:** `train-o-thought --render-sound typing.txt out.wav` renders the startup cue, then the typing and accepts at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace. A literal Tab takes the rest of its line (or file) as the accepted text; that text and its terminating LF are not played as keystrokes.
 
 ## Not in this design
 

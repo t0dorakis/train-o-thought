@@ -25,7 +25,7 @@ Status: draft for discussion.
 
 - Mac with Apple silicon only. My machine is an M4 Max with 36 GB of memory.
 - Suggestions must feel instant. The target is under 300 ms until the first word appears.
-- New stack on purpose. I avoid frameworks that are older than about five months. Today that means Rune for the app and Inkling 2 Mini for the model.
+- New stack on purpose. I avoid frameworks that are older than about five months. Today that means Rune for the app. The completion model is Gemma 4 E2B base.
 - Plain files. My texts live as Markdown files in a folder I choose. I can leave the app at any time.
 
 **Train of Thought is not.**
@@ -39,10 +39,9 @@ Status: draft for discussion.
 - Language: mostly English, sometimes German. English quality comes first. German must still work.
 - My own writing: I have enough to learn from. I will collect it later.
 - Baseline: my father uses Cotypist. It runs Gemma 4 E2B or E4B locally and completes text in every app.
-- Two speeds: a fast model makes the instant Tab suggestions. A slower, better model writes a longer suggestion when I press a key.
+- One speed: a fast model makes the instant Tab suggestions. The slower second model behind a key is gone.
 - Success bar: today I have no good tool for writing in my own voice. The app succeeds if I prefer writing with it over two things: writing alone, and letting a chat model generate the text.
 
 **Open questions.**
 
 - What do I write most: essays, fiction, notes, or work text?
-- Which key asks for the slower suggestion, and how long should that suggestion be?
