@@ -1,6 +1,6 @@
 # Rust engine
 
-`engine/run.sh` execs the release binary: the app API on `127.0.0.1:8765`, a managed completion worker on IPv6 loopback (same port number), and a words worker and a diffusion worker, each started on first use. Build with `cargo build --release --locked` here and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
+`engine/run.sh` execs the release binary on `127.0.0.1:8765`. Completion runs in-process for GGUF or uses a managed MLX worker on IPv6 loopback. Words and diffusion still use Python workers on first use. Build with `cargo build --release --locked` here (requires CMake and Clang/libclang), and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
 
 ## Run on a private port
 
@@ -15,13 +15,17 @@ A private `TOT_HOME` keeps the owner's settings, texts and event log untouched. 
 
 To borrow a completion server that already runs, set `TOT_FAST_URL='http://[::1]:<port>/v1/completions'`. A borrowed server is never spawned, retried or killed. Setting both `TOT_FAST_URL` and `TOT_FAST_MANAGED_PORT` is an error. Stock `mlx_lm.server` trims the leading space of byte-level BPE completions; the managed `engine/fast_worker` wrapper preserves it.
 
-## Completion worker
+## Completion
 
+Select an installed GGUF such as `gemma-4-E2B-Q4_K_M` in the white view, or set `TOT_FAST_MODEL` to that ID for a new home. The owned engine uses statically linked llama.cpp/ggml and Metal; no `fast_worker` process is started for that selection. Explicit borrowed completion URLs remain MLX-only.
+
+- Native inference uses a single blocking lane, a context of up to 8,192 tokens, and an exact-token KV prefix across requests (rewinding at edits, dropping it on settings changes). A dropped request cancels at load progress, prefill batch or generation token boundaries; it retains admission until the native work returns. Oversize prompts return no suggestion rather than clipping the assembled prompt.
+- A fatal native abort exits the engine, not just a worker. Restart the engine with the same `TOT_HOME` to recover saved settings.
 - `/health` stays 503 until a synthetic one-token completion succeeds. Startup is capped at 120 s. With no installed default checkpoint, the managed API still starts but waits for a local model selection before spawning a worker.
-- One completion model is resident. Selecting another model starts nothing; the first generation with it reaps the old worker, then launches the new one.
+- One completion model is resident. Selecting another model starts nothing; the next generation retires the previous model before activating the new one.
 - One inference is admitted at a time, with no queue: an overlapping request returns an empty suggestion.
-- A dead process, an unhealthy generation loop or an inference timeout replaces the worker, and the request that found it retries once. An HTTP error with a healthy `/health` restarts nothing. Failed startups back off for 1 s.
-- Completions are non-streaming, capped at 256 KiB and 60 s. Health is a separate probe with a 1 s deadline.
+- For MLX, a dead process, an unhealthy generation loop or an inference timeout replaces the worker, and the request that found it retries once. An HTTP error with a healthy `/health` restarts nothing. Failed startups back off for 1 s.
+- Completions are non-streaming. MLX replies are capped at 256 KiB, and its health probe has a 1 s deadline. Warm inference has a 60 s deadline.
 - The prompt takes the last 6,000 scalars of the draft, with trailing spaces and tabs removed. `suggest.rs` shapes the first nonblank line locally, returns at most one sentence, and on a token cap drops an incomplete final word when a whole word precedes it.
 
 ## Model registry
@@ -56,7 +60,7 @@ cargo run --release --locked -- compare "The last ferry cast off"
 
 **bench** drives `/suggest` on a running engine. Use a private engine and `TOT_HOME`, because its requests write generated rows that are never shown. With no files it uses the bundled ferry fixture. It takes up to 20 fixed cuts per text, primes each cut with the prefix 40 characters shorter, and reports HTTP wall time, engine time and first-word and first-three-word matches. The first unprimed call is reported separately. These are request times, not key-to-ghost latency. Compare models by selecting one through `/settings` and running again with the same files.
 
-**compare** is the blind taste test. Each nonblank line of `$TOT_HOME/compare.md` is a JSON settings patch, two to four in all, such as `{"temperature":0}` and `{"temperature":0.5}`. It sends the same text with each patch straight to the completion server at `TOT_FAST_URL`, prints the answers in shuffled order, asks for a pick by number and appends it to `$TOT_HOME/.train-o-thought/compare.jsonl`. Saved settings stay unchanged. For the worker of an engine started by `run.sh`, set `TOT_FAST_URL='http://[::1]:8765/v1/completions'`.
+**compare** is the blind taste test. Each nonblank line of `$TOT_HOME/compare.md` is a JSON settings patch, two to four in all, such as `{"temperature":0}` and `{"temperature":0.5}`. It sends the same text with each patch through the configured backend, prints the answers in shuffled order, asks for a pick by number and appends it to `$TOT_HOME/.train-o-thought/compare.jsonl`. For a local GGUF comparison, use a private `TOT_FAST_MANAGED_PORT` rather than a borrowed URL. Saved settings stay unchanged. For the worker of an engine started by `run.sh`, set `TOT_FAST_URL='http://[::1]:8765/v1/completions'`.
 
 **stats** summarizes the event log for the last N hours (default 8,760). Its "per 1000 written ≈" denominator is an estimate: the range of generated document lengths in the window, not a count of edits.
 
@@ -71,7 +75,7 @@ Environment variables are read at startup. Model installations and deletions are
 | `TOT_HOME` | `~/Documents/Train of Thought` | `prompt.md` (created if missing), `samples/`, `.train-o-thought/` |
 | `TOT_SAMPLES` | `$TOT_HOME/samples` | Texts, read recursively; symlinks are skipped |
 | `TOT_ENGINE_PORT` | `8765` | App API on IPv4 loopback |
-| `TOT_MODELS_DIR` | `models/` in the main checkout | Shared by all worktrees. Registry-managed and local MLX checkpoints |
+| `TOT_MODELS_DIR` | `models/` in the main checkout | Shared by all worktrees. Registry-managed GGUF and MLX checkpoints, plus local MLX checkpoints |
 | `TOT_FAST_MODEL` | `gemma-4-E2B-4bit` | Default completion model id |
 | `TOT_FAST_MODEL_DIR` | unset | Explicit local override, not removable through the registry |
 | `TOT_FAST_MANAGED_PORT` | the engine port, set by `run.sh` | IPv6 loopback port of the managed worker |

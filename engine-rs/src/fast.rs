@@ -1,10 +1,11 @@
 use crate::{
     config::loopback_url,
+    inference::NativeLane,
     supervisor::{ManagedFast, Supervisor},
 };
 use reqwest::{Client, RequestBuilder, StatusCode, Url};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 const MAX_REPLY_BYTES: usize = 256 * 1024;
@@ -52,14 +53,16 @@ pub enum GenerationError {
     ReplyTooLarge,
     Malformed,
     Unavailable,
+    Native(String),
 }
 
 pub struct FastWorker {
     client: Client,
     completions: Url,
     health: Url,
-    lane: Semaphore,
+    lane: Arc<Semaphore>,
     managed: Option<Supervisor>,
+    native: NativeLane,
 }
 
 impl FastWorker {
@@ -100,8 +103,9 @@ impl FastWorker {
             client,
             completions,
             health,
-            lane: Semaphore::new(1),
+            lane: Arc::new(Semaphore::new(1)),
             managed: managed.map(Supervisor::new),
+            native: NativeLane::default(),
         })
     }
 
@@ -113,14 +117,45 @@ impl FastWorker {
     }
 
     pub(crate) async fn start(&self, model: Option<&str>) {
-        if let Some(managed) = &self.managed
-            && let Ok(_permit) = self.lane.try_acquire()
-        {
+        let (Some(managed), Ok(permit)) = (&self.managed, self.lane.clone().try_acquire_owned())
+        else {
+            return;
+        };
+        if native_path(model).is_some() {
+            if let Err(err) = self
+                .generate_owned(
+                    managed,
+                    permit,
+                    GenerationRequest {
+                        prompt: "Hello",
+                        model,
+                        max_tokens: 1,
+                        temperature: 0.,
+                        stop: &[],
+                    },
+                    0,
+                )
+                .await
+            {
+                eprintln!("native completion startup failed: {err:?}");
+            }
+        } else {
             managed.ensure(self, model).await;
         }
     }
 
-    pub(crate) async fn unload(&self, path: &std::path::Path) -> std::io::Result<()> {
+    pub(crate) async fn unload(&self, path: &Path) -> std::io::Result<()> {
+        if native_path(path.to_str()).is_some() {
+            // A disconnected request may still own the mapping on a blocking
+            // thread, even after dropping the HTTP workers read lock.
+            let permit = self
+                .lane
+                .clone()
+                .try_acquire_owned()
+                .map_err(std::io::Error::other)?;
+            let _permit = self.native.unload_with(Some(path), permit).await?;
+            return Ok(());
+        }
         if let Some(managed) = &self.managed {
             managed.unload(path).await?;
         }
@@ -128,13 +163,18 @@ impl FastWorker {
     }
 
     pub(crate) async fn shutdown(&self) {
+        self.lane.close();
         if let Some(managed) = &self.managed {
             managed.shutdown().await;
+            if let Err(err) = self.native.unload(None).await {
+                eprintln!("native completion shutdown failed: {err}");
+            }
         }
     }
 
     pub async fn healthy(&self) -> bool {
         match &self.managed {
+            Some(_) if self.native.ready() && !self.lane.is_closed() => true,
             Some(managed) => managed.healthy(self).await,
             None => self.probe().await,
         }
@@ -153,14 +193,64 @@ impl FastWorker {
         &self,
         request: GenerationRequest<'_>,
     ) -> Result<GenerationResult, GenerationError> {
-        let _permit = self.lane.try_acquire().map_err(|_| GenerationError::Busy)?;
+        self.generate_for_selection(request, 0).await
+    }
+
+    pub(crate) async fn generate_for_selection(
+        &self,
+        request: GenerationRequest<'_>,
+        revision: u64,
+    ) -> Result<GenerationResult, GenerationError> {
+        let permit = self
+            .lane
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| GenerationError::Busy)?;
         let Some(managed) = &self.managed else {
             return self.infer(request).await;
+        };
+        self.generate_owned(managed, permit, request, revision)
+            .await
+    }
+
+    async fn generate_owned(
+        &self,
+        managed: &Supervisor,
+        permit: tokio::sync::OwnedSemaphorePermit,
+        request: GenerationRequest<'_>,
+        revision: u64,
+    ) -> Result<GenerationResult, GenerationError> {
+        let generate = async {
+            if let Some(path) = native_path(request.model) {
+                // Keep only one completion model resident when switching formats.
+                managed
+                    .retire()
+                    .await
+                    .map_err(|err| GenerationError::Native(err.to_string()))?;
+                self.native
+                    .generate(permit, path, revision, request, self.native_deadline())
+                    .await
+            } else {
+                let _permit = self
+                    .native
+                    .release_for_mlx(permit)
+                    .await
+                    .map_err(|err| GenerationError::Native(err.to_string()))?;
+                self.generate_managed(managed, request).await
+            }
         };
         tokio::select! {
             biased;
             () = managed.stopped() => Err(GenerationError::Unavailable),
-            result = self.generate_managed(managed, request) => result,
+            result = generate => result,
+        }
+    }
+
+    fn native_deadline(&self) -> Duration {
+        if self.native.ready() {
+            Duration::from_secs(60)
+        } else {
+            Duration::from_secs(120)
         }
     }
 
@@ -223,6 +313,11 @@ impl FastWorker {
             logprobs: first.logprobs.and_then(|logprobs| logprobs.content),
         })
     }
+}
+
+fn native_path(model: Option<&str>) -> Option<&Path> {
+    let path = Path::new(model?);
+    (path.is_absolute() && path.extension().is_some_and(|ext| ext == "gguf")).then_some(path)
 }
 
 async fn read_reply(request: RequestBuilder) -> Result<Vec<u8>, GenerationError> {

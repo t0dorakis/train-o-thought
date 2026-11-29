@@ -121,7 +121,9 @@ impl Registry {
         if config.fast_model == RETIRED
             || CATALOG.iter().any(|model| {
                 model.id == config.fast_model
-                    && (model.kind != Kind::Completion || model.format != Format::Mlx)
+                    && (model.kind != Kind::Completion
+                        || (model.format == Format::Gguf
+                            && (config.managed_fast.is_none() || config.fast_model_dir.is_some())))
             })
             || config
                 .fast_model_dir
@@ -198,16 +200,22 @@ impl Registry {
         if self.model(id).is_some_and(|m| m.kind != Kind::Completion) {
             return None;
         }
+        let checkpoint = if self.is_gguf(id) {
+            if self.borrowed {
+                return None;
+            }
+            self.gguf_path(id)?
+        } else {
+            self.local(id)?
+        };
         Some(Completion {
-            path: Some(self.local(id)?.into_os_string().into_string().ok()?),
+            path: Some(checkpoint.into_os_string().into_string().ok()?),
         })
     }
 
     pub(crate) fn known_completion(&self, id: &str) -> bool {
         id == self.default
-            || self
-                .model(id)
-                .is_some_and(|m| m.kind == Kind::Completion && m.format == Format::Mlx)
+            || self.model(id).is_some_and(|m| self.completion_visible(m))
             || self.completion(id).is_some()
     }
 
@@ -238,11 +246,11 @@ impl Registry {
     }
 
     fn entries(&self) -> Vec<Entry> {
-        // Keep the app's catalog on MLX until the corresponding native consumers land.
+        // Native words and diffusion are not selectable yet.
         let mut entries: BTreeMap<_, _> = self
             .catalog
             .iter()
-            .filter(|m| m.format == Format::Mlx)
+            .filter(|m| m.format == Format::Mlx || self.completion_visible(m))
             .map(|m| (m.id.as_str(), Some(m)))
             .collect();
         let ids: Vec<_> = fs::read_dir(&self.root)
@@ -279,8 +287,14 @@ impl Registry {
                 }
             })
             .collect();
-        entries.sort_by_key(|entry| entry.kind);
+        // Keep existing completion rows in place; append native alternatives
+        // before the next model kind.
+        entries.sort_by_key(|entry| (entry.kind, self.is_gguf(&entry.id)));
         entries
+    }
+
+    fn completion_visible(&self, model: &Model) -> bool {
+        model.kind == Kind::Completion && (model.format == Format::Mlx || !self.borrowed)
     }
 
     fn removable(&self, id: &str) -> bool {

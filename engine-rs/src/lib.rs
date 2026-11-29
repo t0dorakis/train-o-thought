@@ -6,6 +6,7 @@ mod context;
 mod diffuse;
 mod events;
 pub mod fast;
+mod inference;
 mod models;
 pub mod prompt;
 mod registry;

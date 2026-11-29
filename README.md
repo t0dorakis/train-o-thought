@@ -14,13 +14,13 @@ Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the ve
 
 ## Run from source
 
-On Apple silicon, install the pinned Rust toolchain and `uv`. Models are not bundled or downloaded by the launcher. Once the engine and app are running, open the white view with Cmd+I and click the down arrow beside Gemma E2B to install Tab completion. Existing MLX checkpoints in `models/` (or `TOT_MODELS_DIR`) still work.
+On Apple silicon, install the pinned Rust toolchain, CMake, the Xcode command-line tools (Clang/libclang), and `uv` for the remaining Python workers. Models are not bundled or downloaded by the launcher. In the white view (Cmd+I), install and select `gemma-4-E2B-Q4_K_M` for native Tab completion. Existing MLX checkpoints in `models/` (or `TOT_MODELS_DIR`) still work.
 
 ```sh
 (cd engine && uv sync --locked)
 (cd engine-rs && cargo build --release --locked)
 (cd app && cargo build --release --locked)
-engine/run.sh                                    # Rust engine and its MLX workers on loopback
+engine/run.sh                                    # Rust engine on loopback
 # In another terminal:
 app/target/release/train-o-thought notes.md
 ```

@@ -1,0 +1,141 @@
+//! In-process inference. Each lane owns one mapped model and one mutable context;
+//! no llama.cpp call (including destruction) belongs on an async executor thread.
+mod completion;
+
+use crate::fast::{GenerationError, GenerationRequest, GenerationResult};
+use completion::Completion;
+use llama_cpp_2::{LogOptions, llama_backend::LlamaBackend, send_logs_to_tracing};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::OwnedSemaphorePermit;
+
+// llama.cpp has one process-wide backend, shared by native lanes. Inference
+// contexts themselves are exclusive and never outlive their model.
+static BACKEND: LazyLock<Result<LlamaBackend, String>> = LazyLock::new(|| {
+    // Native loader diagnostics can include model metadata. Log our
+    // errors at the caller, never model-emitted text or prompt data.
+    send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
+    LlamaBackend::init().map_err(|e| e.to_string())
+});
+
+#[derive(Default)]
+pub(crate) struct NativeLane {
+    slot: Arc<Mutex<Option<(PathBuf, Completion)>>>,
+    ready: Arc<AtomicBool>,
+}
+
+/// Dropping the awaiting HTTP request signals cancellation, but not admission:
+/// the closure holds the permit until the last native operation has returned.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl NativeLane {
+    pub(crate) fn ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn unload(&self, path: Option<&Path>) -> std::io::Result<()> {
+        self.unload_with(path, ()).await
+    }
+
+    pub(crate) async fn release_for_mlx(
+        &self,
+        permit: OwnedSemaphorePermit,
+    ) -> std::io::Result<OwnedSemaphorePermit> {
+        if self.ready() {
+            self.unload_with(None, permit).await
+        } else {
+            Ok(permit)
+        }
+    }
+
+    pub(super) async fn unload_with<T: Send + 'static>(
+        &self,
+        path: Option<&Path>,
+        admission: T,
+    ) -> std::io::Result<T> {
+        let slot = self.slot.clone();
+        let ready = self.ready.clone();
+        let path = path.map(Path::to_owned);
+        tokio::task::spawn_blocking(move || {
+            let mut slot = slot.lock().unwrap();
+            if path.is_none()
+                || slot
+                    .as_ref()
+                    .is_some_and(|(current, _)| Some(current) == path.as_ref())
+            {
+                *slot = None;
+                ready.store(false, Ordering::Release);
+            }
+            admission
+        })
+        .await
+        .map_err(std::io::Error::other)
+    }
+
+    pub(crate) async fn generate(
+        &self,
+        permit: OwnedSemaphorePermit,
+        path: &Path,
+        revision: u64,
+        request: GenerationRequest<'_>,
+        deadline: Duration,
+    ) -> Result<GenerationResult, GenerationError> {
+        let slot = self.slot.clone();
+        let ready = self.ready.clone();
+        let cancel = CancelOnDrop(Arc::default());
+        let cancelled = cancel.0.clone();
+        let path = path.to_owned();
+        let prompt = request.prompt.to_owned();
+        let stops: Vec<_> = request.stop.iter().map(|s| (*s).to_owned()).collect();
+        let (limit, temperature) = (request.max_tokens, request.temperature);
+        let job = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            let mut slot = slot.lock().unwrap();
+            let check = || {
+                if cancelled.load(Ordering::Relaxed) {
+                    Err(GenerationError::Unavailable)
+                } else {
+                    Ok(())
+                }
+            };
+            check()?;
+            if slot.as_ref().is_none_or(|(current, _)| *current != path) {
+                ready.store(false, Ordering::Release);
+                *slot = None;
+                let backend = BACKEND
+                    .as_ref()
+                    .map_err(|e| GenerationError::Native(e.clone()))?;
+                let model = Completion::load(backend, &path, cancelled.clone());
+                check()?;
+                let model = model.map_err(GenerationError::Native)?;
+                check()?;
+                *slot = Some((path, model));
+            }
+            let (_, model) = slot.as_mut().unwrap();
+            let result = model.generate(revision, &prompt, limit, temperature, &stops, check);
+            if result.is_ok() {
+                ready.store(true, Ordering::Release);
+            } else if !ready.load(Ordering::Acquire) {
+                // Before readiness there is no useful warmed model to retain.
+                *slot = None;
+            }
+            result
+        });
+        tokio::time::timeout(deadline, job)
+            .await
+            .map_err(|_| GenerationError::Unavailable)?
+            .map_err(|e| GenerationError::Native(e.to_string()))?
+    }
+}

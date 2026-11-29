@@ -97,6 +97,30 @@ impl Fixture {
 const FIVE: Duration = Duration::from_secs(5);
 
 #[tokio::test]
+async fn invalid_native_checkpoint_retires_mlx_without_launching_it_again() {
+    let fixture = Fixture::new().await;
+    let worker = fixture.worker(FIVE, FIVE);
+    worker.start(None).await;
+    assert!(worker.healthy().await);
+    let calls = fixture.lines("calls");
+    let path = fixture.dir.path().join("bad.gguf");
+    fs::write(&path, b"not a checkpoint").unwrap();
+    assert!(matches!(
+        worker
+            .generate(GenerationRequest {
+                model: path.to_str(),
+                ..REQUEST
+            })
+            .await,
+        Err(GenerationError::Native(_))
+    ));
+    assert!(!worker.healthy().await);
+    assert_eq!(fixture.lines("calls"), calls);
+    assert!(worker.generate(REQUEST).await.is_ok());
+    worker.shutdown().await;
+}
+
+#[tokio::test]
 async fn cold_listener_proves_readiness_and_is_reaped_at_shutdown() {
     let fixture = Fixture::new().await;
     fixture.mark("cold");

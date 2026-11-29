@@ -15,7 +15,7 @@ use std::{
 use uuid::Uuid;
 
 pub async fn run(text: String) -> Result<(), Box<dyn Error>> {
-    let config = Config::from_env()?;
+    let mut config = Config::from_env()?;
     let path = config.home.join("compare.md");
     let source = fs::read_to_string(&path).map_err(|e| {
         format!(
@@ -32,18 +32,21 @@ pub async fn run(text: String) -> Result<(), Box<dyn Error>> {
         return Err("expected 2–4 variants".into());
     }
     let models = Models::new(&config)?;
-    let worker = FastWorker::new(&config.fast_url)?;
+    let worker = FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
     let mut rows = Vec::new();
-    for variant in variants {
+    for (revision, variant) in variants.into_iter().enumerate() {
         let selection = models.variant(serde_json::from_value(variant.clone())?)?;
         let result = worker
-            .generate(GenerationRequest {
-                prompt: &selection.render(&text).prompt,
-                model: selection.path.as_deref(),
-                max_tokens: selection.choices.tokens,
-                temperature: selection.choices.temperature,
-                stop: STOP,
-            })
+            .generate_for_selection(
+                GenerationRequest {
+                    prompt: &selection.render(&text).prompt,
+                    model: selection.path.as_deref(),
+                    max_tokens: selection.choices.tokens,
+                    temperature: selection.choices.temperature,
+                    stop: STOP,
+                },
+                revision as u64,
+            )
             .await
             .map_err(|e| format!("worker: {e:?}"))?;
         let suggestion = shape(
@@ -55,6 +58,7 @@ pub async fn run(text: String) -> Result<(), Box<dyn Error>> {
         );
         rows.push((Uuid::new_v4(), variant, suggestion));
     }
+    worker.shutdown().await;
     rows.sort_by_key(|row| row.0);
     let columns: Vec<Vec<char>> = rows
         .iter()

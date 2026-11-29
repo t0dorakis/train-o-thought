@@ -139,6 +139,13 @@ impl Supervisor {
         }
     }
 
+    pub(crate) async fn retire(&self) -> io::Result<()> {
+        let mut slot = self.slot.lock().await;
+        slot.model = None;
+        slot.next_start = Instant::now();
+        slot.retire().await
+    }
+
     pub(crate) async fn unload(&self, path: &std::path::Path) -> io::Result<()> {
         let mut slot = self.slot.lock().await;
         if slot.model.as_deref().map(std::path::Path::new) == Some(path) {

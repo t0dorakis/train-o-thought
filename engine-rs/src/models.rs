@@ -27,11 +27,13 @@ struct CachedTokenizer {
 
 #[derive(Clone)]
 struct Current {
+    revision: u64,
     choices: Choices,
     files: Arc<Files>,
 }
 
 pub(crate) struct Selection {
+    pub(crate) revision: u64,
     pub(crate) choices: Choices,
     pub(crate) path: Option<String>,
     pub(crate) installed: bool,
@@ -58,7 +60,11 @@ impl Models {
         let files = Files::init(&prompt_path, &config.samples_dir)?;
         Ok(Self {
             registry,
-            current: Mutex::new(Current { choices, files }),
+            current: Mutex::new(Current {
+                revision: 0,
+                choices,
+                files,
+            }),
             tokenizer: Mutex::new(None),
             samples_dir: config.samples_dir.clone(),
             prompt_path,
@@ -83,9 +89,17 @@ impl Models {
         *self.tokenizer.lock().unwrap() = None;
     }
 
-    fn select(&self, Current { choices, files }: Current) -> Selection {
+    fn select(
+        &self,
+        Current {
+            revision,
+            choices,
+            files,
+        }: Current,
+    ) -> Selection {
         let model = self.registry.completion(&choices.model);
         Selection {
+            revision,
             installed: model.is_some(),
             path: model.and_then(|m| m.path),
             choices,
@@ -156,6 +170,7 @@ impl Models {
             .map_err(|_| StatusCode::BAD_REQUEST)?;
         choices.save(&self.settings_path).map_err(io_status)?;
         current.choices = choices;
+        current.revision += 1;
         let selection = self.select(current.clone());
         drop(current);
         Ok(self.settings_view(selection))
@@ -178,6 +193,7 @@ impl Models {
         choices.forget(path);
         choices.save(&self.settings_path).map_err(io_status)?;
         current.choices = choices;
+        current.revision += 1;
         current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
         let selection = self.select(current.clone());
         drop(current);
@@ -187,6 +203,7 @@ impl Models {
     pub(crate) fn rescan(&self) -> Result<settings::View, StatusCode> {
         let mut current = self.current.lock().unwrap();
         current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
+        current.revision += 1;
         let selection = self.select(current.clone());
         drop(current);
         Ok(self.settings_view(selection))

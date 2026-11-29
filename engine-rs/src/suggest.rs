@@ -61,18 +61,24 @@ pub(crate) async fn suggest(
     let choices = selection.choices;
     let mut confidence = None;
     if !prompt.trim_matches(is_space).is_empty() {
-        let Ok(generated) = state
+        let generated = state
             .0
             .fast
-            .generate(GenerationRequest {
-                prompt: &prompt,
-                model: selection.path.as_deref(),
-                max_tokens: choices.tokens,
-                temperature: choices.temperature,
-                stop: STOP,
-            })
-            .await
-        else {
+            .generate_for_selection(
+                GenerationRequest {
+                    prompt: &prompt,
+                    model: selection.path.as_deref(),
+                    max_tokens: choices.tokens,
+                    temperature: choices.temperature,
+                    stop: STOP,
+                },
+                selection.revision,
+            )
+            .await;
+        let Ok(generated) = generated else {
+            if let Err(crate::fast::GenerationError::Native(error)) = generated {
+                eprintln!("native completion failed: {error}");
+            }
             state
                 .0
                 .events
