@@ -234,6 +234,77 @@ nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
 assert 'ghost' not in nodes and nodes['editor']['selection'] == [1, 1]
 print('Headless editor checks passed (completion, lifecycle, word choice and surprise)')
 
+# Diffusion: a selected sentence dissolves and crystallizes into rewrites (fixture engine).
+from diffuse_fixture import ALTERNATIVES, diffuse_fixture
+story = 'Rain fell. We were walking at the river. Then night came.'
+span = 'We were walking at the river.'
+select = dict(t=.2, type='drag', x=293, y=126, dx=296, dur=.3)  # bytes 11..40, done at .5 s
+NOISE = set('░▒▓█')
+
+def diffuse(name, events, end, expected=story, mode='states', **kwargs):
+    with diffuse_fixture(mode) as (url, requests):
+        env = dict(os.environ, TOT_ENGINE_URL=url, TOT_PROOF_DIFFUSE_TIMING='1')
+        nodes = run('diffuse-' + name, story, events, end, expected, fake=None, realtime=True,
+                    env=env, **kwargs)
+    return nodes, [body for path, body in requests if path == '/diffuse']
+
+def rows(nodes):
+    return [n['text'] for k, n in sorted(nodes.items(), key=lambda kv: kv[0] or '') if k and k.startswith('diffuse-alt-')]
+
+# The pause keeps a quick select-and-copy undisturbed: nothing is asked or drawn yet.
+n, asked = diffuse('pause', [select], .9)
+assert not asked and 'diffuse-list' not in n and n['editor']['selection'] == [11, 40], n['editor']
+# During the run the span is noise and the rewrites settle; the draft is untouched.
+with diffuse_fixture() as (url, requests):
+    env = dict(os.environ, TOT_ENGINE_URL=url)
+    for name, at in [('dissolve', 1.28), ('crystal', 1.62), ('settled', 2.6)]:
+        draft, script, tree = (work / f'diffuse-{name}{ext}' for ext in ('.md', '.json', '.tree'))
+        draft.write_text(story)
+        script.write_text(json.dumps(dict(events=[select])))
+        with TemporaryDirectory(dir=work) as home:
+            subprocess.run(['target/release/train-o-thought', draft, '--realtime', '--script', script,
+                            '--at', str(at), '--tree', tree, '--snap', work / f'diffuse-{name}.png',
+                            '--scale', '1'], check=True, env=dict(env, TOT_HOME=str(Path(home).resolve())))
+        nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
+        shown = nodes['editor']['text']
+        assert draft.read_text() == story and 'ghost' not in nodes, name
+        assert shown.startswith('Rain fell. ') and shown.endswith(' Then night came.'), shown
+        middle = shown[len('Rain fell. '):-len(' Then night came.')]
+        if name == 'dissolve':
+            assert set(middle) <= NOISE | {' '} and len(rows(nodes)) == 3, (middle, rows(nodes))
+        if name == 'crystal':
+            assert middle == ALTERNATIVES[0], middle
+            assert any(NOISE & set(r) for r in rows(nodes)), rows(nodes)
+        if name == 'settled':
+            assert rows(nodes) == ALTERNATIVES and nodes['diffuse-alt-0']['color'] == '#e6e6e6ff', rows(nodes)
+    asked = [body for path, body in requests if path == '/diffuse']
+    assert asked[0] == {'before': 'Rain fell. ', 'span': span, 'after': ' Then night came.'}, asked
+settled = [select, key(2.3, 'Down')]
+n, _ = diffuse('pick', settled, 2.5, rendered=story.replace(span, ALTERNATIVES[1]))
+assert n['diffuse-alt-1']['color'] == '#e6e6e6ff'
+diffuse('keep', settled + [key(2.6, 'Enter')], 2.8, story.replace(span, ALTERNATIVES[1]))
+diffuse('keep-undo', settled + [key(2.6, 'Enter'), key(2.8, 'z', cmd=True)], 3.)
+# Enter before the chosen rewrite is final changes nothing and inserts no newline.
+diffuse('early-enter', [select, key(1.25, 'Enter'), key(1.35, 'Escape')], 1.5)
+# Esc puts the original back, keeps the selection and does not start again.
+n, asked = diffuse('escape', [select, key(1.8, 'Escape')], 3.)
+assert 'diffuse-list' not in n and n['editor']['selection'] == [11, 40] and len(asked) == 1
+# Typing leaves the mode and replaces the selection as always.
+n, _ = diffuse('type', [select, typed(1.8, 'x')], 2.1, story.replace(span, 'x'))
+assert 'diffuse-list' not in n
+# Shift+arrows still extend the selection; the mode leaves and waits for a new pause.
+n, _ = diffuse('shift', [select, key(1.8, 'Right', shift=True)], 2.)
+assert 'diffuse-list' not in n and n['editor']['selection'] in ([11, 41], [41, 11]), n['editor']
+# Two words are a word-level edit, not a rewrite: no request.
+n, asked = diffuse('short', [dict(select, dx=72)], 1.6)
+assert not asked and 'diffuse-list' not in n
+# A backend without intermediate states still crystallizes (synthetic reveal) and keeps.
+diffuse('text-only', settled + [key(2.6, 'Enter')], 2.8, story.replace(span, ALTERNATIVES[1]), mode='text')
+# Weights missing: nothing appears and the selection stays.
+n, asked = diffuse('unavailable', [select], 1.8, mode='off')
+assert len(asked) == 1 and 'diffuse-list' not in n and n['editor']['selection'] == [11, 40]
+print('Diffusion checks passed (pause, dissolve, real states, pick, keep, undo, Esc, typing, unavailable)')
+
 # An explicit script mark waits for the real Harper check, independent of CPU timing.
 def grammar(name, initial, events, end, expected=None, **kwargs):
     return run('grammar-' + name, initial, events, end, initial if expected is None else expected,

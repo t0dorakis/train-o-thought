@@ -18,7 +18,7 @@
 
 **Editor (`app/`).** Native Mac app in Rust on [Rune](https://github.com/anomalyco/rune), pinned to one `dev` revision. It edits one Markdown file, autosaves it, and draws the suggestion as grey text at the caret. The white view edits the texts, the prompt and all settings. Grammar marks (Harper) and key sounds (CPAL) run inside the app. It never builds prompts and never interprets model ids. [DESIGN.md](DESIGN.md) specifies its behaviour.
 
-**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns the prompt, model and text selection, response shaping and the JSONL event log. It spawns the completion worker on IPv6 loopback and the words worker on first use, and reaps both on shutdown. A completion server named by an explicit URL is borrowed: never restarted or stopped.
+**Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns the prompt, model and text selection, response shaping and the JSONL event log. It spawns the completion worker on IPv6 loopback, and the words worker and the diffusion worker (Dream 7B, `/diffuse`) on first use, and reaps them on shutdown. A completion server named by an explicit URL is borrowed: never restarted or stopped.
 
 **Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model continues text, which is what Tab completion needs. The server's prefix cache means a keystroke costs only the new tokens. One completion model is resident at a time; the white view switches between the installed ones.
 

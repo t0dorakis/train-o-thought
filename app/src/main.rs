@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod context;
+mod diffuse;
 mod engine;
 mod grammar;
 mod graph;
@@ -49,6 +50,7 @@ enum Phase {
 }
 struct State {
     words: words::Words,
+    diffuse: diffuse::Diffuse,
     grammar: grammar::Grammar,
     edit: TextEdit,
     saver: storage::Saver,
@@ -80,6 +82,7 @@ impl State {
         let inspector = context::Inspector::new(fake.is_some());
         let mut s = Self {
             words: Default::default(),
+            diffuse: Default::default(),
             grammar: Default::default(),
             edit: TextEdit::new(draft),
             saver: storage::Saver::new(path, || {}),
@@ -174,6 +177,7 @@ impl State {
         }
         self.follow_caret = true;
         self.selection = (self.edit.anchor, self.edit.focus);
+        self.diffuse_selection(tx.clock(), tx);
         self.last_len = self.edit.text.len();
         self.spans = markdown::spans(&self.edit.text);
         self.saver.update(self.edit.text.clone());
@@ -209,6 +213,9 @@ impl State {
         if self.edit.is_composing() {
             return false;
         }
+        if !self.editing_context() && self.diffuse_key(k, tx) {
+            return true;
+        }
         if !self.editing_context() && self.word_key(k, tx) {
             return true;
         }
@@ -239,6 +246,7 @@ impl State {
         if !self.inspector.open && !self.editing_context() {
             changed |= self.poll_words(now, tx);
         }
+        changed |= self.poll_diffuse(now, tx);
         // IME preedit can hide the ghost without a committed text change.
         if !matches!(self.phase, Phase::Idle) && self.edit.is_composing() {
             self.clear(Outcome::Deviated, Some(now));
@@ -304,7 +312,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.inspector.open {
         return graph::view(s, w, titlebar);
     }
-    let preview = s.preview();
+    let preview = s.diffuse_preview().or_else(|| s.preview());
     let shown = preview.as_ref().unwrap_or(&s.edit);
     let field = text_input(shown, FONT)
         .key("editor")
@@ -330,11 +338,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 s.clear(Outcome::Deviated, Some(tx.clock()));
                 s.follow_caret = !s.grammar_selection(pos.1);
                 s.selection = pos;
+                s.diffuse_selection(tx.clock(), tx);
                 s.active_at = tx.clock();
                 tx.instant();
             }
         })
         .on_focus_lost(|s: &mut State, tx| {
+            s.leave_diffuse();
             s.close_grammar_menu();
             s.finish_word_press(Outcome::Deviated);
             s.clear(Outcome::Superseded, Some(tx.clock()));
@@ -348,7 +358,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let field = if s.editing_context() {
         field
     } else {
-        s.word_field(field)
+        s.diffuse_field(s.word_field(field))
     };
     let list = cx.window_layout("word-list");
     let mut root = col()
@@ -443,6 +453,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if !s.editing_context() {
         root = s.word_overlays(root, cx);
+        root = s.diffuse_overlay(root, cx, left, width);
     }
     root.child(titlebar).child(s.context_dot(w))
 }
@@ -486,6 +497,7 @@ fn main() {
         setup: Some(|s: &mut State, w| {
             s.grammar.setup(w.clone());
             s.setup_words(w.clone());
+            s.setup_diffuse(w.clone());
             s.setup_context(w.clone());
             s.latest.set_waker(w);
         }),

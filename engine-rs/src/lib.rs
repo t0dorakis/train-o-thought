@@ -3,6 +3,7 @@ mod child_io;
 pub mod compare;
 mod config;
 mod context;
+mod diffuse;
 mod events;
 pub mod fast;
 mod models;
@@ -25,6 +26,7 @@ use serde::Serialize;
 use std::sync::Arc;
 
 pub use config::Config;
+pub use diffuse::DiffuseConfig;
 pub use words::WordsConfig;
 
 /// Shared router state. Clone cheaply; don't hold state locks across inference.
@@ -35,6 +37,7 @@ struct Engine {
     models: models::Models,
     fast: fast::FastWorker,
     words: Option<words::WordsWorker>,
+    diffuse: Option<diffuse::DiffuseWorker>,
     events: events::EventLog,
 }
 
@@ -43,11 +46,13 @@ impl State {
         let fast = fast::FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
         let models = models::Models::new(&config)?;
         let words = config.words.take().map(words::WordsWorker::new);
+        let diffuse = config.diffuse.take().map(diffuse::DiffuseWorker::new);
         let events = events::EventLog::new(config.event_log.clone());
         Ok(Self(Arc::new(Engine {
             models,
             fast,
             words,
+            diffuse,
             events,
         })))
     }
@@ -65,6 +70,9 @@ impl State {
         if let Some(words) = &self.0.words {
             words.shutdown().await;
         }
+        if let Some(diffuse) = &self.0.diffuse {
+            diffuse.shutdown().await;
+        }
     }
 }
 
@@ -80,6 +88,7 @@ pub fn router(state: State) -> Router {
         .route("/texts/delete", post(settings::delete))
         .route("/alternatives", post(words::alternatives))
         .route("/surprise", post(words::surprise))
+        .route("/diffuse", post(diffuse::diffuse))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
         .with_state(state)
 }

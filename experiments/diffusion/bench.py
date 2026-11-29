@@ -8,10 +8,12 @@ because there is no KV cache: each step is one full forward pass over it.
 
 import json
 import sys
+from pathlib import Path
 import time
 
 import mlx.core as mx
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "engine"))
 from diffusion import Diffuser, run
 
 CASES = [

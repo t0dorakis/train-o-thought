@@ -95,6 +95,35 @@ impl Engine {
             used: 0,
         })
     }
+    /// Streams /diffuse frames (NDJSON) to `each` until it returns false or the
+    /// stream ends. Dropping the response closes the connection, which cancels the run.
+    pub fn diffuse(&self, body: Value, mut each: impl FnMut(Value) -> bool) {
+        use std::io::BufRead;
+        let Ok(res) = self
+            .agent
+            .post(format!("{}/diffuse", self.base))
+            .config()
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build()
+            .send_json(body)
+        else {
+            each(json!({"available": false}));
+            return;
+        };
+        let reader = res
+            .into_body()
+            .into_with_config()
+            .limit(16 * 1024 * 1024)
+            .reader();
+        for line in std::io::BufReader::new(reader).lines() {
+            let Some(frame) = line.ok().and_then(|l| serde_json::from_str(&l).ok()) else {
+                break;
+            };
+            if !each(frame) {
+                return;
+            }
+        }
+    }
     pub fn settings(&self) -> Option<Settings> {
         self.agent
             .get(format!("{}/settings", self.base))

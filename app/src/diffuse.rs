@@ -1,0 +1,547 @@
+//! Diffusion: select a span of a few words, pause, and it dissolves into noise
+//! and crystallizes into alternatives that fit both sides. DESIGN.md, Diffusion.
+use super::*;
+use serde_json::{Value, json};
+use std::{
+    ops::Range,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const PAUSE: f64 = 0.7;
+const MIN_WORDS: usize = 3;
+const MAX_CHARS: usize = 600;
+const NOISE: [char; 8] = ['░', '▒', '▓', '█', '▒', '░', '▓', '▒'];
+const FPS: f64 = 12.;
+// A backend that sends no states gets a calm synthetic reveal of its text.
+const REVEAL: f64 = 0.8;
+
+#[derive(Clone)]
+enum Seg {
+    Text(String),
+    Masked(usize),
+}
+
+#[derive(Default)]
+struct Alt {
+    state: Option<Vec<Seg>>,
+    text: Option<String>,
+    keep: bool,
+    revealed_at: Option<f64>,
+}
+
+impl Alt {
+    fn ready(&self) -> bool {
+        self.text.is_some() && self.keep
+    }
+    fn hidden(&self) -> bool {
+        self.text.is_some() && !self.keep
+    }
+}
+
+struct Run {
+    range: Range<usize>,
+    original: String,
+    lead: String,
+    trail: String,
+    alts: Vec<Alt>,
+    tokens: usize,
+    selected: usize,
+    inbox: Arc<Mutex<Vec<Value>>>,
+    cancel: Arc<AtomicBool>,
+    started: std::time::Instant,
+    first_state: bool,
+    first_final: bool,
+    done: bool,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+pub struct Diffuse {
+    due: Option<(f64, (usize, usize))>,
+    dismissed: Option<(usize, usize)>,
+    run: Option<Run>,
+    now: f64,
+    waker: Option<rune::Waker>,
+}
+
+fn timing(label: &str, run: &Run) {
+    if std::env::var_os("TOT_PROOF_DIFFUSE_TIMING").is_some() {
+        eprintln!(
+            "tot-diffuse {label} ms={}",
+            run.started.elapsed().as_millis()
+        );
+    }
+}
+
+fn noise(at: usize, frame: usize) -> char {
+    NOISE[(at + frame) % NOISE.len()]
+}
+
+/// Settled text in ranges the caller paints Ink; noise in the rest.
+fn render(segs: &[Seg], width: usize, frame: usize) -> (String, Vec<Range<usize>>) {
+    let mut out = String::new();
+    let mut noisy = vec![];
+    let mut cells = 0;
+    for seg in segs {
+        match seg {
+            Seg::Text(t) => {
+                out.push_str(t);
+                cells += t.chars().count();
+            }
+            Seg::Masked(n) => {
+                let start = out.len();
+                for _ in 0..n * width {
+                    out.push(noise(cells, frame));
+                    cells += 1;
+                }
+                noisy.push(start..out.len());
+            }
+        }
+    }
+    (out, noisy)
+}
+
+/// The original span or a final text with some characters as noise.
+fn veil(text: &str, frame: usize, shown: impl Fn(usize) -> bool) -> (String, Vec<Range<usize>>) {
+    let mut out = String::new();
+    let mut noisy: Vec<Range<usize>> = vec![];
+    for (i, c) in text.chars().enumerate() {
+        if c.is_whitespace() || shown(i) {
+            out.push(c);
+        } else {
+            let start = out.len();
+            out.push(noise(i, frame));
+            match noisy.last_mut() {
+                Some(r) if r.end == start => r.end = out.len(),
+                _ => noisy.push(start..out.len()),
+            }
+        }
+    }
+    (out, noisy)
+}
+
+fn reveal_rank(i: usize, n: usize) -> usize {
+    // A fixed scatter: every character gets a distinct slot in 0..n.
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|&j| (j as u64 ^ 0x9e37).wrapping_mul(2_654_435_761) % 1_000_003);
+    order.iter().position(|&j| j == i).unwrap_or(0)
+}
+
+impl Run {
+    fn width(&self) -> usize {
+        let chars = self.original.trim().chars().count();
+        (chars as f64 / self.tokens.max(1) as f64)
+            .round()
+            .clamp(1., 6.) as usize
+    }
+
+    /// What alternative i shows now, with byte ranges of noise.
+    fn display(&self, i: usize, now: f64) -> (String, Vec<Range<usize>>) {
+        let frame = (now * FPS) as usize;
+        let alt = &self.alts[i];
+        let (body, noisy) = match (&alt.text, &alt.state, alt.revealed_at) {
+            (Some(text), Some(_), _) => return (text.clone(), vec![]),
+            (Some(text), None, at) => {
+                let core = text.trim();
+                let n = core.chars().count();
+                let frac = ((now - at.unwrap_or(now)) / REVEAL).clamp(0., 1.);
+                if frac >= 1. {
+                    return (text.clone(), vec![]);
+                }
+                let cut = (frac * n as f64) as usize;
+                veil(core, frame, |c| reveal_rank(c, n) < cut)
+            }
+            (None, Some(segs), _) => render(segs, self.width(), frame),
+            // Dissolve: the only synthetic frame before the model's own states.
+            (None, None, _) => veil(self.original.trim(), frame, |_| false),
+        };
+        let shift = self.lead.len();
+        (
+            format!("{}{body}{}", self.lead, self.trail),
+            noisy
+                .into_iter()
+                .map(|r| r.start + shift..r.end + shift)
+                .collect(),
+        )
+    }
+
+    fn take_frames(&mut self, now: f64) -> bool {
+        let frames = std::mem::take(&mut *self.inbox.lock().unwrap());
+        let mut dirty = false;
+        for f in frames {
+            dirty = true;
+            if f.get("available") == Some(&Value::Bool(false)) || f.get("error").is_some() {
+                self.done = true;
+                if self.alts.iter().all(|a| !a.ready()) {
+                    self.alts.clear();
+                }
+                continue;
+            }
+            if let Some(n) = f.get("alts").and_then(Value::as_u64) {
+                self.tokens = f["tokens"].as_u64().unwrap_or(1) as usize;
+                self.alts.resize_with(n.min(8) as usize, Alt::default);
+                continue;
+            }
+            if f.get("done").is_some() {
+                self.done = true;
+                timing("done", self);
+                continue;
+            }
+            let Some(alt) = f
+                .get("alt")
+                .and_then(Value::as_u64)
+                .and_then(|i| self.alts.get_mut(i as usize))
+            else {
+                continue;
+            };
+            if let Some(segs) = f.get("state").and_then(Value::as_array) {
+                alt.state = Some(
+                    segs.iter()
+                        .filter_map(|s| match s {
+                            Value::String(t) => Some(Seg::Text(t.clone())),
+                            Value::Number(n) => n.as_u64().map(|n| Seg::Masked(n as usize)),
+                            _ => None,
+                        })
+                        .collect(),
+                );
+                if !self.first_state {
+                    self.first_state = true;
+                    timing("first-state", self);
+                }
+            } else if let Some(text) = f.get("text").and_then(Value::as_str) {
+                alt.text = Some(text.to_owned());
+                alt.keep = f.get("keep") != Some(&Value::Bool(false));
+                alt.revealed_at = Some(now);
+                if alt.keep && !self.first_final {
+                    self.first_final = true;
+                    timing("first-final", self);
+                }
+            }
+        }
+        if dirty && self.alts.get(self.selected).is_some_and(Alt::hidden) {
+            self.step(1);
+        }
+        dirty
+    }
+
+    fn visible(&self) -> Vec<usize> {
+        (0..self.alts.len())
+            .filter(|&i| !self.alts[i].hidden())
+            .collect()
+    }
+
+    fn step(&mut self, by: isize) {
+        let shown = self.visible();
+        if shown.is_empty() {
+            return;
+        }
+        let at = shown.iter().position(|&i| i == self.selected).unwrap_or(0) as isize;
+        let next = (at + by).clamp(0, shown.len() as isize - 1);
+        self.selected = shown[next as usize];
+    }
+
+    fn animating(&self, now: f64) -> bool {
+        self.alts.is_empty() && !self.done
+            || self.alts.iter().any(|a| {
+                a.text.is_none()
+                    || a.state.is_none() && a.revealed_at.is_some_and(|t| now - t < REVEAL)
+            })
+    }
+}
+
+impl State {
+    pub fn setup_diffuse(&mut self, w: rune::Waker) {
+        self.diffuse.waker = Some(w);
+    }
+
+    pub fn diffusing(&self) -> bool {
+        self.diffuse.run.is_some()
+    }
+
+    fn qualifies(&self, a: usize, b: usize) -> bool {
+        let span = &self.edit.text[a..b];
+        self.engine.is_some()
+            && !self.inspector.open
+            && !self.editing_context()
+            && !self.edit.is_composing()
+            && span.chars().count() <= MAX_CHARS
+            && words::ranges(span).len() >= MIN_WORDS
+    }
+
+    /// After any caret or selection change: leave a running mode whose span is no
+    /// longer selected, and arm the pause for a new qualifying selection.
+    pub fn diffuse_selection(&mut self, now: f64, tx: &mut Tx) {
+        let (a, b) = {
+            let e = &self.edit;
+            (e.anchor.min(e.focus), e.anchor.max(e.focus))
+        };
+        if let Some(run) = &self.diffuse.run
+            && (run.range != (a..b) || self.edit.text.get(a..b) != Some(&run.original))
+        {
+            self.diffuse.run = None;
+        }
+        if self.diffuse.dismissed.is_some_and(|d| d != (a, b)) {
+            self.diffuse.dismissed = None;
+        }
+        self.diffuse.due = None;
+        if a < b
+            && self.diffuse.run.is_none()
+            && self.diffuse.dismissed.is_none()
+            && self.qualifies(a, b)
+        {
+            self.diffuse.due = Some((now + PAUSE, (a, b)));
+            tx.wake_after(Duration::from_secs_f64(PAUSE));
+        }
+    }
+
+    pub fn leave_diffuse(&mut self) {
+        self.diffuse.run = None;
+        self.diffuse.due = None;
+    }
+
+    fn start_diffuse(&mut self, range: (usize, usize)) {
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        self.close_words();
+        self.clear(Outcome::Superseded, None);
+        let t = &self.edit.text;
+        let original = t[range.0..range.1].to_owned();
+        let lead = original[..original.len() - original.trim_start().len()].to_owned();
+        let trail = original[original.trim_end().len()..].to_owned();
+        let inbox: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let body = json!({"before": &t[..range.0], "span": original, "after": &t[range.1..]});
+        let (sink, stop, waker) = (inbox.clone(), cancel.clone(), self.diffuse.waker.clone());
+        std::thread::spawn(move || {
+            engine.diffuse(body, |frame| {
+                if stop.load(Ordering::Relaxed) {
+                    return false;
+                }
+                sink.lock().unwrap().push(frame);
+                if let Some(w) = &waker {
+                    w();
+                }
+                true
+            });
+        });
+        let run = Run {
+            range: range.0..range.1,
+            original,
+            lead,
+            trail,
+            alts: vec![],
+            tokens: 1,
+            selected: 0,
+            inbox,
+            cancel,
+            started: std::time::Instant::now(),
+            first_state: false,
+            first_final: false,
+            done: false,
+        };
+        timing("start", &run);
+        self.diffuse.run = Some(run);
+    }
+
+    pub fn poll_diffuse(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.diffuse.now = now;
+        let mut dirty = false;
+        if let Some((at, range)) = self.diffuse.due {
+            if now + 0.0001 >= at {
+                self.diffuse.due = None;
+                let sel = (
+                    self.edit.anchor.min(self.edit.focus),
+                    self.edit.anchor.max(self.edit.focus),
+                );
+                if sel == range && self.qualifies(range.0, range.1) {
+                    self.start_diffuse(range);
+                    dirty = true;
+                }
+            } else {
+                tx.wake_after(Duration::from_secs_f64(at - now));
+            }
+        }
+        if let Some(run) = &mut self.diffuse.run {
+            dirty |= run.take_frames(now);
+            if run.done && run.alts.is_empty() {
+                // Not available, busy or failed: show nothing, keep the selection.
+                self.diffuse.dismissed = Some((run.range.start, run.range.end));
+                self.diffuse.run = None;
+                return true;
+            }
+            if run.animating(now) {
+                tx.wake_after(Duration::from_secs_f64(1. / FPS));
+                dirty = true;
+            }
+        }
+        dirty
+    }
+
+    fn keep_diffuse(&mut self, tx: &mut Tx) {
+        let Some(run) = self.diffuse.run.take() else {
+            return;
+        };
+        let Some(text) = run.alts.get(run.selected).and_then(|a| a.text.clone()) else {
+            return;
+        };
+        let end = run.range.start + text.len();
+        self.edit.undo_group(|e| {
+            e.set_selection(run.range.start, run.range.end);
+            e.insert(&text);
+        });
+        self.edit.set_selection(end, end);
+        self.changed(tx);
+        tx.focus("editor", false);
+    }
+
+    /// Plain Up, Down, Enter and Esc belong to a visible mode; any other key leaves
+    /// it and then does what it always does (Shift+arrows extend the selection).
+    pub fn diffuse_key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
+        let plain = !k.mods.shift && !k.mods.cmd && !k.mods.alt && !k.mods.ctrl;
+        if self.diffuse.run.is_none() {
+            if k.key == Key::Escape
+                && plain
+                && let Some((_, range)) = self.diffuse.due.take()
+            {
+                self.diffuse.dismissed = Some(range);
+            }
+            return false;
+        }
+        match k.key {
+            Key::Up | Key::Down if plain => {
+                if let Some(run) = &mut self.diffuse.run {
+                    run.step(if k.key == Key::Down { 1 } else { -1 });
+                }
+            }
+            Key::Enter if plain => {
+                if self
+                    .diffuse
+                    .run
+                    .as_ref()
+                    .is_some_and(|r| r.alts.get(r.selected).is_some_and(Alt::ready))
+                {
+                    self.keep_diffuse(tx);
+                }
+            }
+            Key::Escape if plain => {
+                let run = self.diffuse.run.take().unwrap();
+                self.diffuse.dismissed = Some((run.range.start, run.range.end));
+            }
+            _ => {
+                self.leave_diffuse();
+                return false;
+            }
+        }
+        tx.instant();
+        true
+    }
+
+    /// The draft with the selected alternative in place of the span.
+    pub fn diffuse_preview(&self) -> Option<TextEdit> {
+        let run = self.diffuse.run.as_ref()?;
+        let (shown, _) = if run.alts.is_empty() {
+            run_dissolve(run, self.diffuse.now)
+        } else {
+            run.display(run.selected, self.diffuse.now)
+        };
+        let mut e = self.edit.clone();
+        e.set_selection(run.range.start, run.range.end);
+        e.insert(&shown);
+        e.set_selection(run.range.start, run.range.start + shown.len());
+        Some(e)
+    }
+
+    pub fn diffuse_field(&self, mut field: El) -> El {
+        let Some(run) = &self.diffuse.run else {
+            return field;
+        };
+        let (shown, noisy) = if run.alts.is_empty() {
+            run_dissolve(run, self.diffuse.now)
+        } else {
+            run.display(run.selected, self.diffuse.now)
+        };
+        let start = run.range.start;
+        for (i, r) in noisy.iter().enumerate() {
+            field = field.text_highlight(
+                rune::TextHighlight::new(start + r.start..start + r.end, Color::TRANSPARENT)
+                    .color(ink("#5C5C5C"))
+                    .key(format!("diffuse-noise-{i}"))
+                    .pad(0.)
+                    .vpad(0.),
+            );
+        }
+        if let Some((i, c)) = shown.char_indices().next_back() {
+            field = field.text_highlight(
+                rune::TextHighlight::new(start + i..start + i + c.len_utf8(), Color::TRANSPARENT)
+                    .key("diffuse-end")
+                    .pad(0.)
+                    .vpad(0.),
+            );
+        }
+        field
+    }
+
+    /// The alternatives, quiet and small, directly below the span's last line.
+    pub fn diffuse_overlay(&self, root: El, cx: &mut Cx<State>, left: f32, width: f32) -> El {
+        let Some(run) = &self.diffuse.run else {
+            return root;
+        };
+        let Some([_, y, _, h]) = cx.window_layout("diffuse-end") else {
+            return root;
+        };
+        let small = TextStyle::new(12., 400.).mono().lh(20.);
+        let mut list = col()
+            .key("diffuse-list")
+            .w(width)
+            .absolute(left, y + (h + LINE) / 2. + 4.)
+            .fill(Color::BLACK)
+            .preserve_focus_on_press(true);
+        for i in run.visible() {
+            let (shown, _) = run.display(i, self.diffuse.now);
+            list = list.child(
+                text(shown.trim().to_owned())
+                    .key(format!("diffuse-alt-{i}"))
+                    .font(small)
+                    .color(if i == run.selected {
+                        ink("#E6E6E6")
+                    } else {
+                        ink("#5C5C5C")
+                    })
+                    .wrap()
+                    .w_full()
+                    .preserve_focus_on_press(true)
+                    .on_press_tx(move |s: &mut State, tx| {
+                        if let Some(run) = &mut s.diffuse.run {
+                            run.selected = i;
+                            if run.alts[i].ready() {
+                                s.keep_diffuse(tx);
+                            }
+                            tx.instant();
+                        }
+                    }),
+            );
+        }
+        root.child(list)
+    }
+}
+
+fn run_dissolve(run: &Run, now: f64) -> (String, Vec<Range<usize>>) {
+    let (body, noisy) = veil(run.original.trim(), (now * FPS) as usize, |_| false);
+    let shift = run.lead.len();
+    (
+        format!("{}{body}{}", run.lead, run.trail),
+        noisy
+            .into_iter()
+            .map(|r| r.start + shift..r.end + shift)
+            .collect(),
+    )
+}

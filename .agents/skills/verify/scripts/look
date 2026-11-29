@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drive the release app headless once, keep the evidence, print what it shows.
 
-look NAME DRAFT EVENTS AT (--fake-suggest TEXT | --context-fixture) [--size WxH] [--video]
+look NAME DRAFT EVENTS AT (--fake-suggest TEXT | --context-fixture | --diffuse-fixture) [--size WxH] [--video]
 or set TOT_ENGINE_URL to a private engine instead of both flags. Writes app/proof/work/look/NAME.*
 """
 import argparse
@@ -18,6 +18,7 @@ root = Path(subprocess.check_output(['git', '-C', here, 'rev-parse', '--show-top
 app = root / 'app'
 sys.path.insert(0, str(app / 'proof'))
 from context_fixture import context_fixture  # noqa: E402
+from diffuse_fixture import diffuse_fixture  # noqa: E402
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument('name')
@@ -26,12 +27,13 @@ ap.add_argument('events', help='JSON list of input events')
 ap.add_argument('at', type=float, help='seconds; the tree and PNG show this moment')
 ap.add_argument('--fake-suggest', help='stand-in engine: every suggestion is this text')
 ap.add_argument('--context-fixture', action='store_true', help='loopback stub for the white view')
+ap.add_argument('--diffuse-fixture', action='store_true', help='loopback stub that streams canned /diffuse states')
 ap.add_argument('--size', default='1080x720')
 ap.add_argument('--video', action='store_true', help='also write NAME.mp4 from 0 to AT')
 opt = ap.parse_args()
 engine = os.environ.get('TOT_ENGINE_URL')
-if [opt.fake_suggest is not None, opt.context_fixture, bool(engine)].count(True) != 1:
-    ap.error('pick exactly one of --fake-suggest, --context-fixture or TOT_ENGINE_URL')
+if [opt.fake_suggest is not None, opt.context_fixture, opt.diffuse_fixture, bool(engine)].count(True) != 1:
+    ap.error('pick exactly one of --fake-suggest, --context-fixture, --diffuse-fixture or TOT_ENGINE_URL')
 if engine and engine.rstrip('/').endswith(':8765'):
     ap.error('8765 is the owner engine; start a private one with .agents/skills/verify/scripts/smoke 8791 --hold')
 binary = app / 'target/release/train-o-thought'
@@ -47,8 +49,9 @@ if opt.video:
     cmd += ['--video', out / (opt.name + '.mp4'), '--fps', '24', '--duration', str(opt.at)]
 with TemporaryDirectory() as directory:
     home = Path(directory).resolve()
-    env = dict(os.environ, TOT_HOME=str(home))
-    with context_fixture(home) if opt.context_fixture else nullcontext() as fixture:
+    env = dict(os.environ, TOT_HOME=str(home), TOT_PROOF_DIFFUSE_TIMING='1')
+    stub = context_fixture(home) if opt.context_fixture else diffuse_fixture() if opt.diffuse_fixture else nullcontext()
+    with stub as fixture:
         if fixture:
             env['TOT_ENGINE_URL'] = fixture[0]
         with log.open('w') as stderr:

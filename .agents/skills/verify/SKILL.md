@@ -55,7 +55,7 @@ Read-only. It checks that both binaries are newer than their sources, that the s
 ```
 
 - Arguments: a name, the draft before the run, the events as JSON, and the moment in seconds that the tree and PNG show.
-- Engine: `--fake-suggest TEXT` stubs every model answer; `--context-fixture` serves a loopback stub for the white view; `TOT_ENGINE_URL=http://127.0.0.1:<port>` uses a private real engine (`scripts/smoke <port> --hold`). It refuses the owner's 8765.
+- Engine: `--fake-suggest TEXT` stubs every model answer (and turns diffusion off); `--context-fixture` serves a loopback stub for the white view; `--diffuse-fixture` streams canned `/diffuse` states; `TOT_ENGINE_URL=http://127.0.0.1:<port>` uses a private real engine (`scripts/smoke <port> --hold`). It refuses the owner's 8765.
 - Events: `type` (`text`, `every`), `key` (`name`, `"cmd": true` for shortcuts), `click` and `move` (a tree `key`, or `x` and `y`), `drag` (`x`, `y`, `dx`, `dy`, `dur`), `wheel` and `mark`.
 - Handles: element keys from the tree (`editor`, `ghost`, `context-dot`, `word-list`, `label-0`). Each word is keyed by its byte range (`8:15`); click the centre of its `rect`.
 - Options: `--size 390x720` for the narrow layout, `--video` for an MP4 when the change moves.

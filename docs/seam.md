@@ -23,3 +23,15 @@ The app talks to the engine only over HTTP on loopback: `http://127.0.0.1:8765`,
 
 - `POST /alternatives` with `{"before": "<text before the word>", "word": "<the word>", "after": "<text after it>"}` returns `{"alternatives": [{"word": "...", "p": 0.16}, ...], "p_original": 0.02, "model": "...", "ms": 300}`. Up to 8 words, most likely first. Word-based thesaurus: the engine looks only at the word (and the document language), not the sentence. `p` is each alternative's share of probability within the list, between 0 and 1. `p_original` is -1 when the engine has no probability for the original word; the app then shows no index. About 60 to 150 ms in the engine.
 - `POST /surprise` with `{"text": "<whole document>"}` returns `{"words": [{"start": 4, "end": 9, "p": 0.0001}, ...], "model": "...", "ms": 80}`. `start` and `end` are UTF-8 byte offsets into the text sent. `p` is how likely the model found that word given everything before it. The first word has no entry.
+
+## Rewrite (diffusion)
+
+- `POST /diffuse` with `{"before": "<text before the span>", "span": "<selected text>", "after": "<text after it>"}` rewrites the span so it fits both sides. The span holds 1 to 600 characters; anything else returns 400. The engine keeps a window around the span (the last 3,000 characters before and the first 1,500 after, then 192 tokens before and 96 after in the worker).
+- Success is 200 with `Content-Type: application/x-ndjson`, one JSON object per line, in this order:
+  - `{"alts": 3, "tokens": 12, "steps": 12}` once: how many alternatives follow, the span length in tokens and the number of denoising steps (one per token, at most 16).
+  - `{"alt": 0, "step": 1, "state": [" When", 3, " fell", 2]}` per step: the alternative's current state. Strings are settled text; integers count tokens that are still noise. States cover the span without its leading and trailing whitespace. These lines are optional: a backend without intermediate states sends none, and the app reveals the final text itself.
+  - `{"alt": 0, "text": "<replacement>", "keep": true}` per alternative: the exact text that replaces `span`, including its leading and trailing whitespace. `keep` is false for a repeat of an earlier alternative or of the original; the app drops it.
+  - `{"done": true, "model": "dream-v0-base-7b-4bit", "ms": 980}` last. A cancelled run ends with `{"done": true, "cancelled": true}` and a failed one with `{"done": true, "error": "diffusion failed"}`.
+- `{"available": false, "error": "..."}` with 503 means no diffusion model is installed or configured, the worker failed to start, or another rewrite held the worker for more than 5 s. The app then shows nothing.
+- Closing the connection cancels the run between two steps. The app closes it when the writer leaves the mode.
+- The contract is backend-neutral: alternatives plus optional states. Only the Dream worker exists today; it is English-first.

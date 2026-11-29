@@ -67,7 +67,7 @@ fn likelihood(p: f64) -> String {
         format!("{:.0}%", p * 100.)
     }
 }
-fn ranges(s: &str) -> Vec<Range<usize>> {
+pub(crate) fn ranges(s: &str) -> Vec<Range<usize>> {
     let mut out = vec![];
     let mut i = s.char_indices().peekable();
     while let Some((a, c)) = i.next() {
@@ -359,7 +359,7 @@ impl State {
         Some(e)
     }
     pub fn word_field(&self, mut field: El) -> El {
-        if self.words.menu.is_none() && !self.edit.is_composing() {
+        if self.words.menu.is_none() && !self.edit.is_composing() && !self.diffusing() {
             // Keep link indices stable when the caret moves on pointer-down.
             // open_word distinguishes the visible marks from the one at the caret.
             for mark in &self.grammar.marks {
@@ -423,9 +423,10 @@ impl State {
                 .color(grey)
         };
         let m = self.words.menu.as_ref();
+        let quiet = m.is_none() && !self.diffusing();
         let baseline =
             rune::text::primary_extents(FONT).map_or(6., |(a, d)| (a - d.abs()) * 17. / 2.);
-        if m.is_none() && !self.edit.is_composing() {
+        if quiet && !self.edit.is_composing() {
             for mark in &self.grammar.marks {
                 if grammar::at_caret(&mark.range, self.edit.focus) {
                     continue;
@@ -464,7 +465,7 @@ impl State {
         if let Some([x, y, w, h]) = m
             .filter(|m| m.choices.is_empty())
             .and(anchor)
-            .or(self.words.hover.filter(|_| m.is_none()))
+            .or(self.words.hover.filter(|_| quiet))
         {
             root = root.child(
                 el().key("word-underline")

@@ -6,7 +6,7 @@ This directory is the maintained source for verifying what the writer sees and h
 
 - Release binaries built at the head under test; `.agents/skills/verify/scripts/doctor 8791` shows no `FAIL`.
 - Every drive runs through `look`, which uses a temporary `TOT_HOME` and a default size of 1080x720.
-- Pick exactly one engine per drive: `--fake-suggest`, `--context-fixture`, or `TOT_ENGINE_URL` for a private engine from `smoke <port> --hold`. Never the owner's 8765.
+- Pick exactly one engine per drive: `--fake-suggest`, `--context-fixture`, `--diffuse-fixture`, or `TOT_ENGINE_URL` for a private engine from `smoke <port> --hold`. Never the owner's 8765.
 
 ## Driving conventions
 
@@ -24,6 +24,7 @@ This directory is the maintained source for verifying what the writer sees and h
 
 - [Tab completion](./tab-completion.md): the grey suggestion after the caret, Tab, Esc and typing through.
 - [Word choice and surprise](./word-choice.md): hover, the click menu of alternatives, and the Cmd+P probability view.
+- [Diffusion](./diffusion.md): select a sentence, pause, and it crystallizes into rewrites; Up/Down, Enter, Esc.
 - [Grammar](./grammar.md): Cmd+G, dotted marks and the fix menu.
 - [White view](./white-view.md): Cmd+I or the dot, the context graph, model and switches.
 - [Sound](./sound.md): typing and Tab sounds, the on/off switch and the listen file.

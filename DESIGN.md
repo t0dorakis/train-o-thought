@@ -72,6 +72,21 @@ The owner's pen sketch, traced, centered on a white rounded square inside the 82
 - **Selected choice** in Ink, others in Ghost. Up and Down move the selection, and the word in the text changes live so you read it in its sentence. Enter or a click keeps it as one undo step. Esc puts the original back.
 - **While waiting** for the first list (about 0.2 to 0.4 s), the underline stays and nothing else is drawn.
 
+## Diffusion
+
+Selecting a sentence offers rewrites of it. Tab completion stays the default, and nothing about diffusion is visible without a selection.
+
+- **Trigger:** select at least three words (at most 600 characters) and hold still for 0.7 s. A quicker copy, delete or retype never sees it. A single word or two keeps the word menu and the normal selection.
+- **Dissolve:** the selected span turns into block characters (`░ ▒ ▓ █`) in Ghost grey, one per character, on the Quiet selection ground. The glyphs shimmer at 12 frames a second. This dissolve is the only frame the app invents.
+- **Crystallize:** the span then shows the model's real intermediate denoising states. Each still-noisy token is a short run of glyphs, about as wide as the original's characters per token; settled words appear in Ink, in the model's own order, often punctuation and joints first. The first rewrite previews inline in the sentence.
+- **Alternatives:** up to three rewrites sit directly below the span's last line, flush with the text column, in Geist Mono 12/20 on a black band. The selected one is Ink, the others Ghost. Each crystallizes in its own row as it arrives. A rewrite that repeats another or the original is dropped.
+- **Keys:** Up and Down choose a rewrite and preview it inline. Enter keeps it as one undo step and leaves the caret after it; Enter before that rewrite has settled does nothing. Esc puts the original back, keeps the selection and does not start again for that selection. Clicking a row keeps it.
+- **Leaving:** any other key leaves the mode first and then does what it always does, so typing replaces the selection, Cmd+C copies the original and Shift+arrows extend the selection. Moving the caret or the selection also leaves it.
+- **Quiet:** while the mode is open, word hover, grammar marks and surprise indices hide, because their positions belong to the original text. With no diffusion model installed, or the engine busy, nothing appears.
+- **No states:** a backend that returns rewrites without intermediate states gets a calm synthetic reveal: the rewrite's characters settle from noise in a fixed scattered order over 0.8 s.
+
+**Implementation decision:** `/diffuse` streams frames as NDJSON, so the first real state appears after one model pass instead of after the whole run. The engine computes the context once per selection and reuses its keys and values for every step (Fast-dLLM dual cache), which made a 12-token rewrite about 3x faster at the same quality on the test sentences.
+
 ## Surprise view
 
 Cmd+P shows how expected each word was. Every word gets its probability as the same 9 px Ghost index at its top right. Words above 20% probability, the predictable ones, turn Ghost grey. Everything else stays Ink. The view refreshes about 0.6 s after typing stops. A 12 px Ghost caption at the bottom edge explains the numbers; it sits on a black band and hides while a word menu is open. Cmd+P again hides the view.

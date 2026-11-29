@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tot_engine::{
-    Config, State,
+    Config, DiffuseConfig, State,
     fast::{FastWorker, GenerationRequest},
     prompt::SEPARATOR,
     router,
@@ -101,6 +101,7 @@ fn config(port: u16, dir: &Path) -> Config {
         models_dir: dir.join("models"),
         samples_dir: dir.join("samples"),
         words: None,
+        diffuse: None,
         event_log: dir.join(".train-o-thought/events.jsonl"),
         home: dir.into(),
     }
@@ -843,4 +844,140 @@ async fn context_reports_the_selected_models_window() {
     assert_eq!(window(&engine).await, 4096);
     settings(&engine, Some(json!({"model":"nested"}))).await;
     assert_eq!(window(&engine).await, 131072);
+}
+
+fn diffuse_engine(dir: &Path, idle_ms: u64) -> Config {
+    let mut config = config(9, dir);
+    config.diffuse = Some(DiffuseConfig::new(
+        "/bin/sh".into(),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diffuse-child.sh"),
+        dir.join("diffuse.log"),
+        std::time::Duration::from_millis(idle_ms),
+    ));
+    config
+}
+
+async fn diffuse_lines(port: u16, span: &str) -> (StatusCode, Vec<Value>) {
+    let mut r = client()
+        .post(format!("http://127.0.0.1:{port}/diffuse"))
+        .json(&json!({"before": "x", "span": span, "after": "y"}))
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let mut body = Vec::new();
+    while let Some(chunk) = r.chunk().await.unwrap() {
+        body.extend_from_slice(&chunk);
+    }
+    let lines = String::from_utf8(body)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (status, lines)
+}
+
+fn diffuse_log(dir: &Path) -> Vec<String> {
+    fs::read_to_string(dir.join("diffuse.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn diffuse_without_weights_says_not_available() {
+    let engine = engine(9).await;
+    let (status, lines) = diffuse_lines(engine.port, "a whole sentence").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        lines,
+        [json!({"available": false, "error": "diffusion not available"})]
+    );
+}
+
+#[tokio::test]
+async fn diffuse_streams_states_starts_lazily_and_reuses_the_worker() {
+    let home = tempfile::tempdir().unwrap();
+    let engine = engine_with(diffuse_engine(home.path(), 60_000)).await;
+    assert!(diffuse_log(home.path()).is_empty(), "never at startup");
+    let (status, lines) = diffuse_lines(engine.port, "a b").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        lines,
+        [
+            json!({"alts":1,"tokens":2,"steps":2}),
+            json!({"alt":0,"step":1,"state":[1," b"]}),
+            json!({"alt":0,"step":2,"state":[" a b"]}),
+            json!({"alt":0,"text":" a b","keep":true}),
+            json!({"done":true,"model":"dream-fixture","ms":1}),
+        ]
+    );
+    let (_, again) = diffuse_lines(engine.port, "a b").await;
+    assert_eq!(again.len(), 5);
+    let log = diffuse_log(home.path());
+    assert_eq!(log.iter().filter(|l| *l == "start").count(), 1, "{log:?}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&log[1]).unwrap(),
+        json!({"op":"rewrite","before":"x","span":"a b","after":"y"})
+    );
+    let (status, lines) = diffuse_lines(engine.port, " ").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(lines[0]["available"], false);
+}
+
+#[tokio::test]
+async fn a_closed_client_cancels_the_run_and_the_next_request_proceeds() {
+    let home = tempfile::tempdir().unwrap();
+    let engine = engine_with(diffuse_engine(home.path(), 60_000)).await;
+    let mut r = client()
+        .post(format!("http://127.0.0.1:{}/diffuse", engine.port))
+        .json(&json!({"before": "x", "span": "slow one", "after": "y"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let first = r.chunk().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).starts_with("{\"alts\""));
+    drop(r);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !diffuse_log(home.path())
+        .iter()
+        .any(|l| l.contains("cancel"))
+    {
+        assert!(tokio::time::Instant::now() < deadline, "no cancel line");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let (status, lines) = diffuse_lines(engine.port, "a b").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lines.last().unwrap()["done"], true);
+    assert_eq!(
+        diffuse_log(home.path())
+            .iter()
+            .filter(|l| *l == "start")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_bad_frame_retires_the_worker_and_idle_reaps_it() {
+    let home = tempfile::tempdir().unwrap();
+    let engine = engine_with(diffuse_engine(home.path(), 150)).await;
+    let (status, lines) = diffuse_lines(engine.port, "broken frame").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(lines, [json!({"done":true,"error":"diffusion failed"})]);
+    let (_, lines) = diffuse_lines(engine.port, "a b").await;
+    assert_eq!(lines.len(), 5);
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    let (_, lines) = diffuse_lines(engine.port, "a b").await;
+    assert_eq!(lines.len(), 5);
+    // broken frame, a fresh start, and one more after the idle reap
+    assert_eq!(
+        diffuse_log(home.path())
+            .iter()
+            .filter(|l| *l == "start")
+            .count(),
+        3
+    );
 }

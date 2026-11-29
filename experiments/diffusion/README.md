@@ -1,5 +1,7 @@
 # Text diffusion prototype (phase 1)
 
+> The sampler (`diffusion.py`) and the worker moved to `engine/` (`engine/diffusion.py`, `engine/diffuse_worker.py`) for the `/diffuse` route; the scripts here import them from there. Run them with the engine environment (`engine/.venv/bin/python`). The worker protocol below is the phase-1 one; the engine worker speaks `rewrite` and `cancel` (see `engine/diffuse_worker.py`).
+
 A local prototype of a text diffusion language model, outside the app. It runs three operations on any text: **infill** a gap, **renoise** a marked span, and **continue** the text. It records every intermediate denoising state, so a UI could show a sentence "crystallizing" in place. Nothing in `app/` or `engine-rs/` changed.
 
 Measured 2026-11-29 on the M4 Max (36 GB) with the owner's engine idle beside it. Models were loaded one at a time.

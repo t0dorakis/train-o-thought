@@ -1,6 +1,6 @@
 # Rust engine
 
-`engine/run.sh` execs the release binary: the app API on `127.0.0.1:8765`, a managed completion worker on IPv6 loopback (same port number) and a words worker started on first use. Build with `cargo build --release --locked` here and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-it); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
+`engine/run.sh` execs the release binary: the app API on `127.0.0.1:8765`, a managed completion worker on IPv6 loopback (same port number), and a words worker and a diffusion worker, each started on first use. Build with `cargo build --release --locked` here and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-it); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
 
 ## Run on a private port
 
@@ -67,9 +67,19 @@ Read once at startup; restart to pick up changes, including new model directorie
 | `TOT_WORDS_PYTHON` | set by `run.sh` | Python that runs the words worker; empty disables word tools |
 | `TOT_WORDS_MODEL` | `gemma-4-E2B-4bit` | Word-tools model, independent of the completion model |
 | `TOT_WORDS_SCRIPT` | `engine/words_worker.py` | Words worker script, for relocated installs |
+| `TOT_DIFFUSE_PYTHON` | set by `run.sh` | Python that runs the diffusion worker; empty disables `/diffuse` |
+| `TOT_DIFFUSE_MODEL_DIR` | `$TOT_MODELS_DIR/.diffusion/dream-v0-base-7b-4bit` | Dream weights (MLX 4-bit, about 4 GB on disk, 5 GB resident). Missing weights turn `/diffuse` off; the engine still starts |
+| `TOT_DIFFUSE_SCRIPT` | `engine/diffuse_worker.py` | Diffusion worker script, for relocated installs |
+| `TOT_DIFFUSE_IDLE_SECS` | `300` | Seconds of no `/diffuse` use before the worker and its 5 GB are released |
 
 Add routes through `router(state)`. Snapshot model and text choices before inference; never hold a state lock across worker I/O. The request body limit is 8 MiB.
 
 ## Word tools
 
 The words worker handles only tokenization, token probability and KV caching. One request uses it at a time; an overlapping request returns an empty list, as does every request when word tools are disabled. `/alternatives` uses the word and English/German language hints, not the sentence. `/surprise` scores only the last 6,000 scalars, omits the document's first word and any clipped word, and reports byte ranges into the original document.
+
+## Diffusion
+
+`/diffuse` runs `engine/diffuse_worker.py` (Dream-v0-Base-7B, MLX 4-bit, built by `experiments/diffusion/prepare.py`). The worker starts on the first request, never at engine start, and loads in about 2.5 s from a warm disk. It is reaped after `TOT_DIFFUSE_IDLE_SECS` without use and on shutdown. One rewrite uses it at a time; a second request waits up to 5 s, then gets 503. When the client disconnects, the engine writes `{"op":"cancel"}` to the worker, which stops between steps, so the next selection starts at once. Frames are relayed as typed JSON, capped at 256 KiB each; text is never logged.
+
+The worker computes the full sequence once with the span masked, keeps the keys and values of the context, and then recomputes only the span for each step (Fast-dLLM's dual cache, one block). The first alternative is greedy; the other two sample at temperature 0.8, top-p 0.95.

@@ -17,4 +17,5 @@ if [ -n "${TOT_FAST_MODEL_DIR:-}" ]; then
     export TOT_FAST_MODEL="${TOT_FAST_MODEL:-$(basename "$TOT_FAST_MODEL_DIR")}"
 fi
 export TOT_WORDS_PYTHON="${TOT_WORDS_PYTHON-$ROOT/engine/.venv/bin/python}"
+export TOT_DIFFUSE_PYTHON="${TOT_DIFFUSE_PYTHON-$ROOT/engine/.venv/bin/python}"
 exec "$BIN"

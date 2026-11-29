@@ -1,4 +1,4 @@
-"""Masked text diffusion on MLX: infill, renoise and continue with a step trace.
+"""Masked text diffusion on MLX: infill, renoise, continue and the engine's rewrite.
 
 The models are ordinary mlx-lm Qwen2/Qwen3 checkpoints whose attention runs
 without a causal mask. Dream shifts logits right by one position (it was
@@ -19,6 +19,10 @@ import mlx.core as mx
 from mlx_lm import load
 
 MASK_GLYPH = "\u2591"  # light shade, one per masked token in traces
+BEFORE_TOKENS = 192  # rewrite window: context kept on each side of the span
+AFTER_TOKENS = 96
+MAX_SPAN_TOKENS = 64
+MAX_STEPS = 16
 GAP = re.compile(r"\[gap(?::(\d+))?\]")
 SPAN = re.compile(r"\[\[(.*?)\]\]", re.S)
 
@@ -170,6 +174,144 @@ class Diffuser:
 
     def _frame(self, before: str) -> list[int]:
         return self.encode(self.fam.prefix) + self.encode(before)
+
+    # -- engine: rewrite one span ----------------------------------------------
+    def _layer(self, layer, h, offset, ctx=None):
+        """One Qwen2 block without a mask. ctx holds the cached keys and values of
+        the context left and right of h; returns the new h and h's own keys/values."""
+        attn = layer.self_attn
+        x = layer.input_layernorm(h)
+        B, L, _ = x.shape
+        q = attn.q_proj(x).reshape(B, L, attn.n_heads, -1).transpose(0, 2, 1, 3)
+        k = attn.k_proj(x).reshape(B, L, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
+        v = attn.v_proj(x).reshape(B, L, attn.n_kv_heads, -1).transpose(0, 2, 1, 3)
+        q, k = attn.rope(q, offset=offset), attn.rope(k, offset=offset)
+        kk, vv = k, v
+        if ctx is not None:
+            kk = mx.concatenate([ctx[0], k, ctx[2]], axis=2)
+            vv = mx.concatenate([ctx[1], v, ctx[3]], axis=2)
+        o = mx.fast.scaled_dot_product_attention(q, kk, vv, scale=attn.scale, mask=None)
+        h = h + attn.o_proj(o.transpose(0, 2, 1, 3).reshape(B, L, -1))
+        return h + layer.mlp(layer.post_attention_layernorm(h)), k, v
+
+    def _head(self, h) -> mx.array:
+        inner = self.model.model
+        h = inner.norm(h)
+        out = inner.embed_tokens.as_linear(h) if self.model.args.tie_word_embeddings else self.model.lm_head(h)
+        return out[0].astype(mx.float32)
+
+    def _prefill(self, ids: list[int], a: int, b: int):
+        """Full pass over the all-masked sequence. Returns the logits for the span
+        and, per layer, the keys and values of the context outside x[a-1:b].
+
+        Dual cache (Fast-dLLM): later steps recompute only x[a-1:b] and reuse the
+        context's keys and values from this pass. Position a-1 is recomputed because
+        Dream predicts token i at i-1."""
+        h = self.model.model.embed_tokens(mx.array([ids]))
+        ctx = []
+        for layer in self.model.model.layers:
+            h, k, v = self._layer(layer, h, 0)
+            ctx.append((k[:, :, : a - 1], v[:, :, : a - 1], k[:, :, b:], v[:, :, b:]))
+        logits = self._head(h)[a - 1 : b - 1]
+        mx.eval(logits, ctx)
+        return logits, ctx
+
+    def _span_logits(self, x: list[int], a: int, b: int, ctx) -> mx.array:
+        h = self.model.model.embed_tokens(mx.array([x[a - 1 : b]]))
+        for layer, c in zip(self.model.model.layers, ctx):
+            h, _, _ = self._layer(layer, h, a - 1, c)
+        return self._head(h)[: b - a]
+
+    def segments(self, ids: list[int], strip_space: bool) -> list:
+        """A state for the app: decoded runs of settled tokens as strings, and the
+        number of still-masked tokens between them as integers. EOS shows as nothing."""
+        out: list = []
+        run: list[int] = []
+        for t in ids:
+            if t == self.fam.mask_id:
+                if run:
+                    out.append(self.tok.decode(run))
+                    run = []
+                if out and isinstance(out[-1], int):
+                    out[-1] += 1
+                else:
+                    out.append(1)
+            elif t not in self.fam.eos_ids:
+                run.append(t)
+        if run:
+            out.append(self.tok.decode(run))
+        if strip_space and out and isinstance(out[0], str) and out[0].startswith(" "):
+            out[0] = out[0][1:]
+        return [s for s in out if s != ""]
+
+    def rewrite(self, before: str, span: str, after: str, emit, cancelled=lambda: False,
+                alternatives: int = 3, before_tokens: int = BEFORE_TOKENS,
+                after_tokens: int = AFTER_TOKENS, max_steps: int = MAX_STEPS, cached: bool = True) -> None:
+        """Regenerate span so it fits both sides, several times, and emit every state.
+
+        Each alternative replaces exactly the characters of span: its leading and
+        trailing whitespace stay. Emits {"alts","tokens","steps"} first, then
+        {"alt","step","state"} per step, {"alt","text","keep"} per alternative and
+        {"done":true,...} last. keep is false for a repeat or the original."""
+        if not self.fam.shift:
+            raise ValueError("rewrite supports the Dream family only")
+        core = span.strip()
+        if not core:
+            raise ValueError("empty span")
+        lead = span[: len(span) - len(span.lstrip())]
+        trail = span[len(span.rstrip()):]
+        left = before + lead
+        # BPE words carry their leading space: let the span own it.
+        moved = left.endswith(" ")
+        if moved:
+            left = left[:-1]
+        n = len(self.encode((" " if moved else "") + core))
+        if n > MAX_SPAN_TOKENS:
+            raise ValueError("span too long")
+        head = self.encode(self.fam.prefix) + (self.encode(left)[-before_tokens:] if before_tokens else [])
+        tail = self.encode(trail + after)[:after_tokens]
+        a, b = len(head), len(head) + n
+        ids = head + [self.fam.mask_id] * n + tail
+        steps = max(1, min(n, max_steps))
+        emit({"alts": alternatives, "tokens": n, "steps": steps})
+        t0 = time.perf_counter()
+        logits0, ctx = self._prefill(ids, a, b)
+        ts = [1 - (1 - 1e-3) * i / steps for i in range(steps + 1)]
+        seen = {core}
+        for j in range(alternatives):
+            # The first alternative is the model's most likely span; the others sample.
+            temperature, top_p = (0.0, None) if j == 0 else (0.8, 0.95)
+            mx.random.seed(j)
+            x = list(ids)
+            for i in range(steps):
+                if cancelled():
+                    emit({"done": True, "cancelled": True})
+                    return
+                masked = [p for p in range(a, b) if x[p] == self.fam.mask_id]
+                if not masked:
+                    break
+                if i == 0:
+                    logits = logits0
+                elif cached:
+                    logits = self._span_logits(x, a, b, ctx)
+                else:  # exact: a full pass per step, for comparisons
+                    logits = self.logits(x)[a:b]
+                logits = logits[mx.array([p - a for p in masked])]
+                logits[:, self.fam.mask_id] = -1e9
+                conf, x0 = sample(logits, temperature, top_p, "entropy")
+                k = len(masked) if i == steps - 1 else max(1, int(len(masked) * (1 - ts[i + 1] / ts[i]) + 1e-6))
+                order = mx.argsort(-conf)[:k]
+                mx.eval(order, x0)
+                x0l = x0.tolist()
+                for q in order.tolist():
+                    x[masked[q]] = x0l[q]
+                emit({"alt": j, "step": i + 1, "state": self.segments(x[a:b], moved)})
+            gen = [t for t in x[a:b] if t not in self.fam.eos_ids]
+            text = self.tok.decode(gen).strip()
+            keep = bool(text) and text not in seen
+            seen.add(text)
+            emit({"alt": j, "text": lead + text + trail, "keep": keep})
+        emit({"done": True, "model": self.name, "ms": round((time.perf_counter() - t0) * 1000)})
 
     # -- operations ----------------------------------------------------------
     def infill(self, text: str, tokens: int = 12, steps: int | None = None, **kw) -> Result:
