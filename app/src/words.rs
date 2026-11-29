@@ -59,6 +59,14 @@ fn percent(p: f64) -> String {
         format!("{:.1}%", p * 100.).trim_start_matches('0').into()
     }
 }
+// Surprise labels: whole percents only. Anything under one percent reads "<1%".
+fn likelihood(p: f64) -> String {
+    if p < 0.01 {
+        "<1%".into()
+    } else {
+        format!("{:.0}%", p * 100.)
+    }
+}
 fn ranges(s: &str) -> Vec<Range<usize>> {
     let mut out = vec![];
     let mut i = s.char_indices().peekable();
@@ -532,15 +540,36 @@ impl State {
             root = root.child(list);
         }
         if m.is_none() {
+            let label = TextStyle::new(9., 400.).mono().lh(10.);
             for w in &self.words.scores {
                 if let Some([x, y, width, h]) = cx.window_layout(&format!("score-{}", w.start)) {
+                    // Center each label over its own word so it never reads as the next word's.
+                    let s = likelihood(w.p);
+                    let dx = (width - rune::text::advance(&s, label)) / 2.;
                     root = root.child(
-                        index(percent(w.p))
+                        index(s)
                             .key(format!("surprise-{}", w.start))
-                            .absolute(x + width, y + h / 2. - 17.),
+                            .absolute(x + dx, y + h / 2. - 17.),
                     );
                 }
             }
+        }
+        if self.words.surprise
+            && let Some([x, _, width, _]) = cx.window_layout("editor")
+        {
+            let caption = "% = how likely the model thought each word was, given the words before it. grey: over 20%";
+            let style = TextStyle::new(12., 400.).mono().lh(20.);
+            let lines = (rune::text::advance(caption, style) / width.max(1.)).ceil();
+            let h = cx.layout_size("ground").map_or(720., |r| r[1]);
+            root = root.child(
+                text(caption)
+                    .key("surprise-caption")
+                    .font(style)
+                    .color(grey)
+                    .wrap()
+                    .w(width)
+                    .absolute(x, h - 24. - 20. * lines),
+            );
         }
         root
     }
