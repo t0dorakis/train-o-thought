@@ -1,5 +1,6 @@
-//! Diffusion: select a span of a few words, pause, and it dissolves into noise
-//! and crystallizes into alternatives that fit both sides. DESIGN.md, Diffusion.
+//! Diffusion: select a span of a few words and pause, and a small dithered mark
+//! offers a rewrite. Clicking it (or Tab) dissolves the span into noise, which
+//! crystallizes into alternatives that fit both sides. DESIGN.md, Diffusion.
 use super::*;
 use serde_json::{Value, json};
 use std::{
@@ -15,6 +16,9 @@ const MIN_WORDS: usize = 3;
 const MAX_CHARS: usize = 300;
 const NOISE: [char; 8] = ['░', '▒', '▓', '█', '▒', '░', '▓', '▒'];
 const FPS: f64 = 12.;
+// The offer: one dithered block above the selection's end, faded in.
+const HINT: &str = "▒";
+const HINT_FADE: f64 = 0.2;
 // A backend that sends no states gets a calm synthetic reveal of its text.
 const REVEAL: f64 = 0.8;
 
@@ -68,6 +72,9 @@ impl Drop for Run {
 #[derive(Default)]
 pub struct Diffuse {
     due: Option<(f64, (usize, usize))>,
+    // The selection the mark offers to rewrite, and when it appeared.
+    hint: Option<((usize, usize), f64)>,
+    hint_hover: bool,
     dismissed: Option<(usize, usize)>,
     run: Option<Run>,
     now: f64,
@@ -330,6 +337,7 @@ impl State {
             self.diffuse.dismissed = None;
         }
         self.diffuse.due = None;
+        self.hide_hint();
         if a < b
             && self.diffuse.run.is_none()
             && self.diffuse.dismissed.is_none()
@@ -343,6 +351,36 @@ impl State {
     pub fn leave_diffuse(&mut self) {
         self.diffuse.run = None;
         self.diffuse.due = None;
+        self.hide_hint();
+    }
+
+    /// The selection the mark shows for, or is about to show for.
+    fn offered(&self) -> Option<(usize, usize)> {
+        let d = &self.diffuse;
+        d.hint.map(|(r, _)| r).or(d.due.map(|(_, r)| r))
+    }
+
+    fn hide_hint(&mut self) {
+        self.diffuse.hint = None;
+        self.diffuse.hint_hover = false;
+    }
+
+    fn selected(&self) -> (usize, usize) {
+        let e = &self.edit;
+        (e.anchor.min(e.focus), e.anchor.max(e.focus))
+    }
+
+    /// The mark's click or Tab: start on the selection it was offered for, while
+    /// that selection still holds and qualifies.
+    fn start_offered(&mut self) -> bool {
+        let Some(range) = self.offered() else {
+            return false;
+        };
+        if self.selected() != range || !self.qualifies(range.0, range.1) {
+            return false;
+        }
+        self.start_diffuse(range);
+        true
     }
 
     fn start_diffuse(&mut self, range: (usize, usize)) {
@@ -351,6 +389,8 @@ impl State {
         };
         self.close_words();
         self.clear(Outcome::Superseded, None);
+        self.diffuse.due = None;
+        self.hide_hint();
         let t = &self.edit.text;
         let original = t[range.0..range.1].to_owned();
         let lead = original[..original.len() - original.trim_start().len()].to_owned();
@@ -400,17 +440,19 @@ impl State {
         if let Some((at, range)) = self.diffuse.due {
             if now + 0.0001 >= at {
                 self.diffuse.due = None;
-                let sel = (
-                    self.edit.anchor.min(self.edit.focus),
-                    self.edit.anchor.max(self.edit.focus),
-                );
-                if sel == range && self.qualifies(range.0, range.1) {
-                    self.start_diffuse(range);
+                if self.selected() == range && self.qualifies(range.0, range.1) {
+                    self.diffuse.hint = Some((range, now));
                     dirty = true;
                 }
             } else {
                 tx.wake_after(Duration::from_secs_f64(at - now));
             }
+        }
+        if let Some((_, at)) = self.diffuse.hint
+            && now - at < HINT_FADE + 0.05
+        {
+            tx.wake_after(Duration::from_secs_f64(1. / 30.));
+            dirty = true;
         }
         if let Some(run) = &mut self.diffuse.run {
             dirty |= run.take_frames(now);
@@ -459,11 +501,22 @@ impl State {
                 }
                 return false;
             }
-            if k.key == Key::Escape
-                && plain
-                && let Some((_, range)) = self.diffuse.due.take()
-            {
-                self.diffuse.dismissed = Some(range);
+            // Tab has no other meaning with a selection (no ghost shows then).
+            if k.key == Key::Tab && plain && self.start_offered() {
+                tx.instant();
+                return true;
+            }
+            if k.key == Key::Escape && plain {
+                let offered = self.diffuse.hint.map(|(r, _)| r);
+                if let Some(range) = offered.or(self.diffuse.due.take().map(|(_, r)| r)) {
+                    self.diffuse.dismissed = Some(range);
+                    self.diffuse.due = None;
+                    self.hide_hint();
+                    if offered.is_some() {
+                        tx.instant();
+                        return true;
+                    }
+                }
             }
             return false;
         }
@@ -512,6 +565,18 @@ impl State {
     }
 
     pub fn diffuse_field(&self, mut field: El) -> El {
+        // Track the selection's last visible glyph so the mark can sit above it.
+        if let Some((a, b)) = self.offered()
+            && let Some(span) = self.edit.text.get(a..b)
+            && let Some((i, c)) = span.trim_end().char_indices().next_back()
+        {
+            field = field.text_highlight(
+                rune::TextHighlight::new(a + i..a + i + c.len_utf8(), Color::TRANSPARENT)
+                    .key("diffuse-hint-at")
+                    .pad(0.)
+                    .vpad(0.),
+            );
+        }
         let Some(run) = self.diffuse.run.as_ref().filter(|r| r.open) else {
             return field;
         };
@@ -544,7 +609,7 @@ impl State {
     /// The alternatives, quiet and small, directly below the span's last line.
     pub fn diffuse_overlay(&self, root: El, cx: &mut Cx<State>, left: f32, width: f32) -> El {
         let Some(run) = self.diffuse.run.as_ref().filter(|r| r.open) else {
-            return root;
+            return self.diffuse_hint(root, cx);
         };
         let Some([_, y, _, h]) = cx.window_layout("diffuse-end") else {
             return root;
@@ -582,6 +647,45 @@ impl State {
             );
         }
         root.child(list)
+    }
+}
+
+impl State {
+    /// One dithered block at the top right of the selection's last glyph, in the
+    /// band the surprise indices use. Grey, Ink on hover; a click starts.
+    fn diffuse_hint(&self, root: El, cx: &mut Cx<State>) -> El {
+        let Some((_, at)) = self.diffuse.hint else {
+            return root;
+        };
+        let Some([x, y, w, h]) = cx.window_layout("diffuse-hint-at") else {
+            return root;
+        };
+        let fade = ((self.diffuse.now - at) / HINT_FADE).clamp(0., 1.) as f32;
+        let color = if self.diffuse.hint_hover {
+            ink("#E6E6E6")
+        } else {
+            ink("#5C5C5C").alpha(fade)
+        };
+        // A 16 pt target around an 11 pt glyph, so the small mark is easy to hit.
+        root.child(
+            el().key("diffuse-hint")
+                .absolute(x + w - 3., y + h / 2. - 21.)
+                .size(16., 16.)
+                .preserve_focus_on_press(true)
+                .on_hover_change(|s: &mut State, over, _| s.diffuse.hint_hover = over)
+                .on_press_tx(|s: &mut State, tx| {
+                    if s.start_offered() {
+                        tx.instant();
+                    }
+                })
+                .child(
+                    text(HINT)
+                        .key("diffuse-hint-glyph")
+                        .font(TextStyle::new(11., 400.).mono().lh(11.))
+                        .color(color)
+                        .absolute(5., 3.),
+                ),
+        )
     }
 }
 

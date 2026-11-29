@@ -1,10 +1,12 @@
 # Diffusion (rewrite a selected sentence)
 
-Selecting three or more words and pausing 0.7 s dissolves the span into block glyphs; it crystallizes, using the model's real denoising states, into up to three rewrites that fit both sides. Up and Down pick, Enter keeps, Esc restores. `DESIGN.md` under Diffusion has the behaviour, `docs/seam.md` the `/diffuse` route.
+Selecting three or more words and pausing 0.7 s shows one small grey `▒` mark above the selection's end. Clicking it, or Tab, dissolves the span into block glyphs; it crystallizes, using the model's real denoising states, into up to three rewrites that fit both sides. Up and Down pick, Enter keeps, Esc restores. `DESIGN.md` under Diffusion has the behaviour, `docs/seam.md` the `/diffuse` route.
 
 ## Sub-features
 
 - `pause`: nothing is requested or drawn before 0.7 s of a still selection.
+- `mark`: after the pause `diffuse-hint` (glyph `diffuse-hint-glyph`, `▒`, `#5c5c5cff`; Ink on hover) sits at the top right of `diffuse-hint-at`, the selection's last glyph. No `/diffuse` request until a click or Tab.
+- `mark-leaves`: Shift+arrows, a caret move, typing, Esc and the white view remove it; Cmd+C keeps it. After Esc, Tab does not start that selection.
 - `dissolve`: `editor` text shows `░▒▓█` in place of the span; `diffuse-list` with `diffuse-alt-N` rows appears.
 - `crystallize`: settled words replace glyphs step by step; the first rewrite previews inline.
 - `pick` / `keep`: Down previews row 1 inline (Ink), Enter writes it as one undo step.
@@ -13,19 +15,23 @@ Selecting three or more words and pausing 0.7 s dissolves the span into block gl
 
 ## How to get to it (user POV)
 
-Drag across a sentence (or Shift+arrows over it), let go and wait. Up/Down, Enter or Esc.
+Drag across a sentence (or Shift+arrows over it), let go and wait for the small mark. Click it or press Tab. Up/Down, Enter or Esc.
 
 ## Driving it with look
 
-Preconditions: baseline. `--diffuse-fixture` streams canned states for any span (alternatives "We wandered down to the river.", "We were sitting by the water.", "We walked along the dark river."). In 1080x720 the middle sentence of the draft below is bytes 11..40; the drag covers it and ends at 0.5 s. `--fake-suggest` turns diffusion off (no engine), so it cannot drive this feature.
+Preconditions: baseline. `--diffuse-fixture` streams canned states for any span (alternatives "We wandered down to the river.", "We were sitting by the water.", "We walked along the dark river.") and answers `/surprise` with 5% for every word after the first. In 1080x720 the middle sentence of the draft below is bytes 11..40; the drag covers it and ends at 0.5 s, and the mark appears at 1.2 s. `--fake-suggest` turns diffusion off (no engine, no mark), so it cannot drive this feature.
 
-- **Mid-crystallize:** `.agents/skills/verify/scripts/look diffuse 'Rain fell. We were walking at the river. Then night came.' '[{"t":0.2,"type":"drag","x":293,"y":126,"dx":296,"dur":0.3}]' 1.6 --diffuse-fixture --video`
+- **Mark:** `.agents/skills/verify/scripts/look diffuse-mark 'Rain fell. We were walking at the river. Then night came.' '[{"t":0.2,"type":"drag","x":293,"y":126,"dx":296,"dur":0.3},{"t":1.4,"type":"move","key":"diffuse-hint"}]' 1.6 --diffuse-fixture`
+  Proof: `diffuse-hint` in the tree, no `diffuse-list`, `look.log` has no `tot-diffuse start`; the PNG shows a tiny bright block just after "river.".
+
+- **Mid-crystallize:** `.agents/skills/verify/scripts/look diffuse 'Rain fell. We were walking at the river. Then night came.' '[{"t":0.2,"type":"drag","x":293,"y":126,"dx":296,"dur":0.3},{"t":1.3,"type":"click","key":"diffuse-hint"}]' 2.35 --diffuse-fixture --video`
   Proof: `editor` reads the first rewrite inline, a `diffuse-alt-N` row still holds glyphs; look at `app/proof/work/look/diffuse.png` and the MP4.
-- **Keep row 1:** add `{"t":2.3,"type":"key","name":"Down"},{"t":2.6,"type":"key","name":"Enter"}` and use 2.8 as the time. Proof: `draft after` holds "We were sitting by the water.".
-- **Real model:** start a private engine (`scripts/smoke 8791 --hold`; it takes the model slot), then the same `look` with `TOT_ENGINE_URL=http://127.0.0.1:8791` instead of `--diffuse-fixture`, at 4-6 s. The first selection loads Dream (about 2.5 s, 5 GB). `look.log` has `tot-diffuse start/first-state/first-final/done ms=` lines.
+- **Keep row 1:** add `{"t":3.5,"type":"key","name":"Down"},{"t":3.8,"type":"key","name":"Enter"}` and use 4.0 as the time (a `{"t":1.3,"type":"key","name":"Tab"}` start works the same as the click). Proof: `draft after` holds "We were sitting by the water.".
+- **Real model:** start a private engine (`scripts/smoke 8791 --hold`; it takes the model slot), then the same `look` (with the click or Tab) with `TOT_ENGINE_URL=http://127.0.0.1:8791` instead of `--diffuse-fixture`, at 4-6 s. The first selection loads Dream (about 2.5 s, 5 GB). `look.log` has `tot-diffuse start/first-state/first-final/done ms=` lines.
 
 ## Gotchas
 
 - Dream adds about 5 GB beside the completion model; the smoke keeps words off, so the two still fit. Do not test against the owner's 8765.
 - Spans over about 16 tokens get fewer steps than tokens and read worse; short sentences are the honest demo.
 - Coordinates move with `--size`; read the selection from `editor.selection` in the tree.
+- A `click` on `diffuse-hint` needs the mark in the tree at that moment (from 1.2 s here); earlier, use Tab.

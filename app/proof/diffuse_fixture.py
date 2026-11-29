@@ -6,6 +6,7 @@ texts (a backend without intermediate states) and 'off' answers 503.
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import re
 from threading import Thread
 import time
 
@@ -48,6 +49,12 @@ def diffuse_fixture(mode='states', delay=.06, hold=.4):
             if self.path == '/diffuse':
                 return self.diffuse()
             reply = b'{"id":"none","suggestion":"","model":"","ms":0}' if self.path == '/suggest' else b'{}'
+            if self.path == '/surprise':
+                # Every word after the first at 5%, so the surprise indices show.
+                text = body.get('text', '').encode()
+                spans = [m.span() for m in re.finditer(rb'[A-Za-z]+', text)][1:]
+                reply = json.dumps({'words': [{'start': a, 'end': b, 'p': .05} for a, b in spans],
+                                    'model': 'fixture', 'ms': 1}).encode()
             self.send_response(200)
             self.send_header('Content-Length', str(len(reply)))
             self.end_headers()
