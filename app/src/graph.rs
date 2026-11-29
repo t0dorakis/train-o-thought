@@ -1,12 +1,16 @@
 use crate::{State, engine, ink};
 use rune::{
     Color, Cursor, El, Phase, ScrollSpec, Shape, TextStyle, Tx, canvas, col, el, row, text,
+    text_input,
 };
 use serde_json::json;
 
 const FONT: TextStyle = TextStyle::new(12., 400.).mono().lh(20.);
 const INSET: f32 = 12.;
-const TEXT_H: f32 = 92.;
+const TEXT_H: f32 = 72.;
+const TEXT_GAP: f32 = 8.;
+const ADD_H: f32 = 36.;
+const TRIAL_H: f32 = 112.;
 
 fn label(value: impl Into<String>, quiet: bool) -> El {
     text(value.into())
@@ -15,7 +19,19 @@ fn label(value: impl Into<String>, quiet: bool) -> El {
 }
 
 fn count(tokens: Option<usize>) -> String {
-    tokens.map_or_else(|| "—".into(), |n| n.to_string())
+    tokens.map_or_else(|| "—".into(), grouped)
+}
+
+fn grouped(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn button(value: impl Into<String>, quiet: bool) -> El {
@@ -67,9 +83,10 @@ pub fn view(s: &State, w: f32, titlebar: El) -> El {
 }
 
 fn budget(s: &State, width: f32) -> El {
-    let (mut total, mut voice, mut draft) = (None, None, None);
+    let (mut total, mut voice, mut draft, mut window) = (None, None, None, None);
     if let Some(snapshot) = &s.inspector.snapshot {
         total = snapshot.tokens;
+        window = snapshot.context_window;
         if total.is_some() {
             voice = snapshot
                 .parts
@@ -94,15 +111,30 @@ fn budget(s: &State, width: f32) -> El {
             .child(el().w(voice as f32 * ratio).h_full().fill(Color::BLACK))
             .child(el().w(draft as f32 * ratio).h_full().fill(ink("#999999")));
     }
+    let used = match window {
+        Some(window) => format!("{} / {} tokens", count(total), grouped(window)),
+        None => format!("{} tokens", count(total)),
+    };
+    // A narrow window stacks the voice/draft split under the context window line.
+    let stacked = width < 600.;
+    let header = if stacked {
+        col().gap(8.)
+    } else {
+        row().justify_between()
+    };
     let mut budget = col()
         .w(width)
-        .h(59.)
+        .h(if stacked { 87. } else { 59. })
         .gap(8.)
         .key("context-budget")
         .child(
-            row()
-                .justify_between()
-                .child(label(format!("{} tokens", count(total)), false).key("budget-total"))
+            header
+                .child(
+                    row()
+                        .gap(16.)
+                        .child(label("context window", true))
+                        .child(label(used, false).key("budget-total")),
+                )
                 .child(
                     row()
                         .gap(16.)
@@ -112,12 +144,7 @@ fn budget(s: &State, width: f32) -> El {
         )
         .child(bar);
     if matches!((voice, draft), (Some(v), Some(d)) if v > d) {
-        budget = budget.child(
-            label("voice outweighs draft", true)
-                .key("budget-note")
-                .border_sides([0., 0., 1., 0.], ink("#B0B0B0"))
-                .w(154.),
-        );
+        budget = budget.child(label("hint: voice outweighs draft", true).key("budget-note"));
     }
     budget
 }
@@ -240,12 +267,12 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
     };
     let n = settings.texts.len() as f32;
     let model_h = 86. + settings.models.len() as f32 * 20.;
-    let (prompt, model, ghost) = if compact {
-        let y = n * (TEXT_H + 12.) + 72.;
+    let (prompt, model, trial) = if compact {
+        let y = n * (TEXT_H + TEXT_GAP) + ADD_H + 32.;
         (
             Node::new(0., y, width, 64.),
             Node::new(0., y + 84., width, model_h),
-            Node::new(0., y + 104. + model_h, width, 88.),
+            Node::new(0., y + 104. + model_h, width, TRIAL_H),
         )
     } else {
         let model_w = 264.;
@@ -254,23 +281,23 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
         (
             Node::new(middle_x, 44., 128., 64.),
             Node::new(model_x, 0., model_w, model_h),
-            Node::new(model_x, model_h + 28., model_w, 88.),
+            Node::new(model_x, model_h + 28., model_w, TRIAL_H),
         )
     };
     let prompt = prompt.position(s, "prompt", width);
     let model = model.position(s, "model", width);
-    let ghost = ghost.position(s, "ghost", width);
+    let trial = trial.position(s, "trial", width);
     let add = Node::new(
         if compact { 16. } else { 0. },
-        n * (TEXT_H + 12.),
+        n * (TEXT_H + TEXT_GAP),
         if compact { 124. } else { text_w },
-        40.,
+        ADD_H,
     )
     .position(s, "add", width);
     let mut height = (add.y + add.h)
         .max(prompt.y + prompt.h)
         .max(model.y + model.h)
-        .max(ghost.y + ghost.h);
+        .max(trial.y + trial.h);
     let mut wires = Shape::new();
     let mut cards = Vec::new();
     let mut names = std::collections::HashMap::new();
@@ -282,7 +309,7 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
         let default_x = if compact { 16. } else { 0. };
         let node = Node::new(
             default_x,
-            i as f32 * (TEXT_H + 12.),
+            i as f32 * (TEXT_H + TEXT_GAP),
             text_w - default_x,
             TEXT_H,
         )
@@ -316,7 +343,8 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
         } else {
             &sample.name
         };
-        cards.push(sample_card(node, &id, i, sample, title, share));
+        let confirm = s.inspector.confirm_delete.as_deref() == Some(sample.path.as_str());
+        cards.push(sample_card(node, &id, i, sample, title, share, confirm));
     }
     let (a, b) = if compact {
         (prompt.bottom(), model.top())
@@ -324,7 +352,7 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
         (prompt.right(), model.left())
     };
     wires = wire(wires, a, b, 1., false);
-    wires = wire(wires, model.bottom(), ghost.top(), 1., false);
+    wires = wire(wires, model.bottom(), trial.top(), 1., false);
     let mut graph = el()
         .key("context-graph")
         .size(width, height)
@@ -354,21 +382,37 @@ fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
             ),
         )
         .child(model_card(model, settings))
-        .child(
-            ghost.card("ghost", "ghost", true).child(
-                label(
-                    if s.inspector.ghost.is_empty() {
-                        "—"
-                    } else {
-                        s.inspector.ghost.trim_start()
-                    },
-                    true,
-                )
-                .key("context-ghost")
-                .w_full()
-                .truncate(),
-            ),
-        )
+        .child(trial_card(s, trial))
+}
+
+/// The seed line is editable; the model's continuation follows it in ink.
+fn trial_card(s: &State, node: Node) -> El {
+    let seed = text_input(&s.inspector.seed, FONT)
+        .key("trial-seed")
+        .label_static("Trial line")
+        .single_line()
+        .w_full()
+        .color(ink("#606060"))
+        .caret(Color::BLACK, ink("#D6D6D6"))
+        .placeholder(crate::context::TRIAL_SEED, ink("#B0B0B0"))
+        .no_focus_ring()
+        .border_sides([0., 0., 1., 0.], ink("#E0E0E0"))
+        .on_edit(|s: &mut State| &mut s.inspector.seed)
+        .on_input_change(State::seed_changed)
+        .on_submit(|_: &mut State, _| ());
+    let continuation = match &s.inspector.trial {
+        None => label("…", true),
+        Some(text) if text.trim().is_empty() => label("(nothing)", true),
+        Some(text) => label(text.trim_start(), false),
+    };
+    node.card("trial", "trial", false).child(seed).child(
+        continuation
+            .key("trial-text")
+            .mt(4.)
+            .w_full()
+            .wrap()
+            .max_lines(3),
+    )
 }
 
 fn sample_card(
@@ -378,11 +422,13 @@ fn sample_card(
     sample: &engine::Sample,
     title: &str,
     share: f32,
+    confirm: bool,
 ) -> El {
     let track = node.w - INSET * 2.;
     let path = sample.path.clone();
     let path_toggle = path.clone();
     let path_open = path.clone();
+    let path_delete = path.clone();
     let on = sample.on;
     let dot = el()
         .size(8., 8.)
@@ -405,14 +451,45 @@ fn sample_card(
                 }),
         )
         .child(
+            row()
+                .justify_between()
+                .child(
+                    label(format!("{} tokens", count(sample.tokens)), true)
+                        .key(format!("text-tokens-{i}")),
+                )
+                .child(
+                    row()
+                        .gap(12.)
+                        .child(
+                            button("open", true)
+                                .key(format!("open-text-{i}"))
+                                .on_press_tx(move |s: &mut State, tx| {
+                                    s.open_sample(&path_open, tx)
+                                }),
+                        )
+                        .child(
+                            button(if confirm { "sure?" } else { "delete" }, !confirm)
+                                .key(format!("delete-text-{i}"))
+                                .label(if confirm {
+                                    format!("Confirm delete {}", sample.path)
+                                } else {
+                                    format!("Delete {}", sample.path)
+                                })
+                                .on_press_tx(move |s: &mut State, tx| {
+                                    s.delete_sample(&path_delete, tx);
+                                }),
+                        ),
+                ),
+        )
+        .child(
             el().key(format!("text-share-{i}"))
                 .label(format!("Share {:.0}%", share * 100.))
                 .role("slider")
-                .size(track, 24.)
+                .size(track, 16.)
                 .cursor(Cursor::ResizeEw)
-                .child(el().absolute(0., 11.).size(track, 2.).fill(ink("#E0E0E0")))
+                .child(el().absolute(0., 7.).size(track, 2.).fill(ink("#E0E0E0")))
                 .child(
-                    el().absolute(0., 11.)
+                    el().absolute(0., 7.)
                         .size(track * share, 2.)
                         .fill(ink(if on { "#222222" } else { "#999999" })),
                 )
@@ -428,19 +505,6 @@ fn sample_card(
                     }
                     tx.instant();
                 }),
-        )
-        .child(
-            row()
-                .justify_between()
-                .child(
-                    label(format!("{} tokens", count(sample.tokens)), true)
-                        .key(format!("text-tokens-{i}")),
-                )
-                .child(
-                    button("open", true)
-                        .key(format!("open-text-{i}"))
-                        .on_press_tx(move |s: &mut State, tx| s.open_sample(&path_open, tx)),
-                ),
         )
 }
 

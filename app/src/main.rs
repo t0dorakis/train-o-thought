@@ -235,7 +235,7 @@ impl State {
         }
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut changed = self.poll_context(now);
+        let mut changed = self.poll_context(now, tx);
         if !self.inspector.open && !self.editing_context() {
             changed |= self.poll_words(now, tx);
         }

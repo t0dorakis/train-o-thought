@@ -2,11 +2,27 @@ use crate::{Outcome, State, engine, ink, markdown, storage};
 use rune::{Color, El, KeyEvent, Latest, TextEdit, Tx, Waker, el};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io, path::PathBuf, sync::mpsc, thread};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
+
+pub const TRIAL_SEED: &str = "I hate Terrance Malick.";
+const TRIAL_WAIT: f64 = 0.4;
 
 #[derive(Deserialize)]
 pub struct Context {
     pub tokens: Option<usize>,
+    #[serde(default)]
+    pub context_window: Option<usize>,
     pub parts: Vec<Piece>,
 }
 
@@ -24,6 +40,7 @@ pub struct Preferences {
     pub sound: bool,
     pub surprise: bool,
     pub positions: BTreeMap<String, [f32; 2]>,
+    pub trial: String,
 }
 
 impl Default for Preferences {
@@ -33,6 +50,7 @@ impl Default for Preferences {
             sound: true,
             surprise: false,
             positions: BTreeMap::new(),
+            trial: TRIAL_SEED.into(),
         }
     }
 }
@@ -41,7 +59,11 @@ enum Request {
     Read,
     Rescan,
     Update(Value),
+    Delete(String),
 }
+
+/// A reply from the settings worker: whether files were reread, what failed, and the view.
+type Reply = (bool, &'static str, Option<engine::Settings>);
 
 struct Draft {
     edit: TextEdit,
@@ -53,7 +75,11 @@ pub struct Inspector {
     pub open: bool,
     pub settings: Option<engine::Settings>,
     pub snapshot: Option<Context>,
-    pub ghost: String,
+    /// The trial seed line and the selected model's continuation; None while it is generating.
+    pub seed: TextEdit,
+    pub trial: Option<String>,
+    /// A text path whose delete waits for a second press.
+    pub confirm_delete: Option<String>,
     pub error: Option<String>,
     pub prefs: Preferences,
     pub share_drag: Option<(String, f32)>,
@@ -64,11 +90,14 @@ pub struct Inspector {
     draft: Option<Draft>,
     waker: Option<Waker>,
     requests: Option<mpsc::Sender<Request>>,
-    replies: Option<mpsc::Receiver<(bool, Option<engine::Settings>)>>,
+    replies: Option<mpsc::Receiver<Reply>>,
     worker: Option<thread::JoinHandle<()>>,
     pending: usize,
     context: Latest<Option<Context>>,
-    suggestion: Latest<Option<engine::Offer>>,
+    trial_due: Option<f64>,
+    trial_answer: Latest<Option<String>>,
+    // One trial generation at a time; a newer request skips older queued ones.
+    trial_lane: Arc<(Mutex<()>, AtomicU64)>,
 }
 
 impl Inspector {
@@ -80,13 +109,16 @@ impl Inspector {
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        let seed = TextEdit::new(Preferences::trial_seed(&prefs));
         Self {
             preferences_path,
             prefs,
             open: false,
             settings: None,
             snapshot: None,
-            ghost: String::new(),
+            seed,
+            trial: None,
+            confirm_delete: None,
             error: None,
             share_drag: None,
             node_drag: None,
@@ -99,7 +131,9 @@ impl Inspector {
             worker: None,
             pending: 0,
             context: Latest::default(),
-            suggestion: Latest::default(),
+            trial_due: None,
+            trial_answer: Latest::default(),
+            trial_lane: Arc::default(),
         }
     }
 
@@ -108,6 +142,16 @@ impl Inspector {
             && let Err(e) = storage::save(path, &serde_json::to_vec(&self.prefs).unwrap())
         {
             eprintln!("Saving {}: {e}", path.display());
+        }
+    }
+}
+
+impl Preferences {
+    fn trial_seed(&self) -> String {
+        if self.trial.trim().is_empty() {
+            TRIAL_SEED.into()
+        } else {
+            self.trial.clone()
         }
     }
 }
@@ -131,7 +175,7 @@ impl State {
     pub fn setup_context(&mut self, w: Waker) {
         self.inspector.waker = Some(w.clone());
         self.inspector.context.set_waker(w.clone());
-        self.inspector.suggestion.set_waker(w.clone());
+        self.inspector.trial_answer.set_waker(w.clone());
         if let Some(engine) = self.engine.clone() {
             let (send, requests) = mpsc::channel();
             let (replies, receive) = mpsc::channel();
@@ -140,13 +184,23 @@ impl State {
             // Preserve mutation order and drain queued rescans on quit.
             self.inspector.worker = Some(thread::spawn(move || {
                 for request in requests {
-                    let rescanned = matches!(request, Request::Rescan);
                     let reply = match request {
-                        Request::Read => engine.settings(),
-                        Request::Rescan => engine.post("rescan", json!({})),
-                        Request::Update(value) => engine.post("settings", value),
+                        Request::Read => (false, "context unavailable", engine.settings()),
+                        Request::Rescan => (
+                            true,
+                            "context unavailable",
+                            engine.post("rescan", json!({})),
+                        ),
+                        Request::Update(value) => {
+                            (false, "context unavailable", engine.post("settings", value))
+                        }
+                        Request::Delete(path) => (
+                            true,
+                            "cannot delete text",
+                            engine.post("texts/delete", json!({"path": path})),
+                        ),
                     };
-                    let _ = replies.send((rescanned, reply));
+                    let _ = replies.send(reply);
                     w();
                 }
             }));
@@ -173,10 +227,79 @@ impl State {
     pub fn update_setting(&mut self, value: Value, tx: &mut Tx) {
         self.enqueue(Request::Update(value));
         self.inspector.context.cancel();
-        self.inspector.suggestion.cancel();
         self.inspector.snapshot = None;
-        self.inspector.ghost.clear();
+        self.inspector.confirm_delete = None;
+        self.inspector.trial = None;
         tx.instant();
+    }
+
+    /// The first press arms a text's delete; a second press on the same text deletes its file.
+    pub fn delete_sample(&mut self, path: &str, tx: &mut Tx) {
+        if self.inspector.confirm_delete.as_deref() == Some(path) {
+            self.inspector.confirm_delete = None;
+            self.inspector
+                .prefs
+                .positions
+                .remove(&format!("text:{path}"));
+            self.inspector.persist();
+            self.enqueue(Request::Delete(path.to_owned()));
+        } else {
+            self.inspector.confirm_delete = Some(path.to_owned());
+        }
+        tx.instant();
+    }
+
+    /// The seed line changed: regenerate after a pause in typing.
+    pub fn seed_changed(&mut self, tx: &mut Tx) {
+        self.inspector.confirm_delete = None;
+        self.inspector.trial_due = Some(tx.clock() + TRIAL_WAIT);
+        tx.wake_after(Duration::from_secs_f64(TRIAL_WAIT));
+        tx.instant();
+    }
+
+    fn save_seed(&mut self) {
+        if self.inspector.prefs.trial != self.inspector.seed.text {
+            self.inspector
+                .prefs
+                .trial
+                .clone_from(&self.inspector.seed.text);
+            self.inspector.persist();
+        }
+    }
+
+    fn request_trial(&mut self) {
+        self.save_seed();
+        self.inspector.trial_due = None;
+        let Some(engine) = self.engine.clone() else {
+            return;
+        };
+        let lane = self.inspector.trial_lane.clone();
+        let turn = lane.1.fetch_add(1, Ordering::SeqCst) + 1;
+        self.inspector.trial = None;
+        // A preview is not an inline offer: no displayed or feedback events.
+        self.inspector
+            .trial_answer
+            .request_opt(self.inspector.seed.text.clone(), move |seed| {
+                let _lane = lane.0.lock().unwrap();
+                // The engine runs one generation at a time and answers a busy lane with no model.
+                for _ in 0..3 {
+                    if lane.1.load(Ordering::SeqCst) != turn {
+                        return None;
+                    }
+                    match engine.suggest(seed.clone()) {
+                        Some(offer) if !offer.model.is_empty() => return Some(Some(offer.text)),
+                        Some(_) => thread::sleep(Duration::from_millis(400)),
+                        None => break,
+                    }
+                }
+                Some(None)
+            });
+    }
+
+    fn stop_trial(&mut self) {
+        self.inspector.trial_due = None;
+        self.inspector.trial_lane.1.fetch_add(1, Ordering::SeqCst);
+        self.inspector.trial_answer.cancel();
     }
 
     pub fn read_settings(&mut self) {
@@ -188,25 +311,21 @@ impl State {
     fn request_context(&mut self) {
         let prefix = engine::prefix(&self.edit.text[..self.edit.focus]);
         if let Some(engine) = self.engine.clone() {
-            let preview = engine.clone();
-            self.inspector.context.request(prefix.clone(), move |text| {
+            self.inspector.context.request(prefix, move |text| {
                 engine.post("context", json!({"text": text}))
             });
-            // A preview is not an inline offer: no displayed or feedback events.
-            self.inspector
-                .suggestion
-                .request(prefix, move |text| preview.suggest(text));
         }
+        self.request_trial();
     }
 
-    pub fn poll_context(&mut self, now: f64) -> bool {
+    pub fn poll_context(&mut self, now: f64, tx: &mut Tx) -> bool {
         if let Some(draft) = &self.inspector.draft
             && draft.saved.try_iter().count() > 0
         {
             self.enqueue(Request::Rescan);
         }
         let mut changed = false;
-        while let Some((rescanned, reply)) = self
+        while let Some((rescanned, failure, reply)) = self
             .inspector
             .replies
             .as_ref()
@@ -226,7 +345,7 @@ impl State {
                 self.inspector.settings = Some(settings);
                 self.inspector.error = None;
             } else {
-                self.inspector.error = Some("context unavailable · reopen to retry".into());
+                self.inspector.error = Some(format!("{failure} · reopen to retry"));
             }
             if self.inspector.open && !self.settings_pending() && self.inspector.error.is_none() {
                 self.request_context();
@@ -237,8 +356,21 @@ impl State {
             self.inspector.snapshot = snapshot;
             changed = true;
         }
-        if let Some(ghost) = self.inspector.suggestion.take() {
-            self.inspector.ghost = ghost.map_or_else(String::new, |o| o.text);
+        if let Some(due) = self.inspector.trial_due {
+            if now + 0.0001 >= due {
+                self.inspector.trial_due = None;
+                if self.inspector.open && !self.settings_pending() {
+                    self.request_trial();
+                } else {
+                    self.save_seed();
+                }
+                changed = true;
+            } else {
+                tx.wake_after(Duration::from_secs_f64(due - now));
+            }
+        }
+        if let Some(trial) = self.inspector.trial_answer.take() {
+            self.inspector.trial = Some(trial.unwrap_or_else(|| "—".into()));
             changed = true;
         }
         changed
@@ -249,11 +381,8 @@ impl State {
             return;
         }
         self.inspector.open = !self.inspector.open;
+        self.inspector.confirm_delete = None;
         if self.inspector.open {
-            self.inspector.ghost = match &self.phase {
-                crate::Phase::Showing(o) => o.rest().into(),
-                _ => String::new(),
-            };
             self.finish_word_press(Outcome::Deviated);
             self.clear(Outcome::Superseded, Some(tx.clock()));
             self.close_words();
@@ -267,7 +396,8 @@ impl State {
             self.enqueue(Request::Read);
         } else {
             self.inspector.context.cancel();
-            self.inspector.suggestion.cancel();
+            self.save_seed();
+            self.stop_trial();
             self.needs_focus = true;
             self.follow_caret = true;
             self.active_at = tx.clock();
