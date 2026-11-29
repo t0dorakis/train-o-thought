@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="en" data-renderer="none">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Train of Thought</title>
+<meta name="description" content="Write in your own style. A Mac writing app that runs locally.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:,">
+<link rel="preload" href="GeistMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<style>
+  @font-face {
+    font-family: "Geist Mono";
+    src: url("GeistMono-Regular.ttf") format("truetype");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+  :root { --ground: #000; --ink: #e6e6e6; --ghost: #5c5c5c; color-scheme: dark; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--ground); overflow: hidden; }
+  body {
+    color: var(--ink);
+    font: 17px/28px "Geist Mono", ui-monospace, monospace;
+    font-feature-settings: "liga" 0, "calt" 0;
+    -webkit-font-smoothing: antialiased;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  main {
+    position: fixed;
+    top: 112px;
+    left: max(32px, calc(100vw / 12 * 2));
+    right: 32px;
+    max-width: 64ch;
+  }
+  h1 { font: inherit; }
+  p { margin-top: 28px; }
+  .ghost { color: var(--ghost); }
+  .caret {
+    display: inline-block; width: 2px; height: 28px; margin: 0 0 0 2px;
+    vertical-align: top; background: var(--ink);
+    animation: blink 1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  a { color: var(--ink); text-decoration: none; }
+  a:hover, a:focus-visible { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 1px; }
+  a:focus-visible { outline: none; }
+  .download { display: inline-block; margin-top: 56px; }
+  small { display: block; font-size: 12px; line-height: 20px; color: var(--ghost); }
+  @media (max-width: 600px) {
+    main { top: 64px; left: 24px; right: 24px; }
+    .download { margin-top: 28px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="field" aria-hidden="true"></canvas>
+<main>
+  <h1>Train of Thought</h1>
+  <p>Write in your own style.<br>Don’t let chat models box you into clichés.<span class="caret" aria-hidden="true"></span></p>
+  <a class="download" href="https://github.com/t0dorakis/train-o-thought/releases/latest">↓ Download for Mac</a>
+  <small>Apple silicon · macOS 14+</small>
+</main>
+<script type="module">
+const motion = matchMedia("(prefers-reduced-motion: reduce)");
+const query = new URLSearchParams(location.search);
+const stats = (window.__stats = { renderer: "none", blades: 0, fps: 0, frameMs: 0, dpr: 1, width: 0, height: 0 });
+
+function size(canvas, maxDpr) {
+  const dpr = Math.min(devicePixelRatio || 1, maxDpr);
+  const w = Math.max(1, Math.round(innerWidth * dpr));
+  const h = Math.max(1, Math.round(innerHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  stats.dpr = dpr; stats.width = w; stats.height = h;
+  return dpr;
+}
+
+function meter() {
+  let last = 0, acc = 0, n = 0;
+  return (now) => {
+    if (last) {
+      const dt = now - last;
+      if (dt < 250) { acc += dt; n++; }
+      if (n >= 30) { stats.frameMs = +(acc / n).toFixed(2); stats.fps = +(1000 / stats.frameMs).toFixed(1); acc = 0; n = 0; }
+    }
+    last = now;
+  };
+}
+
+// ---------- WebGPU field (TypeGPU) ----------
+const TYPEGPU = "https://cdn.jsdelivr.net/npm/typegpu@0.12.10/+esm";
+
+function perspective(fovy, aspect, near, far) {
+  const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+  return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, far * nf, -1, 0, 0, far * near * nf, 0];
+}
+function lookAt(eye, target) {
+  const [ex, ey, ez] = eye;
+  let zx = ex - target[0], zy = ey - target[1], zz = ez - target[2];
+  let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
+  let xx = zz, xz = -zx;
+  l = Math.hypot(xx, xz); xx /= l; xz /= l;
+  const yx = zy * xz, yy = zz * xx - zx * xz, yz = -zy * xx;
+  return [xx, yx, zx, 0, 0, yy, zy, 0, xz, yz, zz, 0,
+    -(xx * ex + xz * ez), -(yx * ex + yy * ey + yz * ez), -(zx * ex + zy * ey + zz * ez), 1];
+}
+function mul(a, b) {
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+    o[c * 4 + r] = s;
+  }
+  return o;
+}
+
+async function startWebGPU(canvas, fail) {
+  if (!navigator.gpu || query.has("nogpu")) throw new Error("WebGPU unavailable");
+  const { tgpu, d, warn } = await import(TYPEGPU);
+  // TypeGPU 0.12 reports the "in" struct of a WGSL-string fragment shader as an omitted external; the output is correct.
+  warn.disable("external-omitted");
+  const root = await tgpu.init({ adapter: { powerPreference: "high-performance" } });
+  const device = root.device;
+  device.lost.then((info) => { if (info.reason !== "destroyed") fail(new Error("device lost: " + info.message)); });
+  device.addEventListener("uncapturederror", (e) => fail(e.error));
+  const ctx = root.configureContext({ canvas, alphaMode: "opaque" });
+  const format = navigator.gpu.getPreferredCanvasFormat();
+
+  const small = Math.min(innerWidth, innerHeight) < 700;
+  const requested = Number(query.get("blades")) || 0;
+  let blades = Math.round(requested || Math.min(small ? 30000 : 140000, Math.max(16000, innerWidth * innerHeight * 0.1)));
+  const MAX = blades;
+
+  // Data: one uniform block per frame, one spring state (bend.xy, velocity.zw) per blade.
+  const Params = d.struct({ viewProj: d.mat4x4f, cam: d.vec4f, p0: d.vec4f, p1: d.vec4f });
+  const Blade = d.struct({ pos: d.vec2f, height: d.f32, yaw: d.f32, width: d.f32, tone: d.f32, seed: d.f32, dist: d.f32 });
+  const params = root.createUniform(Params);
+  const stateBuf = root.createBuffer(d.arrayOf(d.vec4f, MAX)).$usage("storage");
+  const stateRW = stateBuf.as("mutable");
+  const stateRO = stateBuf.as("readonly");
+
+  const hash = tgpu.fn([d.u32], d.f32)/* wgsl */`(n) {
+    var x = n * 747796405u + 2891336453u;
+    x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u;
+    x = (x >> 22u) ^ x;
+    return f32(x) / 4294967295.0;
+  }`;
+
+  const hash2 = tgpu.fn([d.vec2f], d.f32)/* wgsl */`(p) {
+    let q = fract(p * vec2f(0.1031, 0.1030));
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x);
+  }`;
+
+  const noise = tgpu.fn([d.vec2f], d.f32)/* wgsl */`(p) {
+    let c = floor(p);
+    let f = fract(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash2(c), hash2(c + vec2f(1, 0)), s.x), mix(hash2(c + vec2f(0, 1)), hash2(c + vec2f(1, 1)), s.x), s.y);
+  }`.$uses({ hash2 });
+
+  // Terrain: rolling hills from layered value noise.
+  const terrain = tgpu.fn([d.vec2f], d.f32)/* wgsl */`(p) {
+    return terrainShape(p);
+  }`.$uses({ terrainShape: tgpu.fn([d.vec2f], d.f32)/* wgsl */`(p) {
+    let q = p + vec2f(7.0, 0.0);
+    let hills = 5.0 * noise(q * 0.06 + vec2f(11.0, 4.0)) + 1.4 * noise(q * 0.14 + vec2f(2.0, 7.0)) + 0.25 * noise(q * 0.35);
+    // A flat meadow below the camera, rolling ridges beyond it.
+    return (hills - 3.2) * smoothstep(2.0, 14.0, length(p));
+  }`.$uses({ noise }) });
+
+  // Placement: an R2 low-discrepancy sequence in fixed point, spread over the view on a log
+  // distance scale, so any prefix of blades covers the field evenly on screen.
+  const bladeAt = tgpu.fn([d.u32], Blade)/* wgsl */`(i) {
+    let a = f32(i * 3242174889u) / 4294967296.0;
+    let b = f32(i * 2447445413u + 2147483648u) / 4294967296.0;
+    let v = fract(b + (hash(i * 3u + 1u) - 0.5) * 0.002);
+    let dist = NEAR * pow(FAR / NEAR, v);
+    let tanX = params.p0.w * max(params.p0.z, 0.6);
+    var o: Blade;
+    o.pos = vec2f((a - 0.5) * 2.0 * (dist * tanX * 1.3 + 0.8), -dist);
+    o.height = 0.32 + 0.5 * pow(hash(i * 3u + 2u), 1.5);
+    o.yaw = hash(i * 7u + 5u) * 6.2831853;
+    o.width = 0.018 + 0.016 * hash(i * 11u + 3u);
+    o.tone = hash(i * 13u + 9u);
+    o.seed = hash(i * 17u + 4u);
+    o.dist = dist;
+    return o;
+  }`.$uses({ hash, params, Blade, NEAR: 0.7, FAR: 80.0 });
+
+  // Wind: broad gust fronts travelling across the field, finer ripples and a slow swirl on top.
+  const windAt = tgpu.fn([d.vec2f, d.f32, d.f32], d.vec2f)/* wgsl */`(p, t, seed) {
+    let side = vec2f(-WIND.y, WIND.x);
+    let q = p - WIND * t * 2.4;
+    var g = noise(q * 0.07) * 0.65 + noise(q * 0.19 + 7.1) * 0.35;
+    g = smoothstep(0.35, 0.85, g);
+    let ripple = noise(q * 0.9 + vec2f(3.7, 1.3)) - 0.5;
+    let swirl = noise(p * 0.11 + vec2f(0.0, t * 0.15)) - 0.5;
+    let flutter = sin(t * 6.3 + seed * 40.0 + p.x * 1.7) * 0.06;
+    let strength = 0.18 + 1.25 * g + ripple * 0.25 + flutter;
+    return WIND * strength + side * (swirl * 0.7 + flutter);
+  }`.$uses({ noise, WIND: d.vec2f(0.94, -0.34) });
+
+  // Simulation: each blade is a damped spring pushed by the wind.
+  const simulate = tgpu.computeFn({ in: { gid: d.builtin.globalInvocationId }, workgroupSize: [64] })/* wgsl */`{
+    let i = in.gid.x;
+    if (i >= u32(params.p0.y)) { return; }
+    let bl = bladeAt(i);
+    let dt = params.p0.x;
+    let s = state[i];
+    let stiff = 26.0 / (0.6 + bl.height);
+    let force = windAt(bl.pos, params.cam.w, bl.seed) * (6.5 + 4.5 * bl.seed);
+    let vel = s.zw + (force - s.xy * stiff - s.zw * 3.2) * dt;
+    var bend = s.xy + vel * dt;
+    let m = length(bend);
+    if (m > 0.85) { bend = bend * (0.85 / m); }
+    state[i] = vec4f(bend, vel);
+  }`.$uses({ params, state: stateRW, bladeAt, windAt });
+
+  // Rendering: every instance is one tapered blade, a triangle strip along a quadratic Bezier.
+  const vertex = tgpu.vertexFn({
+    in: { vi: d.builtin.vertexIndex, ii: d.builtin.instanceIndex },
+    out: { pos: d.builtin.position, shade: d.f32, fog: d.f32 },
+  })/* wgsl */`{
+    let bl = bladeAt(in.ii);
+    let bend = state[in.ii].xy;
+    let t = f32(min(in.vi / 2u, SEGS)) / f32(SEGS);
+    let side = select(-1.0, 1.0, (in.vi & 1u) == 1u);
+
+    let ground = terrain(bl.pos);
+    let slope = vec2f(terrain(bl.pos + vec2f(0.25, 0.0)) - ground, terrain(bl.pos + vec2f(0.0, 0.25)) - ground) / 0.25;
+    let lean = vec2f(cos(bl.yaw), sin(bl.yaw)) * (0.12 + 0.18 * bl.seed);
+    let b2 = clamp(bend + lean - slope * 0.25, vec2f(-0.9), vec2f(0.9));
+    let bm = min(length(b2), 0.9);
+    let base = vec3f(bl.pos.x, ground, bl.pos.y);
+    let tip = base + vec3f(b2.x * bl.height, bl.height * sqrt(1.0 - bm * bm), b2.y * bl.height);
+    let ctrl = base + vec3f(0.0, bl.height * 0.72, 0.0);
+    let p = mix(mix(base, ctrl, t), mix(ctrl, tip, t), t);
+    let tangent = normalize(mix(ctrl - base, tip - ctrl, t) + vec3f(1e-4, 0.0, 0.0));
+
+    // Keep distant blades at least about a pixel wide so they do not shimmer.
+    let across = vec3f(-sin(bl.yaw), 0.0, cos(bl.yaw));
+    let w = max(bl.width, params.p1.x * distance(p, params.cam.xyz) * 0.9) * (1.0 - pow(t, 1.4));
+    let wp = p + across * side * w * 0.5;
+
+    let normal = normalize(cross(tangent, across));
+    let lambert = abs(dot(normal, normalize(vec3f(-0.35, 0.55, -0.75))));
+    let gust = clamp(length(bend) * 1.4, 0.0, 1.0);
+    // Slopes facing the light and higher ground read brighter, so the levels separate in grey.
+    let groundN = normalize(vec3f(-slope.x, 1.0, -slope.y));
+    let facing = clamp(0.35 + 0.9 * dot(groundN, normalize(vec3f(-0.5, 0.6, 0.45))), 0.4, 1.2);
+    let lift = clamp(0.95 + 0.12 * ground, 0.6, 1.35);
+
+    var o: Out;
+    o.pos = params.viewProj * vec4f(wp, 1.0);
+    o.shade = 0.02 + pow(t, 1.3) * (0.44 + 0.44 * lambert + 0.36 * bl.tone) * (0.62 + 0.6 * gust) * facing * lift;
+    o.fog = exp(-pow(bl.dist / 40.0, 1.5));
+    return o;
+  }`.$uses({ params, state: stateRO, bladeAt, terrain, SEGS: 7 });
+
+  const fragment = tgpu.fragmentFn({ in: { shade: d.f32, fog: d.f32 }, out: d.vec4f })/* wgsl */`{
+    return vec4f(vec3f(clamp(in.shade * in.fog, 0.0, 0.92)), 1.0);
+  }`;
+
+  const SAMPLES = 4;
+  const sim = root.createComputePipeline({ compute: simulate });
+  const draw = root.createRenderPipeline({
+    vertex, fragment,
+    targets: { format },
+    primitive: { topology: "triangle-strip", cullMode: "none" },
+    depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" },
+    multisample: { count: SAMPLES },
+  });
+
+  let msaa, depth;
+  function targets() {
+    size(canvas, 2);
+    if (msaa && msaa.props.size[0] === canvas.width && msaa.props.size[1] === canvas.height) return;
+    msaa?.destroy(); depth?.destroy();
+    const sz = [canvas.width, canvas.height];
+    msaa = root.createTexture({ size: sz, format, sampleCount: SAMPLES }).$usage("render");
+    depth = root.createTexture({ size: sz, format: "depth24plus", sampleCount: SAMPLES }).$usage("render");
+  }
+
+  const VERTS = 2 * 7 + 2;
+  const FOVY = 50 * Math.PI / 180;
+  const data = new Float32Array(28);
+  const tick = meter();
+  let simTime = 0, last = 0, frames = 0, windowMs = 0, windowN = 0, before = null, adapting = true, stopped = false;
+
+  function render(now) {
+    tick(now);
+    const still = motion.matches;
+    const dt = Math.min(last ? (now - last) / 1000 : 1 / 60, 1 / 30);
+    last = now;
+    const sdt = dt * (still ? 0.12 : 1);
+    simTime += sdt;
+
+    // Adapt: halve the field while frames run slow, and undo a halving that did not help,
+    // since a browser capped at 30 fps (headless, Low Power Mode) is not GPU-bound.
+    if (adapting && !requested) {
+      frames++;
+      if (frames > 30) { windowMs += dt * 1000; windowN++; }
+      if (windowN === 90) {
+        const avg = windowMs / windowN;
+        if (before && avg > before.avg * 0.85) { blades = before.blades; adapting = false; }
+        else if (avg > 21 && blades > 6000) { before = { avg, blades }; blades = Math.round(blades / 2); }
+        else adapting = false;
+        stats.blades = blades; frames = 0; windowMs = 0; windowN = 0;
+      }
+    }
+
+    targets();
+    const aspect = canvas.width / canvas.height;
+    const drift = still ? 0 : 1;
+    const eye = [Math.sin(simTime * 0.05) * 0.35 * drift, 3.0 + Math.sin(simTime * 0.07) * 0.05 * drift, 0];
+    const yaw = Math.sin(simTime * 0.031) * 0.035 * drift;
+    const pitch = aspect < 1 ? -0.05 : -0.01;
+    const look = [eye[0] + Math.sin(yaw), eye[1] + Math.tan(pitch), eye[2] - Math.cos(yaw)];
+    data.set(mul(perspective(FOVY, aspect, 0.05, 120), lookAt(eye, look)), 0);
+    data.set([eye[0], eye[1], eye[2], simTime], 16);
+    data.set([sdt, blades, aspect, Math.tan(FOVY / 2)], 20);
+    data.set([2 * Math.tan(FOVY / 2) / canvas.height, 0, 0, 0], 24);
+    params.write(data.buffer);
+
+    sim.dispatchWorkgroups(Math.ceil(blades / 64));
+    draw
+      .withColorAttachment({ view: msaa, resolveTarget: ctx, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard" })
+      .withDepthStencilAttachment({ view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" })
+      .draw(VERTS, blades);
+  }
+
+  // The first frame compiles the shaders; any resolution or validation error falls back to 2D.
+  device.pushErrorScope("validation");
+  render(performance.now());
+  const err = await device.popErrorScope();
+  if (err) throw err;
+
+  stats.renderer = "webgpu"; stats.blades = blades;
+  document.documentElement.dataset.renderer = "webgpu";
+  const loop = (now) => {
+    if (stopped) return;
+    try { render(now); } catch (e) { fail(e); return; }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  return () => { stopped = true; root.destroy(); };
+}
+
+// ---------- 2D fallback ----------
+function start2D() {
+  const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-hidden", "true");
+  document.getElementById("field").replaceWith(canvas);
+  canvas.id = "field";
+  const g = canvas.getContext("2d");
+  if (!g) return;
+  document.documentElement.dataset.renderer = "2d"; stats.renderer = "2d";
+  const tick = meter();
+  let blades = [];
+  function build() {
+    const dpr = size(canvas, 2);
+    const W = canvas.width, H = canvas.height;
+    const count = Math.round(Math.min(3500, (innerWidth * innerHeight) / 220));
+    const top = W < H ? 0.42 : 0.5;  // horizon, roughly where the WebGPU field starts
+    blades = [];
+    for (let i = 0; i < count; i++) {
+      const depth = Math.pow(Math.random(), 1.8);           // 0 far, 1 near
+      blades.push({
+        x: Math.random() * W, depth,
+        y: H * (top + (1.04 - top) * depth),
+        h: H * (0.04 + 0.2 * depth) * (0.6 + 0.4 * Math.random()),
+        w: dpr * (0.8 + 2.4 * depth),
+        tone: Math.round(40 + 170 * depth * (0.6 + 0.4 * Math.random())),
+        seed: Math.random() * 6.283,
+      });
+    }
+    // Rolling hill lines: far rows rise and fall more than near rows.
+    for (const b of blades) b.y += H * 0.06 * (1 - b.depth) * (Math.sin(b.x / W * 4.2 + 1.3) + 0.6 * Math.sin(b.x / W * 9.1 + b.depth * 5));
+    blades.sort((a, b) => a.depth - b.depth);
+    stats.blades = count;
+  }
+  function paint(t) {
+    const W = canvas.width;
+    g.fillStyle = "#000"; g.fillRect(0, 0, W, canvas.height);
+    g.lineCap = "round";
+    for (const b of blades) {
+      const gust = Math.sin(b.x / W * 6 - t * 1.3) * 0.5 + 0.5;
+      const sway = (0.25 + 0.6 * gust) * b.h * 0.35 + Math.sin(t * 2.4 + b.seed) * b.h * 0.05;
+      g.strokeStyle = "rgb(" + b.tone + "," + b.tone + "," + b.tone + ")";
+      g.lineWidth = b.w;
+      g.beginPath();
+      g.moveTo(b.x, b.y);
+      g.quadraticCurveTo(b.x, b.y - b.h * 0.6, b.x + sway, b.y - b.h * Math.sqrt(1 - Math.min(0.8, sway / b.h) ** 2));
+      g.stroke();
+    }
+  }
+  build();
+  addEventListener("resize", () => { build(); if (motion.matches) paint(0); });
+  if (motion.matches) { paint(0); return; }
+  const loop = (now) => { tick(now); paint(now / 1000); requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+
+let fellBack = false;
+let stopGPU = null;
+function fallback(err) {
+  if (fellBack) return;
+  fellBack = true;
+  stats.error = String(err && err.message || err);
+  console.info("Train of Thought: drawing the 2D field (" + stats.error + ")");
+  try { stopGPU?.(); } catch {}
+  start2D();
+}
+startWebGPU(document.getElementById("field"), fallback).then((stop) => { stopGPU = stop; if (fellBack) stop(); }, fallback);
+</script>
+</body>
+</html>
