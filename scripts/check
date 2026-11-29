@@ -1,0 +1,27 @@
+#!/bin/bash
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+usage() { echo 'usage: scripts/check [app|engine|experiments|all] [--replay]' >&2; exit 2; }
+case ${1:-all} in
+  app) crates=(app);;
+  engine) crates=(engine-rs);;
+  experiments) crates=(experiments/pmetal);;
+  all) crates=(app engine-rs experiments/pmetal);;
+  *) usage;;
+esac
+if [[ $# -gt 1 ]]; then
+  [[ $# == 2 && $2 == --replay && ${crates[0]} == app ]] || usage
+fi
+for crate in "${crates[@]}"; do
+  cd "$root/$crate"
+  echo "Checking $crate"
+  cargo fmt --check
+  cargo clippy --locked --all-targets -- -D warnings
+  cargo test --locked
+  cargo deny --config "$root/deny.toml" --locked check
+done
+if [[ ${2:-} == --replay ]]; then
+  cd "$root/app"
+  cargo build --release --locked
+  python3 proof/check.py
+fi

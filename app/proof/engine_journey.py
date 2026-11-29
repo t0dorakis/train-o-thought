@@ -87,7 +87,7 @@ def main():
 def prove(opt):
     port = 8765 if opt.mode == 'full' and not opt.private else int(os.environ.get('TOT_JOURNEY_PORT', '8804'))
     assert_free(port)
-    proof = ROOT / '.mephisto-proof' / ('full-private' if opt.private else opt.mode)
+    proof = ROOT / 'app/proof/work' / ('full-private' if opt.private else opt.mode)
     proof.mkdir(parents=True, exist_ok=True)
     url = f'http://127.0.0.1:{port}'
     env = {k: v for k, v in os.environ.items() if not k.startswith('TOT_')}
@@ -198,7 +198,7 @@ def prove(opt):
     with launch('engine') as engine:
         state = ready(engine)
         assert state['model'] == BASE and [t['path'] for t in state['texts']] == ['ferry/ferry.md'], state
-        http('/settings', {'texts': [{'path': 'ferry/ferry.md', 'on': False}]})
+        assert not state['texts'][0]['on']
         if opt.mode in ('fake', 'small'):
             with (proof / 'bench.md').open('w') as output:
                 subprocess.run([BIN, 'bench', '--port', str(port)], stdout=output, env=env, check=True)

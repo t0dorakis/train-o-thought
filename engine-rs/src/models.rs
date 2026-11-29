@@ -12,6 +12,7 @@ use std::{
 use tokenizers::Tokenizer;
 
 pub(crate) struct Models {
+    default_checkpoint: Option<String>,
     // Only startup-vetted local paths can go on the worker wire.
     base: BTreeMap<String, Option<String>>,
     current: Mutex<Current>,
@@ -76,6 +77,9 @@ impl Models {
                 "TOT_FAST_MODEL_DIR must select a base model",
             ));
         }
+        // A borrowed worker's implicit default has no wire selector. Retain its
+        // local checkpoint for compare.md when the owner explicitly names it.
+        let default_checkpoint = base.get(&config.fast_model).cloned().flatten();
         base.insert(config.fast_model.clone(), config.fast_model_dir.clone());
         let home = std::path::absolute(&config.home)?;
         let prompt_path = home.join("prompt.md");
@@ -87,6 +91,7 @@ impl Models {
         }
         let files = Files::init(&prompt_path, &config.samples_dir)?;
         Ok(Self {
+            default_checkpoint,
             base,
             current: Mutex::new(Current { choices, files }),
             tokenizer: Mutex::new(None),
@@ -106,6 +111,25 @@ impl Models {
             choices,
             files,
         }
+    }
+
+    /// Compare a patch against the same saved settings, without writing it back.
+    pub(crate) fn variant(&self, update: settings::Update) -> Result<Selection, &'static str> {
+        let mut current = self.current.lock().unwrap().clone();
+        let explicit_model = update.model.is_some();
+        current.choices.apply(update, &current.files)?;
+        if !self.base.contains_key(&current.choices.model) {
+            return Err("unknown model");
+        }
+        let mut selection = self.select(current);
+        if explicit_model && selection.path.is_none() {
+            selection.path = Some(
+                self.default_checkpoint
+                    .clone()
+                    .ok_or("explicit model has no local checkpoint")?,
+            );
+        }
+        Ok(selection)
     }
 
     pub(crate) fn tokenizer(&self, path: Option<&str>) -> Option<Arc<Tokenizer>> {

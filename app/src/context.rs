@@ -324,6 +324,7 @@ impl State {
             Ok((path, text)) => {
                 if created {
                     self.enqueue(Request::Rescan);
+                    self.enqueue(Request::Update(json!({"texts": [{"path": path.file_name().unwrap().to_str().unwrap(), "on": true}]})));
                 }
                 let w = self.inspector.waker.clone().unwrap();
                 let (send, saved) = mpsc::channel();

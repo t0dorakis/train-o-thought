@@ -8,15 +8,63 @@ from pathlib import Path
 import re
 import socket
 import subprocess
-import sys
 import time
 from urllib.error import URLError
 
+from urllib.request import ProxyHandler, Request, build_opener
+import math
+import statistics
+
 HERE = Path(__file__).resolve().parent
-sys.dont_write_bytecode = True
-sys.path.insert(0, str(HERE.parent / 'rust-inference'))
-# Reuse #22's HTTP, model slot, baseline, artifact and percentile helpers.
-from replay import ENGINE, HTTP, MLX, ROOT, SETTINGS, mlx, model_slot, percentiles, post, write_json
+ROOT = HERE.parent.parent
+ENGINE = 'http://127.0.0.1:8765'
+# The lead uses different addresses for the engine and worker; read only.
+MLX = 'http://127.0.0.1:8081'
+HTTP = build_opener(ProxyHandler({}))
+SETTINGS = dict(max_tokens=12, temperature=0.0, stop=['\n'], stream=False,
+                logprobs=True, top_logprobs=2)
+
+
+def post(url, payload):
+    req = Request(url, json.dumps(payload).encode(), {'Content-Type': 'application/json'})
+    with HTTP.open(req, timeout=60) as response:
+        return json.load(response)
+
+
+@contextmanager
+def model_slot():
+    # Both conventions are in use: voice scripts use mkdir, #24 uses TCP 8830.
+    path = ROOT.parent / '_scratch/mephisto/model-slot'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with socket.socket() as port:
+        port.bind(('127.0.0.1', 8830))
+        port.listen()
+        path.mkdir()
+        try:
+            yield
+        finally:
+            path.rmdir()
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n')
+
+
+def mlx(prompt):
+    start = time.perf_counter()
+    reply = post(MLX + '/v1/completions', dict(SETTINGS, prompt=prompt))
+    usage = reply['usage']
+    return dict(raw=reply['choices'][0]['text'], tokens=usage['completion_tokens'],
+                prompt_tokens=usage['prompt_tokens'],
+                cached_tokens=usage.get('prompt_tokens_details', {}).get('cached_tokens'),
+                ms=(time.perf_counter() - start) * 1000)
+
+
+def percentiles(rows):
+    ms = sorted(row['ms'] for row in rows)
+    return dict(p50_ms=round(statistics.median(ms), 2),
+                p90_ms=round(ms[math.ceil(.9 * len(ms)) - 1], 2))
+
 
 RUST = HERE / 'target/release/tot-pmetal'
 SERVER = 'http://127.0.0.1:8860'
@@ -130,7 +178,7 @@ def main():
         if args.voice_file:
             voice = args.voice_file.read_text().strip()[-12000:]
         else:
-            voice = ''.join(part['text'] for part in preview['parts'][:-2]) if preview['voice'] != 'none' else ''
+            voice = '\n\n* * *\n\n'.join(p['text'] for p in preview['parts'] if p['kind'] == 'text')
         if not voice:
             parser.error('lead has no active voice; pass --voice-file without changing the lead')
         cases = rust('prompts', dict(voice=voice, drafts=cuts))

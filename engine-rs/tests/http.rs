@@ -417,7 +417,7 @@ async fn settings_validate_atomically_and_restore_on_restart() {
         "{{voice}}\n\n* * *\n\n{{draft}}"
     );
     let initial = json!({"model":"gemma-fixture", "models":[{"id":"gemma-fixture","trial":false},{"id":trial,"trial":true}],
-        "temperature":0.,"tokens":12,"texts":[{"path":path,"name":"Train","on":true,"share":1.,"chars":11,"tokens":null}],"prompt_path":prompt});
+        "temperature":0.,"tokens":12,"texts":[{"path":path,"name":"Train","on":false,"share":1.,"chars":11,"tokens":null}],"prompt_path":prompt});
     assert_eq!(settings(&engine, None).await, initial);
     let changed = settings(
         &engine,
@@ -566,7 +566,9 @@ async fn rescan_renders_zero_one_and_three_nodes_in_list_order() {
     post_json(&engine, "rescan", None).await;
     settings(
         &engine,
-        Some(json!({"texts":[{"path":"a.txt","share":0.5}],"temperature":0.4,"tokens":8})),
+        Some(
+            json!({"texts":[{"path":"a.txt","on":true,"share":0.5}],"temperature":0.4,"tokens":8}),
+        ),
     )
     .await;
     let one = assert_render(format!("Café{SEPARATOR}{draft}"), vec!["a.txt"]).await;
@@ -585,7 +587,7 @@ async fn rescan_renders_zero_one_and_three_nodes_in_list_order() {
     assert_eq!(list["texts"][2]["path"], "c.md");
     settings(
         &engine,
-        Some(json!({"texts":[{"path":"c.md","share":0.65}]})),
+        Some(json!({"texts":[{"path":"b/z.md","on":true},{"path":"c.md","on":true,"share":0.65}]})),
     )
     .await;
     assert_render(format!("Lead {draft}\nCafé{SEPARATOR}{{{{draft}}}} is literal{SEPARATOR}Über den{SEPARATOR}End."), vec!["a.txt","b/z.md","c.md"]).await;
@@ -647,7 +649,7 @@ async fn context_previews_the_wire_prompt_without_generating_or_logging() {
     engine.home = Some(home);
     settings(
         &engine,
-        Some(json!({"texts":[{"path":"voice.md","share":0.20}]})),
+        Some(json!({"texts":[{"path":"voice.md","on":true,"share":0.20}]})),
     )
     .await;
     let body = json!({"text": "Über die Brücke \t"});
@@ -713,6 +715,11 @@ async fn in_flight_offer_keeps_model_and_samples_during_update() {
     let mut engine = engine_with(cfg).await;
     engine.home = Some(dir);
     let engine = Arc::new(engine);
+    settings(
+        &engine,
+        Some(json!({"texts":[{"path":"old/style.md","on":true}]})),
+    )
+    .await;
     let active = Arc::clone(&engine);
     let first = tokio::spawn(async move { suggest(&active, json!({"text": "First"})).await });
     let call = requests.recv().await.unwrap();

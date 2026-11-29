@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Render the four standard Rune views at desktop and narrow widths."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+app = Path(__file__).resolve().parents[1] / 'app'
+os.chdir(app)
+sys.path.insert(0, str(app / 'proof'))
+from context_fixture import context_fixture
+from replay import key, run, work
+
+subprocess.run(['cargo', 'build', '--release', '--locked'], check=True)
+out = work / 'snap'
+out.mkdir(exist_ok=True)
+with TemporaryDirectory(dir=work) as directory:
+    home = Path(directory).resolve()
+    with context_fixture(home) as (url, _, _):
+        env = dict(os.environ, TOT_HOME=str(home), TOT_ENGINE_URL=url)
+        for width in (1080, 390):
+            sentence = 'We were walking at the river.'
+            at_word = dict(x=width / 6 + 102, y=126)
+            cases = [
+                ('writing', sentence, [], .25, 'editor'),
+                ('white', sentence, [key(.2, 'i', cmd=True)], .8, 'budget-total'),
+                ('words', sentence, [dict(t=.2, type='move', **at_word), dict(t=.4, type='click', **at_word)], 1.5, 'word-list'),
+                ('grammar', 'This is an test.\n', [key(.2, 'g', cmd=True), dict(t=.9, type='mark', name='grammar-ready:')], 1.1, 'grammar-mark-8-10-0'),
+            ]
+            for view, draft, events, end, expected in cases:
+                name = f'{view}-{width}'
+                white = view == 'white'
+                nodes = run('snap-' + name, draft, events, end, draft, size=f'{width}x720',
+                            snap=out / (name + '.png'), realtime=white, inspecting=white,
+                            fake=None if white else '', env=env if white else None)
+                assert expected in nodes, name
+print(app / out)

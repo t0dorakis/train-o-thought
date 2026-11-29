@@ -116,7 +116,7 @@ impl Choices {
     fn text(&self, path: &str) -> TextChoice {
         let saved = self.texts.get(path);
         let share = saved.map_or(1., |c| c.share);
-        let on = saved.is_none_or(|c| c.on);
+        let on = saved.is_some_and(|c| c.on);
         TextChoice { on, share }
     }
 

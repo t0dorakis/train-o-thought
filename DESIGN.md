@@ -52,6 +52,8 @@ The writing window shows your text, a suggestion and one silent dot. It shows no
 
 ## Context settings
 
+See [the approved instrument and superseded map sketches](design/sketches/).
+
 Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot turns black. The draft and its selection stay intact; the inline ghost disappears. No front-matter mirror.
 
 - Geist Mono 12/20, white ground, black and grey only. The top bar shows the total token count and the shares for voice and draft; separators and special tokens account for the remaining space. When the voice outweighs the draft, say so with a quiet underlined note. A dash means the tokenizer count is unavailable.

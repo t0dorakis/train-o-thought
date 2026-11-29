@@ -9,58 +9,7 @@ import os
 import time
 import subprocess
 
-work = Path(os.environ.get('TOT_PROOF_DIR', 'proof/work'))
-work.mkdir(parents=True, exist_ok=True)
-
-
-def key(t, name, **mods):
-    return dict(t=t, type='key', name=name, **mods)
-
-
-def typed(t, text):
-    return dict(t=t, type='type', text=text, every=.02)
-
-
-def run(name, initial, events, end, expected, ghost=None, snap=None, measured=None,
-        realtime=False, rendered=None, fake=' river', env=None, inspecting=False, size=None,
-        stderr_contains=None, tab_timing=False, video=None):
-    env = dict(os.environ) if env is None else env.copy()
-    isolated = TemporaryDirectory(dir=work)
-    env.setdefault('TOT_HOME', str(Path(isolated.name).resolve()))
-    draft, script, tree = (work / (name + ext) for ext in ('.md', '.json', '.tree'))
-    draft.write_text(initial)
-    script.write_text(json.dumps(dict(events=events)))
-    result = subprocess.run(['target/release/train-o-thought', draft,
-                    *(['--fake-suggest', fake] if fake is not None else []),
-                    '--script', script, '--at', str(end), '--tree', tree,
-                    *(['--snap', snap] if snap else []), *(['--realtime'] if realtime else []),
-                    *(['--size', size] if size else []),
-                    *(['--video', video, '--fps', '24', '--duration', str(end)] if video else [])],
-                    stderr=subprocess.PIPE, text=True, env=env)
-    assert result.returncode == 0, f'{name}: exit {result.returncode}\n{result.stderr}'
-    if stderr_contains is not None:
-        assert stderr_contains in result.stderr, (name, result.stderr)
-    if tab_timing:
-        lines = [line for line in result.stderr.splitlines() if line.startswith('tot-sound tab-to-buffer ')]
-        assert len(lines) == 2 and all(float(line.split()[2]) < 15 for line in lines), result.stderr
-        print('\n'.join(lines))
-    readiness = [f'tot-grammar-ready voice={json.dumps(e["name"].split(":", 1)[1])} at={e["t"]:.3f}'
-                 for e in events if e.get('type') == 'mark' and e['name'].startswith('grammar-ready:')]
-    actual_readiness = [line for line in result.stderr.splitlines() if line.startswith('tot-grammar-ready ')]
-    assert actual_readiness == readiness, (name, readiness, result.stderr)
-    if measured is not None:
-        actual = [line.removeprefix('tot-event ') for line in result.stderr.splitlines()
-                  if line.startswith('tot-event ')]
-        assert actual == measured, (name, actual, measured)
-    nodes = {n.get('key'): n for n in json.loads(tree.read_text())['elements']}
-    assert draft.read_text() == expected, (name, draft.read_text())
-    if inspecting:
-        assert 'editor' not in nodes and 'context-view' in nodes, name
-    else:
-        assert 'context-view' not in nodes, name
-        assert nodes['editor']['text'] == (expected if rendered is None else rendered), name
-    assert nodes.get('ghost', {}).get('text') == ghost, name
-    return nodes
+from replay import key, run, typed, work
 
 
 # Inspection is read-only, round-trips the same caret, and retires a visible ghost once.
@@ -135,6 +84,7 @@ for size in ('1080x720', '390x720'):
             assert (home / 'samples/text-1.md').read_text() == 'The lights stayed on.'
             assert [path for path, _ in requests].count('/rescan') >= 3
             assert state['model'] == 'LFM2.5-2.6B-Base' and state['tokens'] == 12 and state['temperature'] == .6, state
+            assert next(t for t in state['texts'] if t['path'] == 'text-1.md')['on']
             winter = next(t for t in state['texts'] if t['path'] == 'winter.txt')
             assert winter['on'] and .30 < winter['share'] < .72, winter
             prefs = json.loads((home / '.train-o-thought/app.json').read_text())
@@ -264,7 +214,7 @@ class LateReply(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-with HTTPServer(('127.0.0.1', 0), LateReply) as server:
+with TemporaryDirectory(dir=work) as home, HTTPServer(('127.0.0.1', 0), LateReply) as server:
     thread = Thread(target=server.serve_forever)
     thread.start()
     try:
@@ -273,7 +223,8 @@ with HTTPServer(('127.0.0.1', 0), LateReply) as server:
         script.write_text(json.dumps(dict(events=[typed(.1, 'B'), key(.5, 'Left')])))
         subprocess.run(['target/release/train-o-thought', draft, '--realtime', '--script', script,
                         '--at', '1', '--tree', tree], check=True,
-                       env=dict(os.environ, TOT_ENGINE_URL=f'http://127.0.0.1:{server.server_port}'))
+                       env=dict(os.environ, TOT_HOME=str(Path(home).resolve()),
+                                TOT_ENGINE_URL=f'http://127.0.0.1:{server.server_port}'))
     finally:
         server.shutdown()
         thread.join()

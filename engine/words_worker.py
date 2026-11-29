@@ -5,7 +5,6 @@ import math
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
-import threading
 
 from words import Words
 
@@ -28,7 +27,7 @@ def main():
     if not (path / "config.json").is_file():
         raise ValueError("words worker requires a local model directory")
     with redirect_stdout(sys.stderr):
-        words = Words(str(path), threading.Lock())
+        words = Words(str(path))
     print('{"ready":true}', flush=True)
     while line := sys.stdin.buffer.readline(MAX_REQUEST + 1):
         if len(line) > MAX_REQUEST or not line.endswith(b"\n"):

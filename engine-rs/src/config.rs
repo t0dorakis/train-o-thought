@@ -23,11 +23,12 @@ impl Config {
     pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
         let port = var("TOT_ENGINE_PORT", "8765")?.parse()?;
         let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-4bit")?;
-        let dir = var("TOT_FAST_MODEL_DIR", "")?;
-        let fast_model_dir = if dir.is_empty() {
-            None
-        } else {
-            let local = Path::new(&dir).canonicalize()?;
+        let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(shared_models, PathBuf::from);
+        let dir = env::var_os("TOT_FAST_MODEL_DIR")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("TOT_FAST_MANAGED_PORT").map(|_| models_dir.join(&fast_model)));
+        let fast_model_dir = if let Some(dir) = dir.filter(|dir| !dir.as_os_str().is_empty()) {
+            let local = dir.canonicalize()?;
             if !local.join("config.json").is_file() {
                 return Err(io::Error::other("TOT_FAST_MODEL_DIR must contain config.json").into());
             }
@@ -37,13 +38,11 @@ impl Config {
                     .into_string()
                     .map_err(|_| io::Error::other("TOT_FAST_MODEL_DIR must be valid UTF-8"))?,
             )
+        } else {
+            None
         };
         let home = std::path::absolute(engine_home()?)?;
         let samples_dir = samples_dir(&home);
-        let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(
-            || Path::new(env!("CARGO_MANIFEST_DIR")).join("../models"),
-            PathBuf::from,
-        );
         let (fast_url, managed_fast) = fast_endpoint(fast_model_dir.as_deref())?;
         Ok(Self {
             listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
@@ -51,13 +50,26 @@ impl Config {
             managed_fast,
             fast_model,
             fast_model_dir,
-            words: crate::words::WordsConfig::from_env()?,
+            words: crate::words::WordsConfig::from_env(&models_dir)?,
             event_log: home.join(".train-o-thought/events.jsonl"),
             home,
             models_dir,
             samples_dir,
         })
     }
+}
+
+fn shared_models() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    std::process::Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .and_then(|dir| Path::new(dir.trim_end()).parent().map(|p| p.join("models")))
+        .unwrap_or_else(|| root.join("models"))
 }
 
 pub(crate) fn event_log_path() -> io::Result<PathBuf> {

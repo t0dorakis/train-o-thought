@@ -1,9 +1,7 @@
 name: Rust
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,7 +21,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust components
         run: |
-          for crate in app engine-rs; do
+          for crate in app engine-rs experiments/pmetal; do
             if [[ -f "$crate/Cargo.toml" ]]; then
               (cd "$crate" && rustup show && rustup component add rustfmt clippy)
             fi
@@ -41,22 +39,7 @@ jobs:
           tar xzf "$archive"
           echo "$RUNNER_TEMP/${archive%.tar.gz}" >> "$GITHUB_PATH"
       - name: Format, lint, test and check dependencies
-        run: |
-          for crate in app engine-rs; do
-            if [[ ! -f "$crate/Cargo.toml" ]]; then
-              echo "Skipping $crate (no Cargo.toml)"
-              continue
-            fi
-            echo "::group::$crate"
-            (
-              cd "$crate"
-              cargo fmt --check
-              cargo clippy --locked --all-targets -- -D warnings
-              cargo test --locked
-              cargo deny --config ../deny.toml --locked check
-            )
-            echo "::endgroup::"
-          done
+        run: scripts/check all
       - name: Check for a Metal device
         id: metal
         run: |

@@ -1,5 +1,6 @@
 pub mod bench;
 mod child_io;
+pub mod compare;
 mod config;
 mod context;
 mod events;

@@ -31,7 +31,7 @@ def context_fixture(home, port=0):
             sample = path.read_text()
             share = old_settings.get('share', 1.)
             state['texts'].append(dict(path=relative, name=path.stem, share=share,
-                                       on=old_settings.get('on', relative != 'winter.txt'),
+                                       on=old_settings.get('on', relative == 'ferry.md'),
                                        chars=round(len(sample) * share),
                                        tokens=round(len(sample.split()) * share)))
 

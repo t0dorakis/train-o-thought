@@ -5,12 +5,19 @@ use tot_engine::{Config, State, router};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        Some("compare") => {
+            let text = args
+                .next()
+                .filter(|_| args.next().is_none())
+                .ok_or("usage: tot-engine compare \"<text>\"")?;
+            return tot_engine::compare::run(text).await;
+        }
         Some("stats") => return tot_engine::stats::run(args),
         Some("voice") => return tot_engine::voice_build::run(args),
         Some("bench") => return tot_engine::bench::run(args).await,
         Some("--help" | "-h") => {
             println!(
-                "Usage: tot-engine [voice | bench | stats]
+                "Usage: tot-engine [voice | bench | stats | compare \"<text>\"]
 With no subcommand, start the loopback engine."
             );
             return Ok(());

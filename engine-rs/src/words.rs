@@ -41,7 +41,7 @@ pub struct WordsConfig {
 }
 
 impl WordsConfig {
-    pub(crate) fn from_env() -> Result<Option<Self>, Box<dyn std::error::Error>> {
+    pub(crate) fn from_env(models: &Path) -> Result<Option<Self>, Box<dyn std::error::Error>> {
         // Opt in for the independently deployed slices; no implicit extra model.
         let Some(python) = env::var_os("TOT_WORDS_PYTHON").filter(|s| !s.is_empty()) else {
             return Ok(None);
@@ -51,10 +51,7 @@ impl WordsConfig {
             .map(PathBuf::from)
             .unwrap_or_else(|| root.join("engine/words_worker.py"))
             .canonicalize()?;
-        let models = env::var_os("TOT_MODELS_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("models"))
-            .canonicalize()?;
+        let models = models.canonicalize()?;
         let model = env::var("TOT_WORDS_MODEL").unwrap_or_else(|_| "gemma-4-E2B-4bit".into());
         let path = models.join(&model).canonicalize()?;
         if !path.starts_with(&models) || !crate::models::is_base_model(&path) {
