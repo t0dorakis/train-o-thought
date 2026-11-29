@@ -10,7 +10,7 @@ Status: draft for discussion.
 
 1. **Tab completion at one speed.** Programmers got fast, local tab completion years ago. Writers deserve the same. A small, fast base model gives a few words on every pause. My father has already shown that tab completion works.
 2. **My texts are the voice.** The model completes from examples of my own writing, not from a chat model's taste. Later it may train a small personal layer on my writing. Each step must beat the one before in a blind test.
-3. **The app shows the ordinary.** The surprise view marks the words any model would expect. Word alternatives offer other choices. The app does not judge. I decide what to change.
+3. **A mirror for the ordinary.** The app shows how I write: rhythm, word choice, and repeated habits. The surprise view marks the words the model expected. Word alternatives offer other choices. The app does not judge. I decide what to change, and I can pick a goal such as "shorter sentences" that suggestions lean toward.
 4. **I keep the opinion and the rethinking.** The app never softens a claim, praises a draft, or rewrites my argument. Revising is my work.
 5. **Local and private for good.** Everything runs on my Mac. The app works offline, on a train, without an account.
 

@@ -4,7 +4,7 @@ created: 2026-11-29
 updated: 2026-11-29
 status: draft
 mode: standard
-source-count: 33
+source-count: 34
 ---
 
 # Why AI writing is mediocre
@@ -21,8 +21,8 @@ source-count: 33
   - *For ToT:* switching to another chat model does not fix sameness. The voice has to come from the owner's texts.
 - **The Shrinking Landscape of Linguistic Diversity** (Sourati et al., Nature Human Behaviour 2026). Over 880,000 texts: LLM polishing keeps the content but cuts the variance of writing complexity by 21% to 50%, and styles become more uniform. [arXiv 2502.11266](https://arxiv.org/abs/2502.11266)
   - *For ToT:* never "polish" or rewrite the owner's sentences. Offer words; leave the style alone.
-- **Echoes in AI** (Xu et al., PNAS 2025). GPT-4 and LLaMA-3 stories reuse the same plot elements across generations and across models; human stories on the same prompts vary far more. [Microsoft Research page](https://www.microsoft.com/en-us/research/publication/echoes-in-ai-quantifying-lack-of-plot-diversity-in-llm-outputs/), DOI [10.1073/pnas.2504966122](https://doi.org/10.1073/pnas.2504966122)
-  - *For ToT:* the surprise view is the right tool. A word the model expects is a word every model would write.
+- **Echoes in AI** (Xu et al., PNAS 2025). GPT-4 and LLaMA-3 stories reuse the same plot elements across independent generations; human stories on the same prompts vary far more. [Microsoft Research page](https://www.microsoft.com/en-us/research/publication/echoes-in-ai-quantifying-lack-of-plot-diversity-in-llm-outputs/)
+  - *For ToT:* the surprise view is the right tool. A word the model expects is the kind of word a model would write.
 - **Large language models are homogeneously creative** (Wenger and Kenett, PNAS Nexus 2026). 22 LLMs match 102 people on single creativity scores, but their answers vary far less as a group (Alternative Uses variability 0.459 against 0.699). Higher temperature helps a little and then turns into gibberish. [PMC13010328](https://pmc.ncbi.nlm.nih.gov/articles/PMC13010328/)
   - *For ToT:* a turned-up temperature is not a voice. Do not sell it as "creative mode".
 - **Argument Collapse** (Kim et al., 2026 preprint). In NYT debates, 65.3% of human main arguments are unique within a debate against 3.4% of LLM main arguments. Asking for diversity recovers only about half. [arXiv 2606.01736](https://arxiv.org/abs/2606.01736)
@@ -43,7 +43,7 @@ source-count: 33
 
 - **How LLMs Distort Our Written Language** (Abdulhai et al., 2026 preprint). Heavy LLM use led to a nearly 70% increase in essays that stayed neutral on the question asked. LLM peer reviews scored papers a full point higher. [arXiv 2603.18161](https://arxiv.org/abs/2603.18161)
   - *For ToT:* the clearest evidence for the owner's claim. The app never softens a claim, and the owner keeps the opinion.
-- **Loop-Back Authority in LLM Agent Teams** (Agachan et al., 2026 preprint). Reports that went through revision rounds had 53% more hedge words ("may", "could"); each extra revision cost 0.14 points of clarity on a 1-5 scale. First drafts were equal. [arXiv 2609.14767](https://arxiv.org/abs/2609.14767)
+- **Loop-Back Authority in LLM Agent Teams** (Agachan et al., 2026 preprint). Reports from hierarchical agent teams had 53% more hedge words ("may", "could") than reports from flat teams, and each extra revision cost 0.14 points of clarity on a 1-5 scale. First drafts were equal, so the authors put the gap on the revision step. [arXiv 2609.14767](https://arxiv.org/abs/2609.14767)
   - *For ToT:* machine revision adds hedges. Revision stays with the owner.
 - **ELEPHANT: social sycophancy** (Cheng et al., 2025). Across 11 models, LLMs protect the user's self-image 45 percentage points more than humans, and in moral conflicts they affirm both sides in 48% of cases. [arXiv 2505.13995](https://arxiv.org/abs/2505.13995)
 - **Sycophantic AI Decreases Prosocial Intentions and Promotes Dependence** (Cheng et al., 2025). Models affirm users' actions 50% more than humans do, and people rate the flattering answers higher and trust them more. [arXiv 2510.01395](https://arxiv.org/abs/2510.01395)
@@ -65,22 +65,25 @@ source-count: 33
 
 - **LLMs Get Lost In Multi-Turn Conversation** (Laban et al., ICLR 2026). In 200,000+ simulated conversations, every top model did worse when the task arrived in pieces: 39% lower on average, with unreliability up 112%. Models "make assumptions in early turns and prematurely attempt to generate final solutions, on which they overly rely"; when they take a wrong turn, they "get lost and do not recover". [arXiv 2505.06120](https://arxiv.org/abs/2505.06120)
   - *For ToT:* a model that drafts first anchors on its draft. The owner's thought leads, and the model only continues it.
-- **How Overconfidence in Initial Choices and Underconfidence Under Criticism Modulate Change of Mind in LLMs** (Kumaran et al., Google DeepMind and UCL, 2025). This study cuts both ways. Gemma 3, GPT-4o and o1-preview hold on to an answer they can see (choice-supportive bias), yet overweight contrary advice, even wrong advice. [arXiv 2507.03120](https://arxiv.org/abs/2507.03120)
+- **How Overconfidence in Initial Choices and Underconfidence Under Criticism Modulate Change of Mind in LLMs** (Kumaran et al., Google DeepMind and UCL, 2025). This study cuts both ways. Gemma 3, GPT-4o and o1-preview hold on to an answer they can see (choice-supportive bias), yet overweight contrary advice, even wrong advice. [arXiv 2507.03120](https://arxiv.org/abs/2507.03120); press coverage: [Computerworld](https://www.computerworld.com/article/4023989/llms-bow-to-pressure-changing-answers-when-challenged-deepmind-study.html)
   - *For ToT:* neither stubbornness nor caving is rethinking. The owner decides.
 - **Self-Correction Bench** (Tsui, COLM 2026). Across 14 models, a 64.5% "blind spot": models fix an error when someone else made it but not the same error in their own output. Appending "Wait" cuts the blind spot by 89.3%. [arXiv 2507.02778](https://arxiv.org/abs/2507.02778)
-- **Clarification Is Not Correction: LLMs Fail to Let Go** (Lin et al., 2026 preprint). The same information in a different order gives different results; early assumptions stay even after a correction is acknowledged. [arXiv 2609.25337](https://arxiv.org/abs/2609.25337)
+- **Clarification Is Not Correction: LLMs Fail to Let Go** (Lin et al., 2026 preprint). "In many conversations the model does not forget, it commits too early." A later clarification is treated as extra context, not as a correction, and the same information in a different order gives different results. [arXiv 2609.25337](https://arxiv.org/abs/2609.25337)
 - **Lost at the Beginning of Reasoning** (Liao et al., 2025). The first reasoning step has a disproportionate influence on the final answer. [arXiv 2506.22058](https://arxiv.org/abs/2506.22058)
 - **The Illusion of Insight in Reasoning Models** (d'Aliberti and Horta Ribeiro, 2026). Over 1M+ reasoning traces, mid-reasoning shifts are rare, do not grow with training, and seldom improve accuracy. [arXiv 2601.00514](https://arxiv.org/abs/2601.00514)
 - *Background:* **Large Language Models Cannot Self-Correct Reasoning Yet** (Huang et al., ICLR 2024). Without outside feedback, models struggle to correct themselves, and performance can even drop after self-correction. [arXiv 2310.01798](https://arxiv.org/abs/2310.01798)
 - *Background:* **When Can LLMs Actually Correct Their Own Mistakes?** (Kamoi et al., TACL 2024). No prior work shows self-correction from prompted feedback alone; self-correction works with reliable external feedback. [arXiv 2406.01297](https://arxiv.org/abs/2406.01297)
   - *For ToT:* the owner is the external feedback. The app can show what to look at (surprise, alternatives); it does not judge.
 - *Background:* **Belief Revision: The Adaptability of LLMs Reasoning** (Wilie et al., 2024). About 30 models generally fail to revise beliefs on new information; the ones that update well over-update when nothing changed. [arXiv 2406.19764](https://arxiv.org/abs/2406.19764)
+
+## 5. Writing with AI and the writer's own thinking
+
 - **Your Brain on ChatGPT** (Kosmyna et al., 2025). Over four months, essay writers who used an LLM underperformed at neural, linguistic and behavioural levels against writers without help. [arXiv 2506.08872](https://arxiv.org/abs/2506.08872)
   - *For ToT:* a few words at a time keeps the thinking with the owner. Whole drafts would take it away.
 
 ## The "LLMs are extremely bad at rethinking" study
 
-No paper uses that exact phrase. My best candidates, most likely first:
+No paper uses that exact phrase, and German searches (heise, The Decoder) found no article with the "rethinking" wording. My best candidates, most likely first. The confidence numbers are my judgment, not measured:
 
 1. **Laban et al., "LLMs Get Lost In Multi-Turn Conversation"** (Microsoft and Salesforce, May 2025, ICLR 2026). It was widely covered in German too, for example The Decoder on 2025-05-28: ["KI-Chatbots werden in längeren Gesprächen dramatisch unzuverlässiger"](https://the-decoder.de/ki-chatbots-werden-in-laengeren-gespraechen-dramatisch-unzuverlaessiger/). Its core claim, "they get lost and do not recover", matches "bad at rethinking" best. Confidence: medium, about 50%.
 2. **Huang et al., "Large Language Models Cannot Self-Correct Reasoning Yet"** (2023, ICLR 2024). The classic citation for "models cannot rethink their own answer". Confidence: about 20%.
