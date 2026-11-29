@@ -47,6 +47,11 @@
   a:focus-visible { outline: none; }
   .download { display: inline-block; margin-top: 56px; }
   small { display: block; font-size: 12px; line-height: 20px; color: var(--ghost); }
+  @media (max-height: 560px) {
+    main { top: 32px; }
+    p { margin-top: 12px; }
+    .download { margin-top: 16px; }
+  }
   @media (max-width: 600px) {
     main { top: 64px; left: 24px; right: 24px; }
     .download { margin-top: 28px; }
@@ -58,7 +63,7 @@
 <canvas id="field" aria-hidden="true"></canvas>
 <main>
   <h1>Train of Thought</h1>
-  <p>Write in your own style.<br>Don’t let chat models box you into clichés.<span class="caret" aria-hidden="true"></span></p>
+  <p>Write in your own style.<br>Don’t let chat models box you into clichés. <span class="caret" aria-hidden="true"></span><span class="ghost">Go touch grass.</span></p>
   <a class="download" href="https://github.com/t0dorakis/train-o-thought/releases/latest">↓ Download for Mac</a>
   <small>Apple silicon · macOS 14+</small>
 </main>
@@ -74,6 +79,12 @@ function size(canvas, maxDpr) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   stats.dpr = dpr; stats.width = w; stats.height = h;
   return dpr;
+}
+
+// Where the copy ends, as a fraction of the viewport height; the field starts just below it.
+function textBottom() {
+  const main = document.querySelector("main");
+  return main ? main.getBoundingClientRect().bottom / innerHeight : 0.5;
 }
 
 function meter() {
@@ -209,7 +220,11 @@ async function startWebGPU(canvas, fail) {
     let dt = params.p0.x;
     let s = state[i];
     let stiff = 26.0 / (0.6 + bl.height);
-    let force = windAt(bl.pos, params.cam.w, bl.seed) * (6.5 + 4.5 * bl.seed);
+    var force = windAt(bl.pos, params.cam.w, bl.seed) * (6.5 + 4.5 * bl.seed);
+    // The pointer parts the grass around where it touches the ground.
+    let away = bl.pos - params.p1.yz;
+    let reach = 0.7 + 0.05 * bl.dist;
+    force += normalize(away + vec2f(1e-4, 0.0)) * params.p1.w * 40.0 * exp(-dot(away, away) / (reach * reach));
     let vel = s.zw + (force - s.xy * stiff - s.zw * 3.2) * dt;
     var bend = s.xy + vel * dt;
     let m = length(bend);
@@ -283,9 +298,12 @@ async function startWebGPU(canvas, fail) {
   }
 
   const VERTS = 2 * 7 + 2;
-  const FOVY = 50 * Math.PI / 180;
   const data = new Float32Array(28);
   const tick = meter();
+  const pointer = { x: 0, y: 0, active: false, strength: 0 };
+  addEventListener("pointermove", (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.active = true; });
+  addEventListener("pointerdown", (e) => { pointer.x = e.clientX; pointer.y = e.clientY; pointer.active = true; });
+  document.documentElement.addEventListener("pointerleave", () => { pointer.active = false; });
   let simTime = 0, last = 0, frames = 0, windowMs = 0, windowN = 0, before = null, adapting = true, stopped = false;
 
   function render(now) {
@@ -312,15 +330,38 @@ async function startWebGPU(canvas, fail) {
 
     targets();
     const aspect = canvas.width / canvas.height;
+    // Portrait screens get a wider lens so several hills fit across.
+    const FOVY = (aspect < 1 ? 64 : 50) * Math.PI / 180;
     const drift = still ? 0 : 1;
     const eye = [Math.sin(simTime * 0.05) * 0.35 * drift, 3.0 + Math.sin(simTime * 0.07) * 0.05 * drift, 0];
     const yaw = Math.sin(simTime * 0.031) * 0.035 * drift;
-    const pitch = aspect < 1 ? -0.05 : -0.01;
+    // Put the level horizon a little below the copy, but always keep some grass in view.
+    const horizon = Math.min(Math.max(textBottom() + 0.06, 0.4), 0.8);
+    const pitch = Math.atan((horizon - 0.5) * 2 * Math.tan(FOVY / 2));
     const look = [eye[0] + Math.sin(yaw), eye[1] + Math.tan(pitch), eye[2] - Math.cos(yaw)];
     data.set(mul(perspective(FOVY, aspect, 0.05, 120), lookAt(eye, look)), 0);
     data.set([eye[0], eye[1], eye[2], simTime], 16);
     data.set([sdt, blades, aspect, Math.tan(FOVY / 2)], 20);
-    data.set([2 * Math.tan(FOVY / 2) / canvas.height, 0, 0, 0], 24);
+    // Cast the pointer onto the ground plane; the push fades when the pointer rests.
+    pointer.strength = Math.max(0, pointer.strength - dt * 0.8);
+    let gx = 0, gz = 0;
+    if (pointer.active) {
+      const nx = (pointer.x / innerWidth) * 2 - 1, ny = 1 - (pointer.y / innerHeight) * 2;
+      const fl = Math.hypot(look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]);
+      const f = [(look[0] - eye[0]) / fl, (look[1] - eye[1]) / fl, (look[2] - eye[2]) / fl];
+      const rl = Math.hypot(f[2], f[0]);
+      const r = [-f[2] / rl, 0, f[0] / rl];
+      const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+      const ty = Math.tan(FOVY / 2), tx = ty * aspect;
+      const dir = [0, 1, 2].map((k) => f[k] + r[k] * nx * tx + u[k] * ny * ty);
+      if (dir[1] < -0.01) {
+        const t = -eye[1] / dir[1];
+        gx = eye[0] + dir[0] * t; gz = eye[2] + dir[2] * t;
+        if (pointer.moved !== pointer.x + pointer.y * 1e5) pointer.strength = 1;
+      }
+      pointer.moved = pointer.x + pointer.y * 1e5;
+    }
+    data.set([2 * Math.tan(FOVY / 2) / canvas.height, gx, gz, pointer.strength], 24);
     params.write(data.buffer);
 
     sim.dispatchWorkgroups(Math.ceil(blades / 64));
@@ -362,7 +403,7 @@ function start2D() {
     const dpr = size(canvas, 2);
     const W = canvas.width, H = canvas.height;
     const count = Math.round(Math.min(3500, (innerWidth * innerHeight) / 220));
-    const top = W < H ? 0.42 : 0.5;  // horizon, roughly where the WebGPU field starts
+    const top = Math.min(Math.max(textBottom() + 0.12, 0.45), 0.85);  // below the copy and its hill line
     blades = [];
     for (let i = 0; i < count; i++) {
       const depth = Math.pow(Math.random(), 1.8);           // 0 far, 1 near
