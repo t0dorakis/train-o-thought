@@ -555,20 +555,29 @@ impl State {
             }
         }
         if self.words.surprise
+            && m.is_none()
             && let Some([x, _, width, _]) = cx.window_layout("editor")
         {
             let caption = "% = how likely the model thought each word was, given the words before it. grey: over 20%";
             let style = TextStyle::new(12., 400.).mono().lh(20.);
             let lines = (rune::text::advance(caption, style) / width.max(1.)).ceil();
-            let h = cx.layout_size("ground").map_or(720., |r| r[1]);
+            let [w, h] = cx.layout_size("ground").unwrap_or([1080., 720.]);
+            let top = h - 24. - 20. * lines;
+            // A black band keeps scrolled text from running through the caption.
             root = root.child(
-                text(caption)
-                    .key("surprise-caption")
-                    .font(style)
-                    .color(grey)
-                    .wrap()
-                    .w(width)
-                    .absolute(x, h - 24. - 20. * lines),
+                el().key("surprise-band")
+                    .absolute(0., top - 12.)
+                    .size(w, h - top + 12.)
+                    .fill(Color::BLACK)
+                    .child(
+                        text(caption)
+                            .key("surprise-caption")
+                            .font(style)
+                            .color(grey)
+                            .wrap()
+                            .w(width)
+                            .absolute(x, 12.),
+                    ),
             );
         }
         root
