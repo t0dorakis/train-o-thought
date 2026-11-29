@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+case "${1-}" in
+  fake) (cd "$root/engine-rs" && cargo build --release --locked --features proof-fixtures --target-dir target/proof);;
+  small|full) (cd "$root/engine-rs" && cargo build --release --locked);;
+  *) echo 'usage: scripts/engine-journey fake|small|full [--models-dir DIR] [--owner-window]' >&2; exit 2;;
+esac
+cd "$root/app"
+cargo build --release --locked --bin train-o-thought
+exec cargo run --release --locked --example tot-proof -- journey "$@"

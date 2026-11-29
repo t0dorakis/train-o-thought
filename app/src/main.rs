@@ -254,8 +254,8 @@ impl State {
         if let Some(bundle) = &mut self.bundle
             && bundle.poll(tx)
         {
-            if bundle.ready() {
-                self.engine = Engine::at(format!("http://127.0.0.1:{}", bundle::port()));
+            if let Some(port) = bundle.port() {
+                self.engine = Engine::at(format!("http://127.0.0.1:{port}"));
                 self.events = engine::Events::new(self.engine.clone(), false);
                 if let Some(w) = self.bundle_waker.take() {
                     self.setup_context(w);

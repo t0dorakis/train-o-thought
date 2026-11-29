@@ -5,7 +5,7 @@ description: "Prove a change to Train of Thought, the Mac writing app: which che
 
 # Verify
 
-The writer touches one surface: the Rune editor window (`app/`). It talks over HTTP to the engine (`engine-rs/`), which runs local models through the Python MLX workers (`engine/`). Every app run here is headless: a scripted input run that writes a tree dump and a PNG, opens no window and plays no sound. `create-verification-skill` and `maintain-verification-skill` target this skill and its `features/` map.
+The writer touches one surface: the Rune editor window (`app/`). It talks over HTTP to the engine (`engine-rs/`), which runs GGUF completion, word tools and Dream rewrites in process. Every app run here is headless: a scripted input run that writes a tree dump and a PNG, opens no window and plays no sound. `create-verification-skill` and `maintain-verification-skill` target this skill and its `features/` map.
 
 Run everything from the repo root, on the head you will push. Done means every check your rows name ran green on that head, and you looked at every image a row told you to look at. Report each command with its result. Name any check you skipped and why.
 
@@ -19,14 +19,14 @@ Run everything from the repo root, on the head you will push. Done means every c
 | ...and `app/src/sound.rs` | + a listen file |
 | `engine-rs/` | `scripts/check engine` |
 | ...and prompt, shaping or worker code | + a real-model smoke |
-| `engine/` | `(cd engine && uv run --locked python -m unittest discover -s fixtures)` + a real-model smoke |
+| `engine/` launcher | real-model smoke |
 | `engine/models.json` or registry transfer/preparation | + download the smallest catalog checkpoint via `/models/download` on a private port and temporary `TOT_MODELS_DIR`, then remove via `/models/delete` |
-| `docs/seam.md`, or a route on either side | the `app/` and `engine-rs/` rows + `python3 app/proof/engine_journey.py fake` (models stubbed, port 8804) |
+| `docs/seam.md`, or a route on either side | the `app/` and `engine-rs/` rows + `scripts/engine-journey fake` (models stubbed, ephemeral port by default) |
 | `experiments/` | `scripts/check experiments` |
 | `deny.toml`, `scripts/` | `scripts/check all --replay` |
 | `.agents/skills/verify/scripts/` | run the changed helper once as this page shows it |
 
-`scripts/check` runs fmt, clippy, tests and `cargo deny` per crate, and stops at the first failure. When `cargo-deny` is missing it stops at the first crate: run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in each crate it names, then `(cd app && cargo build --release --locked && python3 proof/check.py)` for `--replay`, and report `cargo deny` as not run.
+`scripts/check` runs fmt, clippy, tests and `cargo deny` per crate, and stops at the first failure. When `cargo-deny` is missing it stops at the first crate: run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in each crate it names, then `(cd app && cargo build --release --locked && cargo run --release --locked --example tot-proof -- check)` for `--replay`, and report `cargo deny` as not run.
 
 ## Launch
 
@@ -45,7 +45,7 @@ Build both release binaries at the head under test:
 .agents/skills/verify/scripts/doctor 8791
 ```
 
-Read-only. It checks that both binaries are newer than their sources, that the shared `models/` (next to the main checkout's `.git`) holds the default model, that the private port is free on both loopbacks, and who holds the model slot. It names the owner's engine on 8765. Run it first, and again after any run that surprised you. A `FAIL` line means rebuild or pick another port before driving.
+Read-only. It checks that both binaries are newer than their sources, that the shared `models/` (next to the main checkout's `.git`) holds the default model, that the private port is free on both loopbacks, and who holds the model slot. Run it first, and again after any run that surprised you. A `FAIL` line means rebuild or pick another port before driving.
 
 ## Drive
 
@@ -61,7 +61,7 @@ Read-only. It checks that both binaries are newer than their sources, that the s
 - Handles: element keys from the tree (`editor`, `ghost`, `context-dot`, `word-list`, `label-0`). Each word is keyed by its byte range (`8:15`); click the centre of its `rect`.
 - Options: `--size 390x720` for the narrow layout, `--video` for an MP4 when the change moves.
 
-`look` gives the app a temporary `TOT_HOME`, so the owner's settings and `draft.md` stay untouched. To make a journey permanent, add a `run(...)` case to `app/proof/check.py` (helpers in `app/proof/replay.py`).
+`look` gives the app a temporary `TOT_HOME`, so the owner's settings and `draft.md` stay untouched. To make a journey permanent, add a case to `app/proof/checks.rs` (helpers in `app/proof/replay.rs`).
 
 ### A listen file
 
@@ -78,11 +78,11 @@ A Tab in the script accepts the rest of its line; `DESIGN.md` under Sound has th
 .agents/skills/verify/scripts/smoke 8791
 ```
 
-It takes the model slot (`~/dev/_scratch/mephisto/model-slot`, waiting while another agent holds it), starts `engine/run.sh` on the port with a temporary `TOT_HOME` and the words worker off, waits for `/health`, posts three sentences to `/suggest`, then stops the engine, frees the slot and checks the port is free. Read every answer: a few words, at most one sentence, correct leading space, plausible as the next words. Add `--hold` after the port to keep the engine up for `look`. It prints its own process id; stop it with `kill -TERM <pid>` (or Ctrl+C) as soon as you are done, since it holds the model slot. Exit 130 after that stop is expected. `/alternatives` and `/surprise` load a second model; the machine has room for one extra model, so test them only on `python3 app/proof/engine_journey.py fake` unless the owner grants a window.
+It takes the model slot (`~/dev/_scratch/mephisto/model-slot`, waiting while another agent holds it), starts `engine/run.sh` on the port with a temporary `TOT_HOME` and the words lane off, waits for `/health`, posts three sentences to `/suggest`, then stops the engine, frees the slot and checks the port is free. Read every answer: a few words, at most one sentence, correct leading space, plausible as the next words. Add `--hold` after the port to keep the engine up for `look`. It prints its own process id; stop it with `kill -TERM <pid>` (or Ctrl+C) as soon as you are done, since it holds the model slot. Exit 130 after that stop is expected. `/alternatives` and `/surprise` load a second model; the machine has room for one extra model, so test them only on `scripts/engine-journey fake` unless the owner grants a window, or run them separately from Tab with only the words lane loaded.
 
 ## Evidence
 
-Everything lands in the ignored `app/proof/work/`: `look/<name>.{md,json,tree,png,log}`, `snap/*.png`, `smoke/{suggest.txt,engine.log}`, `fake/` for the journey. Proof standards:
+By default evidence lands in the ignored `app/proof/work/`; `TOT_PROOF_DIR` overrides the Rust proof output: `look/<name>.{md,json,tree,png,log}`, `snap/*.png`, `smoke/{suggest.txt,engine.log}`, `fake/` for the journey. Proof standards:
 
 - Drive the writer's path: keys, clicks and the real engine routes. `--fake-suggest` stands in for the model only.
 - Keep the action and the result: the events JSON, the tree after, and the draft file after (the app saves it).

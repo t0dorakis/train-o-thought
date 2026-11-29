@@ -7,6 +7,7 @@ mod diffuse;
 mod events;
 pub mod fast;
 mod inference;
+mod model_tokenizer;
 mod models;
 pub mod prompt;
 mod registry;
@@ -46,7 +47,10 @@ struct Engine {
 impl State {
     pub fn new(mut config: Config) -> Result<Self, Box<dyn std::error::Error>> {
         let models = models::Models::new(&config)?;
-        let fast = fast::FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
+        let fast = fast::FastWorker::with_management(
+            config.fast_url.as_ref(),
+            config.managed_fast.take(),
+        )?;
         let words = config.words.take().map(words::WordsWorker::new);
         let diffuse = config.diffuse.take().map(diffuse::DiffuseWorker::new);
         let events = events::EventLog::new(config.event_log.clone());

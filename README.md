@@ -8,16 +8,15 @@ Pause while writing to see a grey inline completion. Tab accepts it and Esc dism
 
 On Apple silicon with macOS 14 Sonoma or later, open the DMG, drag Train of Thought to Applications, then open it once.
 If macOS blocks the unsigned app, go to System Settings → Privacy & Security → Open Anyway and confirm.
-First launch needs internet to set up private Python; no model weights are included. For completions, put the local MLX model in `~/Library/Application Support/Train of Thought/models/gemma-4-E2B-4bit/` and reopen the app.
+First launch works offline and does not install any dependencies. No model weights are included. Open the white view (Cmd+I) to download Gemma 4 E2B for Tab, and the separate words model for word choices and Cmd+P, or Dream for selection rewrites. Only model downloads need internet. Existing MLX model folders are left untouched.
 
 Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the version in `app/Cargo.toml`). The script prints a draft-only GitHub release command; pass `--draft` to create the draft instead of just printing it. Artifacts go in `dist/`.
 
 ## Run from source
 
-On Apple silicon, install the pinned Rust toolchain, CMake, the Xcode command-line tools (Clang/libclang), and `uv` for the remaining Python workers. Models are not bundled or downloaded by the launcher. In the white view (Cmd+I), install and select `gemma-4-E2B-Q4_K_M` for native Tab completion. Existing MLX checkpoints in `models/` (or `TOT_MODELS_DIR`) still work.
+On Apple silicon, install the pinned Rust toolchain, CMake and the Xcode command-line tools (Clang/libclang). No Python or uv is needed for normal development or checks. The launcher does not download weights; install GGUFs in the white view. Run `scripts/check all --replay` to exercise the editor and engine without models.
 
 ```sh
-(cd engine && uv sync --locked)
 (cd engine-rs && cargo build --release --locked)
 (cd app && cargo build --release --locked)
 engine/run.sh                                    # Rust engine on loopback
@@ -35,6 +34,8 @@ engine-rs/target/release/tot-engine voice essay.md --name essays
 
 The editor imports Markdown and plain text. For a PDF, export it as text first, or install Poppler for the optional command-line importer.
 
+The historical research harnesses under `experiments/` are unchanged. They are not part of the app, engine, or routine checks.
+
 ## Read next
 
 - [PRODUCT.md](PRODUCT.md): who it is for and what it must do.
@@ -47,4 +48,4 @@ The repo and binary use the short name `train-o-thought`.
 
 ## License
 
-Train of Thought is licensed under the [MIT License](LICENSE).
+Train of Thought is licensed under the [MIT License](LICENSE). The bundle includes the [llama.cpp/ggml MIT notice](engine-rs/native/llama-cpp-sys-2/LLAMA-LICENSE); downloaded checkpoints carry their own licenses and provenance.

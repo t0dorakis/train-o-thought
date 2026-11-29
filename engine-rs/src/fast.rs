@@ -23,7 +23,7 @@ pub struct GenerationRequest<'a> {
     pub stop: &'a [&'a str],
 }
 
-/// Request-local metadata. The first entry in MLX's top-N branch is not
+/// Request-local metadata. The first entry in a top-N branch is not
 /// necessarily the sampled token for non-greedy generation.
 #[derive(Debug, Deserialize)]
 pub struct TokenLogprob {
@@ -58,8 +58,7 @@ pub enum GenerationError {
 
 pub struct FastWorker {
     client: Client,
-    completions: Url,
-    health: Url,
+    endpoint: Option<(Url, Url)>,
     lane: Arc<Semaphore>,
     managed: Option<Supervisor>,
     native: NativeLane,
@@ -67,30 +66,35 @@ pub struct FastWorker {
 
 impl FastWorker {
     pub fn new(completions: &Url) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::build(completions, None, Duration::from_secs(60))
+        Self::build(Some(completions), None, Duration::from_secs(60))
     }
 
     pub(crate) fn with_management(
-        completions: &Url,
+        completions: Option<&Url>,
         managed: Option<ManagedFast>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::build(completions, managed, Duration::from_secs(60))
     }
 
     fn build(
-        completions: &Url,
+        completions: Option<&Url>,
         managed: Option<ManagedFast>,
         deadline: Duration,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let completions = loopback_url(completions.as_str())?;
+        let endpoint = completions
+            .map(|url| {
+                let completions = loopback_url(url.as_str())?;
+                let mut health = completions.clone();
+                health.set_path("/health");
+                Ok::<_, std::io::Error>((completions, health))
+            })
+            .transpose()?;
         if managed
             .as_ref()
-            .is_some_and(|config| config.url() != completions)
+            .is_some_and(|config| endpoint.as_ref().map(|(url, _)| url) != Some(&config.url()))
         {
             return Err(std::io::Error::other("managed fast endpoint mismatch").into());
         }
-        let mut health = completions.clone();
-        health.set_path("/health");
         let client = Client::builder()
             .http1_only()
             .no_proxy()
@@ -101,8 +105,7 @@ impl FastWorker {
             .build()?;
         Ok(Self {
             client,
-            completions,
-            health,
+            endpoint,
             lane: Arc::new(Semaphore::new(1)),
             managed: managed.map(Supervisor::new),
             native: NativeLane::default(),
@@ -111,21 +114,15 @@ impl FastWorker {
 
     #[cfg(test)]
     pub(crate) fn for_test(config: ManagedFast, startup: Duration, inference: Duration) -> Self {
-        let mut worker = Self::build(&config.url(), Some(config), inference).unwrap();
+        let mut worker = Self::build(Some(&config.url()), Some(config), inference).unwrap();
         worker.managed.as_mut().unwrap().startup = startup;
         worker
     }
 
     pub(crate) async fn start(&self, model: Option<&str>) {
-        let (Some(managed), Ok(permit)) = (&self.managed, self.lane.clone().try_acquire_owned())
-        else {
-            return;
-        };
         if native_path(model).is_some() {
             if let Err(err) = self
-                .generate_owned(
-                    managed,
-                    permit,
+                .generate_for_selection(
                     GenerationRequest {
                         prompt: "Hello",
                         model,
@@ -139,7 +136,9 @@ impl FastWorker {
             {
                 eprintln!("native completion startup failed: {err:?}");
             }
-        } else {
+        } else if let (Some(managed), Ok(_permit)) =
+            (&self.managed, self.lane.clone().try_acquire_owned())
+        {
             managed.ensure(self, model).await;
         }
     }
@@ -166,9 +165,9 @@ impl FastWorker {
         self.lane.close();
         if let Some(managed) = &self.managed {
             managed.shutdown().await;
-            if let Err(err) = self.native.unload(None).await {
-                eprintln!("native completion shutdown failed: {err}");
-            }
+        }
+        if let Err(err) = self.native.unload(None).await {
+            eprintln!("native completion shutdown failed: {err}");
         }
     }
 
@@ -176,13 +175,17 @@ impl FastWorker {
         match &self.managed {
             Some(_) if self.native.ready() && !self.lane.is_closed() => true,
             Some(managed) => managed.healthy(self).await,
+            None if self.endpoint.is_none() => self.native.ready() && !self.lane.is_closed(),
             None => self.probe().await,
         }
     }
 
     pub(crate) async fn probe(&self) -> bool {
+        let Some((_, health)) = &self.endpoint else {
+            return false;
+        };
         self.client
-            .get(self.health.clone())
+            .get(health.clone())
             .timeout(Duration::from_secs(1))
             .send()
             .await
@@ -207,7 +210,14 @@ impl FastWorker {
             .try_acquire_owned()
             .map_err(|_| GenerationError::Busy)?;
         let Some(managed) = &self.managed else {
-            return self.infer(request).await;
+            return if self.endpoint.is_some() {
+                self.infer(request).await
+            } else {
+                let path = native_path(request.model).ok_or(GenerationError::Unavailable)?;
+                self.native
+                    .generate(permit, path, revision, request, self.native_deadline())
+                    .await
+            };
         };
         self.generate_owned(managed, permit, request, revision)
             .await
@@ -233,7 +243,7 @@ impl FastWorker {
             } else {
                 let _permit = self
                     .native
-                    .release_for_mlx(permit)
+                    .release_for_external(permit)
                     .await
                     .map_err(|err| GenerationError::Native(err.to_string()))?;
                 self.generate_managed(managed, request).await
@@ -284,20 +294,17 @@ impl FastWorker {
         &self,
         request: GenerationRequest<'_>,
     ) -> Result<GenerationResult, GenerationError> {
-        let bytes = read_reply(
-            self.client
-                .post(self.completions.clone())
-                .json(&WireRequest {
-                    prompt: request.prompt,
-                    model: request.model,
-                    max_tokens: request.max_tokens,
-                    stop: request.stop,
-                    temperature: request.temperature,
-                    stream: STREAM,
-                    logprobs: LOGPROBS,
-                    top_logprobs: TOP_LOGPROBS,
-                }),
-        )
+        let (completions, _) = self.endpoint.as_ref().ok_or(GenerationError::Unavailable)?;
+        let bytes = read_reply(self.client.post(completions.clone()).json(&WireRequest {
+            prompt: request.prompt,
+            model: request.model,
+            max_tokens: request.max_tokens,
+            stop: request.stop,
+            temperature: request.temperature,
+            stream: STREAM,
+            logprobs: LOGPROBS,
+            top_logprobs: TOP_LOGPROBS,
+        }))
         .await?;
         let wire: WireReply =
             serde_json::from_slice(&bytes).map_err(|_| GenerationError::Malformed)?;

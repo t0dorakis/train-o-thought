@@ -67,7 +67,7 @@ type Reply = (bool, &'static str, Option<engine::Settings>);
 
 enum ModelsReply {
     Catalog(Option<Vec<engine::Checkpoint>>),
-    Progress(u64, bool),
+    Progress(u64),
     Finished(Result<(), String>, Option<Vec<engine::Checkpoint>>),
 }
 
@@ -82,7 +82,7 @@ pub struct Inspector {
     pub settings: Option<engine::Settings>,
     pub snapshot: Option<Context>,
     pub catalog: Option<Vec<engine::Checkpoint>>,
-    pub model_transfer: Option<(String, u64, bool)>,
+    pub model_transfer: Option<(String, u64)>,
     pub model_error: Option<String>,
     pub confirm_model: Option<String>,
     model_replies: Option<(mpsc::Sender<ModelsReply>, mpsc::Receiver<ModelsReply>)>,
@@ -288,7 +288,7 @@ impl State {
             return;
         }
         self.inspector.confirm_model = None;
-        self.inspector.model_transfer = Some((id.into(), 0, false));
+        self.inspector.model_transfer = Some((id.into(), 0));
         let (out, wake, id) = (out.clone(), wake.clone(), id.to_owned());
         thread::spawn(move || {
             let result = if delete {
@@ -297,8 +297,8 @@ impl State {
                     .map(|_| ())
                     .ok_or_else(|| "cannot remove model · try again".into())
             } else {
-                engine.download_model(&id, |bytes, preparing| {
-                    let _ = out.send(ModelsReply::Progress(bytes, preparing));
+                engine.download_model(&id, |bytes| {
+                    let _ = out.send(ModelsReply::Progress(bytes));
                     wake();
                 })
             };
@@ -411,10 +411,9 @@ impl State {
                     self.inspector.catalog = catalog
                 }
                 ModelsReply::Catalog(_) => {}
-                ModelsReply::Progress(bytes, preparing) => {
-                    if let Some((_, progress, prep)) = &mut self.inspector.model_transfer {
+                ModelsReply::Progress(bytes) => {
+                    if let Some((_, progress)) = &mut self.inspector.model_transfer {
                         *progress = bytes;
-                        *prep = preparing;
                     }
                 }
                 ModelsReply::Finished(result, catalog) => {

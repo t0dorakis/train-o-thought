@@ -1,8 +1,10 @@
+#[path = "fixtures/build.rs"]
+mod fixture_build;
+
 use axum::{Router, http::StatusCode};
 use std::{
     env, fs,
     net::{Ipv4Addr, TcpListener},
-    os::unix::fs::PermissionsExt,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -16,7 +18,6 @@ use tokio::{
 };
 
 fn fixture_path() -> std::ffi::OsString {
-    // The fake MLX executable uses /usr/bin/env python3. Do not inherit other settings.
     env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into())
 }
 
@@ -72,8 +73,6 @@ async fn bundled_sidecar_starts_without_weights_and_stops_on_parent_eof() {
         .env("TOT_HOME", root.path())
         .env("TOT_MODELS_DIR", root.path())
         .env("TOT_ENGINE_PORT", "0")
-        .env("TOT_FAST_MANAGED_PORT", "8766")
-        .env("TOT_FAST_EXECUTABLE", "/usr/bin/false")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .kill_on_drop(true)
@@ -84,7 +83,13 @@ async fn bundled_sidecar_starts_without_weights_and_stops_on_parent_eof() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(ready.as_deref(), Some("ready"));
+    let port: u16 = ready
+        .unwrap()
+        .strip_prefix("ready ")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(port, 0);
     assert!(root.path().join("prompt.md").is_file());
     assert!(engine.try_wait().unwrap().is_none());
     drop(engine.stdin.take());
@@ -101,10 +106,7 @@ async fn bundled_sidecar_starts_without_weights_and_stops_on_parent_eof() {
 async fn ctrl_c_reaps_managed_child_during_cold_generation() {
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let fixture = root.join("mlx_lm.server");
-    fs::write(&fixture, include_str!("fixtures/managed-fast.py")).unwrap();
-    fs::set_permissions(&fixture, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(root.join("config.json"), "{}").unwrap();
+    let fixture = fixture_build::managed_fast(root);
     fs::write(root.join("cold"), "").unwrap();
     let port = TcpListener::bind("[::1]:0")
         .unwrap()

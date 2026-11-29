@@ -32,7 +32,7 @@ pub async fn run(text: String) -> Result<(), Box<dyn Error>> {
         return Err("expected 2–4 variants".into());
     }
     let models = Models::new(&config)?;
-    let worker = FastWorker::with_management(&config.fast_url, config.managed_fast.take())?;
+    let worker = FastWorker::with_management(config.fast_url.as_ref(), config.managed_fast.take())?;
     let mut rows = Vec::new();
     for (revision, variant) in variants.into_iter().enumerate() {
         let selection = models.variant(serde_json::from_value(variant.clone())?)?;

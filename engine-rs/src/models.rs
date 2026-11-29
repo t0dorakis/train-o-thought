@@ -1,3 +1,4 @@
+use crate::model_tokenizer::Tokenizer;
 use crate::{
     Config,
     registry::{self, Registry},
@@ -9,7 +10,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use tokenizers::Tokenizer;
 
 pub(crate) struct Models {
     registry: Registry,
@@ -137,9 +137,7 @@ impl Models {
         {
             return entry.tokenizer.clone();
         }
-        let tokenizer = Tokenizer::from_file(Path::new(path).join("tokenizer.json"))
-            .ok()
-            .map(Arc::new);
+        let tokenizer = Tokenizer::open(Path::new(path)).map(Arc::new);
         *cached = Some(CachedTokenizer {
             path: path.to_owned(),
             tokenizer: tokenizer.clone(),
@@ -223,9 +221,9 @@ impl Models {
     }
 }
 
-/// The selected model's own context length, from its config.json.
+/// Optional context metadata alongside a custom checkpoint.
 pub(crate) fn context_window(path: Option<&str>) -> Option<usize> {
-    let bytes = fs::read(Path::new(path?).join("config.json")).ok()?;
+    let bytes = fs::read(Path::new(path?).parent()?.join("config.json")).ok()?;
     let config: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     [&config, &config["text_config"]]
         .into_iter()

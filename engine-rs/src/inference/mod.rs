@@ -3,6 +3,7 @@
 mod completion;
 mod dream;
 pub(crate) mod rewrite;
+pub(crate) use completion::CONTEXT as COMPLETION_CONTEXT;
 pub(crate) mod words;
 
 use crate::fast::{GenerationError, GenerationRequest, GenerationResult};
@@ -20,7 +21,7 @@ use tokio::sync::OwnedSemaphorePermit;
 
 // llama.cpp has one process-wide backend, shared by native lanes. Inference
 // contexts themselves are exclusive and never outlive their model.
-static BACKEND: LazyLock<Result<LlamaBackend, String>> = LazyLock::new(|| {
+pub(crate) static BACKEND: LazyLock<Result<LlamaBackend, String>> = LazyLock::new(|| {
     // Native loader diagnostics can include model metadata. Log our
     // errors at the caller, never model-emitted text or prompt data.
     send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
@@ -52,7 +53,7 @@ impl NativeLane {
         self.unload_with(path, ()).await
     }
 
-    pub(crate) async fn release_for_mlx(
+    pub(crate) async fn release_for_external(
         &self,
         permit: OwnedSemaphorePermit,
     ) -> std::io::Result<OwnedSemaphorePermit> {

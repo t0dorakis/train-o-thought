@@ -33,9 +33,7 @@ pub struct ManagedFast {
 
 impl ManagedFast {
     pub fn new(executable: PathBuf, model: Option<&str>, port: u16) -> io::Result<Self> {
-        if port == 0
-            || model.is_some_and(|m| !std::path::Path::new(m).join("config.json").is_file())
-        {
+        if port == 0 || model.is_some_and(|m| !std::path::Path::new(m).exists()) {
             return Err(io::Error::other(
                 "managed fast needs a nonzero port and a local model if specified",
             ));

@@ -19,7 +19,7 @@ use std::{
 };
 
 const BATCH: usize = 256;
-const CONTEXT: u32 = 8192;
+pub(crate) const CONTEXT: u32 = 8192;
 const MAX_GENERATION: u32 = 24;
 
 self_cell! {

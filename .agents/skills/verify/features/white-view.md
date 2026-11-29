@@ -23,7 +23,7 @@ Preconditions: baseline; the view needs `/settings` and `/context`, so use `--co
   Proof: `budget-total` reads `18 tokens`, `node-text:ferry.md` and `model-0` present; look at `app/proof/work/look/white.png`.
 - **Full journey:** `scripts/check app --replay` drives settings, text edits and restore at both widths; `scripts/snap` renders `white-1080.png` and `white-390.png`.
 
-- **Model install/remove:** `cd app && python3 proof/check.py` (after a locked release build). The fake registry drives missing → progress → installed, explicit selection, two-press deletion, and failure/retry of a words download. Inspect `app/proof/work/models-{1080x720,390x720}-*.png` and the associated `.tree` and `.json` files.
+- **Model install/remove:** `cd app && cargo run --release --locked --example tot-proof -- check` (after a locked release build). The fake registry drives missing → progress → installed, explicit selection, two-press deletion, and failure/retry of a words download. Inspect `app/proof/work/models-{1080x720,390x720}-*.png` and the associated `.tree` and `.json` files.
 
 ## Gotchas
 

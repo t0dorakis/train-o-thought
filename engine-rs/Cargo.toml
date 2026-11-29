@@ -11,6 +11,9 @@ doc_markdown = "warn"
 manual_let_else = "warn"
 todo = "warn"
 
+[features]
+proof-fixtures = []
+
 [dependencies]
 axum = "0.8.9"
 futures-util = { version = "0.3.34", default-features = false }

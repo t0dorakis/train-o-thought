@@ -94,7 +94,7 @@ fn worker_url(port: u16) -> Url {
 fn config(port: u16, dir: &Path) -> Config {
     Config {
         listen: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-        fast_url: worker_url(port),
+        fast_url: Some(worker_url(port)),
         fast_model: "gemma-fixture".into(),
         fast_model_dir: None,
         managed_fast: None,
@@ -339,8 +339,9 @@ fn model_dir(root: &Path, id: &str) -> String {
     let path = root.join(id);
     fs::create_dir_all(&path).unwrap();
     fs::write(path.join("config.json"), "{}").unwrap();
-    fs::write(path.join("model.safetensors"), "fixture").unwrap();
-    path.canonicalize()
+    fs::write(path.join("model.gguf"), "fixture").unwrap();
+    path.join("model.gguf")
+        .canonicalize()
         .unwrap()
         .into_os_string()
         .into_string()
@@ -391,8 +392,14 @@ async fn settings_validate_atomically_and_restore_on_restart() {
     let home = tempfile::tempdir().unwrap();
     let cfg = || config(worker.port, home.path());
     let samples = cfg().samples_dir;
-    let trial = "lfm2.5-2.6b-base-4bit";
-    let trial_dir = model_dir(&cfg().models_dir, trial);
+    let trial = "lfm2.5-2.6b-base-Q4_K_M";
+    let trial_dir = cfg().models_dir.join(trial);
+    fs::create_dir_all(&trial_dir).unwrap();
+    let trial_file = trial_dir.join("LFM2.5-2.6B-Base.Q4_K_M.gguf");
+    fs::File::create(&trial_file)
+        .unwrap()
+        .set_len(1_674_454_080)
+        .unwrap();
     let tokenizer = tokenizers::Tokenizer::new(
         tokenizers::models::wordlevel::WordLevel::builder()
             .vocab(
@@ -404,7 +411,7 @@ async fn settings_validate_atomically_and_restore_on_restart() {
             .unwrap(),
     );
     tokenizer
-        .save(Path::new(&trial_dir).join("tokenizer.json"), false)
+        .save(trial_dir.join("tokenizer.json"), false)
         .unwrap();
     fs::create_dir_all(samples.join("voice/nested")).unwrap();
     let path = "voice/nested/Train.md";
@@ -437,7 +444,7 @@ async fn settings_validate_atomically_and_restore_on_restart() {
     let persisted = fs::read(&saved).unwrap();
     for invalid in [
         json!({"model":"unknown"}),
-        json!({"model":trial_dir}),
+        json!({"model":trial_file}),
         json!({"model":null}),
         json!({"model":42}),
         json!({"temperature":-0.01}),
@@ -618,16 +625,19 @@ async fn fast_keeps_first_nonempty_line() {
 
 #[tokio::test]
 async fn registry_lists_uninstalled_kinds_and_refuses_unknown_downloads() {
-    let engine = engine(9).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = config(9, dir.path());
+    cfg.fast_url = None;
+    let engine = engine_with(cfg).await;
     let rows: Vec<Value> = request(&engine, "models", reqwest::Method::GET, None)
         .await
         .json()
         .await
         .unwrap();
     for (kind, id) in [
-        ("completion", "nano-imp-1b-4bit"),
-        ("words", "words-gemma-4-E2B-4bit"),
-        ("diffusion", "dream-v0-base-7b-4bit"),
+        ("completion", "lfm2.5-2.6b-base-Q4_K_M"),
+        ("words", "words-gemma-4-E2B-Q4_K_M"),
+        ("diffusion", "dream-v0-base-7b-Q4_K_M"),
     ] {
         let row = rows.iter().find(|r| r["id"] == id).unwrap();
         assert_eq!(row["kind"], kind);
@@ -853,7 +863,11 @@ async fn context_reports_the_selected_models_window() {
         ),
     ] {
         let dir = model_dir(&cfg.models_dir, id);
-        fs::write(Path::new(&dir).join("config.json"), config.to_string()).unwrap();
+        fs::write(
+            Path::new(&dir).with_file_name("config.json"),
+            config.to_string(),
+        )
+        .unwrap();
     }
     let engine = engine_with(cfg).await;
     let window = async |engine: &Server| {
@@ -868,7 +882,7 @@ async fn context_reports_the_selected_models_window() {
 
 fn diffuse_engine(dir: &Path, idle_ms: u64) -> Config {
     let mut config = config(9, dir);
-    config.diffuse = Some(DiffuseConfig::new(
+    config.diffuse = Some(DiffuseConfig::fixture(
         "/bin/sh".into(),
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diffuse-child.sh"),
         dir.join("diffuse.log"),
@@ -1006,7 +1020,7 @@ async fn a_bad_frame_retires_the_worker_and_idle_reaps_it() {
 async fn a_worker_that_cannot_start_ends_the_stream_with_an_error() {
     let home = tempfile::tempdir().unwrap();
     let mut config = config(9, home.path());
-    config.diffuse = Some(DiffuseConfig::new(
+    config.diffuse = Some(DiffuseConfig::fixture(
         "/bin/sh".into(),
         home.path().join("missing-worker.sh"),
         home.path().into(),

@@ -16,16 +16,13 @@ fresh() {
   [[ -z $newer ]] && ok "$bin is newer than its sources" || bad "$bin is older than $newer: rebuild it"
 }
 fresh app/target/release/train-o-thought app/src app/Cargo.toml app/Cargo.lock
-fresh engine-rs/target/release/tot-engine engine-rs/src engine-rs/Cargo.toml engine-rs/Cargo.lock
-models="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/models"
-[[ -f $models/gemma-4-E2B-4bit/config.json ]] && ok "default model in $models" || bad "no gemma-4-E2B-4bit in $models: no real-model smoke"
+fresh engine-rs/target/release/tot-engine engine-rs/src engine-rs/Cargo.toml engine-rs/Cargo.lock engine/models.json
+models=${TOT_MODELS_DIR:-"$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/models"}
+[[ -f $models/gemma-4-E2B-Q4_K_M/gemma-4-E2B-Q4_K_M.gguf ]] && ok "default model in $models" || bad "no gemma-4-E2B-Q4_K_M in $models: no real-model smoke"
 command -v cargo-deny >/dev/null && ok "cargo-deny installed" || note "cargo-deny missing: scripts/check stops at its first cargo deny"
-command -v uv >/dev/null && ok "uv installed" || note "uv missing: no engine/ unit tests"
 (( port >= 8790 )) || bad "port $port: use 8790 or above"
 taken=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $1, $2, $9}' | tr '\n' ' ')
 [[ -z $taken ]] && ok "port $port free on both loopbacks" || bad "port $port taken: $taken"
 slot="$HOME/dev/_scratch/mephisto/model-slot"
 [[ -d $slot ]] && note "model slot held: $(cat "$slot/owner" 2>/dev/null || echo 'no owner file')" || ok "model slot free"
-owner=$(lsof -nP -iTCP:8765 -sTCP:LISTEN 2>/dev/null | awk 'NR>1 {print $1, $2}' | sort -u | tr '\n' ' ')
-[[ -n $owner ]] && note "owner engine on 8765 ($owner): never stop or drive it"
 exit $fail

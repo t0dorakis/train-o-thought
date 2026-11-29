@@ -98,30 +98,3 @@ fn crop_preserves_byte_offsets_and_omits_partial_words() {
         );
     }
 }
-
-#[tokio::test]
-async fn bad_frame_retires_the_child_and_next_call_starts_cleanly() {
-    // POSIX fake stdio executable; no Python/MLX dependency in Cargo tests.
-    let worker = WordsWorker::new(WordsConfig {
-        mlx: Some((
-            "/bin/sh".into(),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/words-child.sh"),
-        )),
-        model: Some("fixture".into()),
-    });
-    let path = Path::new("unused");
-    let request = || Request::Score { text: "A\nCafé" };
-    assert_eq!(
-        worker
-            .request::<Tokens>(path, request())
-            .await
-            .unwrap()
-            .tokens,
-        [(2, 7, -1.)]
-    );
-    assert!(worker.request::<Tokens>(path, request()).await.is_none());
-    assert!(worker.child.lock().await.is_none());
-    assert!(worker.request::<Tokens>(path, request()).await.is_some());
-    worker.shutdown().await;
-    assert!(worker.child.lock().await.is_none());
-}

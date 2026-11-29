@@ -24,4 +24,4 @@ Preconditions: release app built. Headless runs play no sound, so judge sound on
 ## Gotchas
 
 - Only the owner can judge how it sounds; report the WAV path, not a verdict.
-- `TOT_PROOF_TAB_LATENCY=1 python3 proof/check.py` (from `app/`) needs a real audio device and plays sound.
+- `TOT_PROOF_TAB_LATENCY=1 cargo run --release --locked --example tot-proof -- check` (from `app/`) needs a real audio device and plays sound.

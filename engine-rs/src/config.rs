@@ -8,7 +8,7 @@ use url::{Host, Url};
 /// Startup settings only. Requests never supply a worker URL or model path.
 pub struct Config {
     pub listen: SocketAddrV4,
-    pub fast_url: Url,
+    pub fast_url: Option<Url>,
     pub managed_fast: Option<crate::supervisor::ManagedFast>,
     pub fast_model: String,
     pub fast_model_dir: Option<String>,
@@ -23,13 +23,18 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
         let port = var("TOT_ENGINE_PORT", "8765")?.parse()?;
-        let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-4bit")?;
+        let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-Q4_K_M")?;
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(shared_models, PathBuf::from);
         let dir = env::var_os("TOT_FAST_MODEL_DIR").map(PathBuf::from);
         let fast_model_dir = if let Some(dir) = dir.filter(|dir| !dir.as_os_str().is_empty()) {
             let local = dir.canonicalize()?;
-            if !local.join("config.json").is_file() {
-                return Err(io::Error::other("TOT_FAST_MODEL_DIR must contain config.json").into());
+            // An explicitly configured external executable may have its own input format.
+            if env::var_os("TOT_FAST_MANAGED_PORT").is_none()
+                && (!local.is_file() || local.extension().is_none_or(|e| e != "gguf"))
+            {
+                return Err(
+                    io::Error::other("TOT_FAST_MODEL_DIR must point to a GGUF file").into(),
+                );
             }
             Some(
                 local
@@ -49,7 +54,7 @@ impl Config {
             managed_fast,
             fast_model,
             fast_model_dir,
-            words: crate::words::WordsConfig::from_env()?,
+            words: crate::words::WordsConfig::from_env(),
             diffuse: crate::diffuse::DiffuseConfig::from_env(),
             event_log: home.join(".train-o-thought/events.jsonl"),
             home,
@@ -71,23 +76,15 @@ fn bundled_resources(exe: &Path) -> Option<&Path> {
 fn dev_root() -> PathBuf {
     let exe = env::current_exe().unwrap_or_default();
     exe.ancestors()
-        .find(|p| p.join("engine/pyproject.toml").is_file())
+        .find(|p| p.join("engine/models.json").is_file())
         .map(Path::to_owned)
         .or_else(|| {
             let cwd = env::current_dir().ok()?;
             cwd.ancestors()
-                .find(|p| p.join("engine/pyproject.toml").is_file())
+                .find(|p| p.join("engine/models.json").is_file())
                 .map(Path::to_owned)
         })
         .unwrap_or_else(|| PathBuf::from("."))
-}
-
-pub(crate) fn worker_script(name: &str) -> PathBuf {
-    let exe = env::current_exe().unwrap_or_default();
-    bundled_resources(&exe)
-        .map_or_else(dev_root, Path::to_owned)
-        .join("engine")
-        .join(name)
 }
 
 fn shared_models() -> PathBuf {
@@ -144,7 +141,7 @@ fn var(name: &str, default: &str) -> Result<String, env::VarError> {
 
 fn fast_endpoint(
     model_dir: Option<&str>,
-) -> Result<(Url, Option<crate::supervisor::ManagedFast>), Box<dyn std::error::Error>> {
+) -> Result<(Option<Url>, Option<crate::supervisor::ManagedFast>), Box<dyn std::error::Error>> {
     use crate::supervisor::ManagedFast;
 
     let borrowed = env::var("TOT_FAST_URL")
@@ -154,10 +151,7 @@ fn fast_endpoint(
             _ => Err(err),
         })?;
     let Some(port) = env::var_os("TOT_FAST_MANAGED_PORT") else {
-        let url = borrowed
-            .as_deref()
-            .unwrap_or("http://127.0.0.1:8081/v1/completions");
-        return Ok((loopback_url(url)?, None));
+        return Ok((borrowed.as_deref().map(loopback_url).transpose()?, None));
     };
     if borrowed.is_some() {
         return Err(io::Error::other("set TOT_FAST_URL or TOT_FAST_MANAGED_PORT, not both").into());
@@ -165,9 +159,9 @@ fn fast_endpoint(
     let port = port.to_str().unwrap_or_default().parse()?;
     let executable = env::var_os("TOT_FAST_EXECUTABLE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| worker_script("fast_worker"));
+        .ok_or_else(|| io::Error::other("TOT_FAST_MANAGED_PORT requires TOT_FAST_EXECUTABLE"))?;
     let managed = ManagedFast::new(executable, model_dir, port)?;
-    Ok((managed.url(), Some(managed)))
+    Ok((Some(managed.url()), Some(managed)))
 }
 
 pub(crate) fn loopback_url(value: &str) -> Result<Url, io::Error> {

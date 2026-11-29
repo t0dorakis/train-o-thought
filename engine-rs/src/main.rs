@@ -47,7 +47,7 @@ With no subcommand, start the loopback engine."
     };
     if sidecar {
         let mut ready = io::stdout().lock();
-        writeln!(ready, "ready")?;
+        writeln!(ready, "ready {}", listener.local_addr()?.port())?;
         ready.flush()?;
     }
     let startup = tokio::spawn({

@@ -605,11 +605,9 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
         .inspector
         .model_transfer
         .as_ref()
-        .filter(|(key, _, _)| key == id);
-    let progress = transfer.map(|(_, bytes, _)| *bytes).or(model.downloading);
-    let state = if let Some((_, _, true)) = transfer {
-        "preparing"
-    } else if progress.is_some() && !model.installed {
+        .filter(|(key, _)| key == id);
+    let progress = transfer.map(|(_, bytes)| *bytes).or(model.downloading);
+    let state = if progress.is_some() && !model.installed {
         "downloading"
     } else if model.installed {
         "installed"
@@ -617,7 +615,7 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
         "not installed · click to download"
     };
     let symbol = match (state, selected) {
-        ("preparing" | "downloading", _) => "…",
+        ("downloading", _) => "…",
         ("installed", true) => "●",
         ("installed", false) => "○",
         _ => "↓",

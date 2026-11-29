@@ -23,5 +23,5 @@ done
 if [[ ${2:-} == --replay ]]; then
   cd "$root/app"
   cargo build --release --locked
-  python3 proof/check.py
+  cargo run --release --locked --example tot-proof -- check
 fi

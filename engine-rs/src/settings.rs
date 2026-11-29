@@ -180,7 +180,7 @@ impl Files {
     pub(crate) fn view(
         &self,
         choices: &Choices,
-        tokenizer: Option<&tokenizers::Tokenizer>,
+        tokenizer: Option<&crate::model_tokenizer::Tokenizer>,
     ) -> Vec<Text> {
         self.texts
             .iter()
@@ -196,9 +196,7 @@ impl Files {
                         .to_owned(),
                     choice,
                     chars: cut.chars().count(),
-                    tokens: tokenizer
-                        .and_then(|t| t.encode(cut, false).ok())
-                        .map(|e| e.len()),
+                    tokens: tokenizer.and_then(|t| t.count(cut)),
                 }
             })
             .collect()

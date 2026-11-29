@@ -1,9 +1,4 @@
-//! Text diffusion: the /diffuse route and its lazy inference backends.
-//!
-//! The worker holds Dream 7B (about 5 GB). It starts on the first request, never
-//! at engine start, and is reaped after an idle period. One request uses it at a
-//! time. A client that disconnects sends the worker a cancel line between steps,
-//! so the next selection does not wait for a finished-but-unwanted run.
+//! Text diffusion: lazy native Dream with streaming states and idle release.
 
 use std::{
     convert::Infallible,
@@ -51,22 +46,23 @@ pub struct DiffuseConfig {
 }
 
 enum Backend {
-    Mlx {
-        python: PathBuf,
+    Fixture {
+        program: PathBuf,
         script: PathBuf,
-        model_dir: Option<PathBuf>,
+        argument: PathBuf,
     },
     Native,
 }
 
 impl DiffuseConfig {
-    /// A worker launched as `python script model_dir`, reaped after `idle`.
-    pub fn new(python: PathBuf, script: PathBuf, model_dir: PathBuf, idle: Duration) -> Self {
+    /// In-process HTTP tests inject a shell fixture; production uses the native backend.
+    #[doc(hidden)]
+    pub fn fixture(program: PathBuf, script: PathBuf, argument: PathBuf, idle: Duration) -> Self {
         Self {
-            backend: Backend::Mlx {
-                python,
+            backend: Backend::Fixture {
+                program,
                 script,
-                model_dir: Some(model_dir),
+                argument,
             },
             idle,
         }
@@ -78,34 +74,8 @@ impl DiffuseConfig {
             .ok()
             .and_then(|s| s.parse().ok())
             .map_or(Duration::from_secs(300), Duration::from_secs);
-        let python = env::var_os("TOT_DIFFUSE_PYTHON");
-        if python.as_ref().is_some_and(|p| p.is_empty()) {
-            return None;
-        }
-        if python.is_none() {
-            return Some(Self {
-                backend: Backend::Native,
-                idle,
-            });
-        }
-        let python = python?;
-        let script = env::var_os("TOT_DIFFUSE_SCRIPT").map_or_else(
-            || crate::config::worker_script("diffuse_worker.py"),
-            PathBuf::from,
-        );
-        let model_dir = env::var_os("TOT_DIFFUSE_MODEL_DIR")
-            .map(PathBuf::from)
-            .and_then(|p| p.canonicalize().ok());
-        let Ok(script) = script.canonicalize() else {
-            eprintln!("diffusion off: no worker script at {}", script.display());
-            return None;
-        };
         Some(Self {
-            backend: Backend::Mlx {
-                python: python.into(),
-                script,
-                model_dir,
-            },
+            backend: Backend::Native,
             idle,
         })
     }
@@ -144,26 +114,12 @@ impl DiffuseWorker {
     pub(crate) fn path(&self, registry: &Registry) -> Option<PathBuf> {
         self.native_path(registry)
             .and_then(|p| p.parent().map(Path::to_owned))
-            .or_else(|| self.mlx_path(registry))
     }
 
     fn native_path(&self, registry: &Registry) -> Option<PathBuf> {
-        if matches!(
-            self.config.backend,
-            Backend::Mlx {
-                model_dir: Some(_),
-                ..
-            }
-        ) {
-            return None;
-        }
-        RewriteModel::installed(registry)
-    }
-
-    fn mlx_path(&self, registry: &Registry) -> Option<PathBuf> {
-        match &self.config.backend {
-            Backend::Mlx { model_dir, .. } => model_dir.clone().or_else(|| registry.dream()),
-            Backend::Native => None,
+        match self.config.backend {
+            Backend::Native => RewriteModel::installed(registry),
+            Backend::Fixture { .. } => None,
         }
     }
 
@@ -296,10 +252,13 @@ struct Connection {
 
 impl Connection {
     async fn start(config: &DiffuseConfig, model_dir: &Path) -> io::Result<Self> {
-        let Backend::Mlx { python, script, .. } = &config.backend else {
-            return Err(io::Error::other("MLX diffusion is not configured"));
+        let Backend::Fixture {
+            program, script, ..
+        } = &config.backend
+        else {
+            return Err(io::Error::other("diffusion fixture is not configured"));
         };
-        let mut command = Command::new(python);
+        let mut command = Command::new(program);
         command
             .arg(script)
             .arg(model_dir)
@@ -387,7 +346,7 @@ pub(crate) async fn diffuse(
     if selection.span.trim().is_empty() || chars > MAX_SPAN_CHARS {
         return unavailable(
             StatusCode::BAD_REQUEST,
-            "span must hold 1 to 600 characters",
+            "span must hold 1 to 300 characters",
         );
     }
     // Both backends keep a smaller token window; this bounds tokenizer inputs.
@@ -413,7 +372,7 @@ pub(crate) async fn diffuse(
         "span": selection.span,
         "after": selection.after,
     }));
-    let Some(model_dir) = worker.mlx_path(registry) else {
+    let Backend::Fixture { argument, .. } = &worker.config.backend else {
         return unavailable(
             StatusCode::SERVICE_UNAVAILABLE,
             &format!("{DREAM} not installed"),
@@ -423,7 +382,7 @@ pub(crate) async fn diffuse(
     tokio::spawn(DiffuseWorker::relay(
         slot,
         Arc::clone(&worker.config),
-        (model_dir, lease),
+        (argument.clone(), lease),
         line,
         tx,
         Arc::clone(&worker.uses),

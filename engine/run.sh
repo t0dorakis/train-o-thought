@@ -8,14 +8,4 @@ if [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-export TOT_ENGINE_PORT="${TOT_ENGINE_PORT:-8765}"
-if [ "${TOT_FAST_URL+x}" != x ]; then
-    # Same port on IPv6 loopback for the worker, IPv4 loopback for the app.
-    export TOT_FAST_MANAGED_PORT="${TOT_FAST_MANAGED_PORT:-$TOT_ENGINE_PORT}"
-fi
-if [ -n "${TOT_FAST_MODEL_DIR:-}" ]; then
-    export TOT_FAST_MODEL="${TOT_FAST_MODEL:-$(basename "$TOT_FAST_MODEL_DIR")}"
-fi
-export TOT_WORDS_PYTHON="${TOT_WORDS_PYTHON-$ROOT/engine/.venv/bin/python}"
-export TOT_DIFFUSE_PYTHON="${TOT_DIFFUSE_PYTHON-$ROOT/engine/.venv/bin/python}"
 exec "$BIN"

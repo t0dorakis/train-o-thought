@@ -11,9 +11,8 @@ use std::{
 };
 use tokio::sync::RwLock;
 
-pub(crate) const WORDS: &str = "words-gemma-4-E2B-4bit";
-pub(crate) const DREAM: &str = "dream-v0-base-7b-4bit";
-const RETIRED: &str = "inkling-2-mini-4bit";
+pub(crate) const WORDS: &str = "words-gemma-4-E2B-Q4_K_M";
+pub(crate) const DREAM: &str = "dream-v0-base-7b-Q4_K_M";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
@@ -21,14 +20,6 @@ pub(crate) enum Kind {
     Completion,
     Words,
     Diffusion,
-}
-
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum Format {
-    #[default]
-    Mlx,
-    Gguf,
 }
 
 #[derive(Deserialize)]
@@ -41,20 +32,12 @@ struct Model {
     license_url: String,
     #[serde(default)]
     trial: bool,
-    #[serde(default)]
-    format: Format,
-    notice: Option<String>,
-    #[cfg(test)]
-    native_unavailable: Option<String>,
-    prepare: Option<String>,
+    notice: String,
     sources: Vec<Source>,
 }
 
 impl Model {
     fn gguf_file(&self) -> Option<&File> {
-        if self.format != Format::Gguf {
-            return None;
-        }
         self.sources
             .iter()
             .flat_map(|source| &source.files)
@@ -118,20 +101,12 @@ struct Entry {
 
 impl Registry {
     pub(crate) fn new(config: &Config) -> io::Result<Self> {
-        if config.fast_model == RETIRED
-            || CATALOG.iter().any(|model| {
-                model.id == config.fast_model
-                    && (model.kind != Kind::Completion
-                        || (model.format == Format::Gguf
-                            && (config.managed_fast.is_none() || config.fast_model_dir.is_some())))
-            })
-            || config
-                .fast_model_dir
-                .as_deref()
-                .is_some_and(|path| !base(Path::new(path)))
+        if CATALOG
+            .iter()
+            .any(|m| m.id == config.fast_model && m.kind != Kind::Completion)
         {
             return Err(io::Error::other(
-                "the explicit completion model must be a local base model",
+                "the configured completion model must be a base model",
             ));
         }
         Ok(Self {
@@ -139,7 +114,7 @@ impl Registry {
             root: std::path::absolute(&config.models_dir)?,
             default: config.fast_model.clone(),
             explicit: config.fast_model_dir.clone(),
-            borrowed: config.managed_fast.is_none(),
+            borrowed: config.fast_url.is_some() && config.managed_fast.is_none(),
             workers: Arc::default(),
             transfers: transfer::Transfers::new()?,
             stopping: tokio::sync::watch::channel(false).0,
@@ -151,37 +126,16 @@ impl Registry {
     }
 
     fn directory(&self, id: &str) -> Option<PathBuf> {
-        if id.starts_with('.') || id.contains(['/', '\\']) || id == RETIRED || id.is_empty() {
+        if id.starts_with('.') || id.contains(['/', '\\']) || id.is_empty() {
             return None;
         }
         Some(self.root.join(id))
-    }
-
-    fn local(&self, id: &str) -> Option<PathBuf> {
-        if self.is_gguf(id) {
-            return None;
-        }
-        let direct = self.directory(id)?;
-        let path = if usable(&direct) {
-            direct
-        } else if id == DREAM && usable(&self.root.join(".diffusion").join(id)) {
-            self.root.join(".diffusion").join(id)
-        } else {
-            return None;
-        };
-        let resolved = self.canonical_local(&path)?;
-        base(&resolved).then_some(resolved)
     }
 
     fn canonical_local(&self, path: &Path) -> Option<PathBuf> {
         let root = self.root.canonicalize().ok()?;
         let resolved = path.canonicalize().ok()?;
         (resolved == root.join(path.strip_prefix(&self.root).ok()?)).then_some(resolved)
-    }
-
-    pub(crate) fn is_gguf(&self, id: &str) -> bool {
-        self.model(id)
-            .is_some_and(|model| model.format == Format::Gguf)
     }
 
     /// The installed GGUF file, not its enclosing installation directory.
@@ -200,14 +154,7 @@ impl Registry {
         if self.model(id).is_some_and(|m| m.kind != Kind::Completion) {
             return None;
         }
-        let checkpoint = if self.is_gguf(id) {
-            if self.borrowed {
-                return None;
-            }
-            self.gguf_path(id)?
-        } else {
-            self.local(id)?
-        };
+        let checkpoint = self.checkpoint(id)?;
         Some(Completion {
             path: Some(checkpoint.into_os_string().into_string().ok()?),
         })
@@ -219,19 +166,29 @@ impl Registry {
             || self.completion(id).is_some()
     }
 
+    // Custom models have a single model.gguf and optional tokenizer metadata.
+    fn checkpoint(&self, id: &str) -> Option<PathBuf> {
+        if self.model(id).is_some() {
+            return self.gguf_path(id);
+        }
+        let path = self
+            .canonical_local(&self.directory(id)?)?
+            .join("model.gguf");
+        fs::symlink_metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() > 0)?;
+        Some(path)
+    }
+
     pub(crate) fn explicit_checkpoint(&self, id: &str) -> Option<String> {
-        self.local(id)?.into_os_string().into_string().ok()
+        self.checkpoint(id)?.into_os_string().into_string().ok()
     }
 
     pub(crate) fn words(&self, id: &str) -> Option<PathBuf> {
         if self.model(id).is_some_and(|m| m.kind == Kind::Diffusion) {
             return None;
         }
-        self.local(id)
-    }
-
-    pub(crate) fn dream(&self) -> Option<PathBuf> {
-        self.local(DREAM)
+        self.checkpoint(id)
     }
 
     pub(crate) fn completions(&self) -> Vec<crate::settings::Model> {
@@ -246,11 +203,9 @@ impl Registry {
     }
 
     fn entries(&self) -> Vec<Entry> {
-        // Native words and diffusion are not selectable yet.
         let mut entries: BTreeMap<_, _> = self
             .catalog
             .iter()
-            .filter(|m| m.format == Format::Mlx || self.completion_visible(m))
             .map(|m| (m.id.as_str(), Some(m)))
             .collect();
         let ids: Vec<_> = fs::read_dir(&self.root)
@@ -271,13 +226,13 @@ impl Registry {
                 let installed = if kind == Kind::Completion {
                     self.completion(id).is_some()
                 } else {
-                    self.local(id).is_some()
+                    self.gguf_path(id).is_some()
                 };
                 Entry {
                     id: id.into(),
                     kind,
                     installed,
-                    removable: installed && self.removable(id) && self.local(id).is_some(),
+                    removable: installed && self.removable(id) && self.checkpoint(id).is_some(),
                     trial: m.is_some_and(|m| m.trial),
                     size: m.map(|m| m.size),
                     license: m.map(|m| m.license.as_str()),
@@ -287,42 +242,17 @@ impl Registry {
                 }
             })
             .collect();
-        // Keep existing completion rows in place; append native alternatives
-        // before the next model kind.
-        entries.sort_by_key(|entry| (entry.kind, self.is_gguf(&entry.id)));
+        entries.sort_by_key(|entry| entry.kind);
         entries
     }
 
     fn completion_visible(&self, model: &Model) -> bool {
-        model.kind == Kind::Completion && (model.format == Format::Mlx || !self.borrowed)
+        model.kind == Kind::Completion
     }
 
     fn removable(&self, id: &str) -> bool {
         !(id == self.default && (self.borrowed || self.explicit.is_some()))
     }
-}
-
-fn usable(path: &Path) -> bool {
-    path.join("config.json").is_file()
-        && fs::read_dir(path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|entry| {
-                entry.path().extension().is_some_and(|e| e == "safetensors")
-                    && entry.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
-            })
-}
-
-fn base(path: &Path) -> bool {
-    fs::read(path.join("config.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .is_some_and(|config| {
-            !config["model_type"]
-                .as_str()
-                .is_some_and(|kind| kind.starts_with("inkling"))
-        })
 }
 
 pub(crate) use transfer::{delete, download, list, not_installed};

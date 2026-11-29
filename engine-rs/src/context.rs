@@ -39,10 +39,11 @@ pub(crate) async fn context(
         let selection = models.snapshot();
         let mut rendered = selection.render(&body.text);
         let will_generate = !rendered.prompt.trim_matches(is_space).is_empty();
+        let tokenizer = models.tokenizer(selection.path.as_deref());
         let counts = if will_generate {
-            models.tokenizer(selection.path.as_deref()).and_then(|t| {
+            tokenizer.as_ref().and_then(|t| {
                 let sizes = rendered.parts.iter().map(|p| p.text.len());
-                token_counts(&t, &rendered.prompt, sizes)
+                t.prompt_counts(&rendered.prompt, sizes)
             })
         } else {
             Some((vec![0; rendered.parts.len()], 0))
@@ -56,7 +57,10 @@ pub(crate) async fn context(
         } else {
             (None, None)
         };
-        let context_window = crate::models::context_window(selection.path.as_deref());
+        let context_window = tokenizer
+            .as_ref()
+            .and_then(|t| t.context_window())
+            .or_else(|| crate::models::context_window(selection.path.as_deref()));
         let choices = selection.choices;
         Json(Context {
             model: choices.model,
@@ -81,9 +85,9 @@ pub(crate) async fn context(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-// Encode once like MLX raw completion. A token spanning parts belongs to the
+// Encode the external server's optional companion tokenizer once. A token spanning parts belongs to the
 // piece where its first byte falls; added specials belong to no piece.
-fn token_counts(
+pub(crate) fn token_counts(
     tokenizer: &tokenizers::Tokenizer,
     prompt: &str,
     sizes: impl IntoIterator<Item = usize>,

@@ -1,10 +1,12 @@
+#[path = "../../tests/fixtures/build.rs"]
+mod fixture_build;
+
 use super::*;
 use crate::fast::GenerationError;
 use std::{
     fs,
     future::{Future, pending},
     net::TcpListener,
-    os::unix::fs::PermissionsExt,
     pin::pin,
     task::{Context, Poll, Waker},
 };
@@ -33,18 +35,7 @@ impl Fixture {
         let serial = CHILD_TEST.lock().await;
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("config.json"), "{}").unwrap();
-        let executable = dir.path().join("fixture");
-        fs::write(
-            &executable,
-            include_str!("../../tests/fixtures/managed-fast.py"),
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("mlx-success.json"),
-            include_str!("../../tests/fixtures/mlx-success.json"),
-        )
-        .unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let executable = fixture_build::managed_fast(dir.path());
         let port = TcpListener::bind((Ipv6Addr::LOCALHOST, 0))
             .unwrap()
             .local_addr()
@@ -97,7 +88,7 @@ impl Fixture {
 const FIVE: Duration = Duration::from_secs(5);
 
 #[tokio::test]
-async fn invalid_native_checkpoint_retires_mlx_without_launching_it_again() {
+async fn invalid_native_checkpoint_retires_external_worker_without_launching_it_again() {
     let fixture = Fixture::new().await;
     let worker = fixture.worker(FIVE, FIVE);
     worker.start(None).await;

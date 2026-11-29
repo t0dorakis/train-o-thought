@@ -6,7 +6,7 @@ A personal Mac writing app. It shows grey inline suggestions in the writer's own
 
 - `app/`: the editor, Rust on Rune (github.com/anomalyco/rune). `DESIGN.md` specifies every visible and audible behaviour.
 - `engine-rs/`: the suggestion engine, Rust. It owns model choice, prompt shape and worker lifecycle. `engine-rs/README.md` covers private ports, configuration and tools.
-- `engine/`: the launcher and the Python MLX workers (uv).
+- `engine/`: the source launcher and pinned GGUF catalog.
 - `docs/seam.md`: the HTTP contract between app and engine. Change it only on purpose, in both sides and that file in the same commit.
 - `PRODUCT.md`, `VISION.md`, `ARCHITECTURE.md`: read before changing what the app does or how the parts fit.
 - `docs/research/`: dated evidence, not instructions.

@@ -1,4 +1,4 @@
-use super::{Format, Model, Registry};
+use super::{Model, Registry};
 use crate::State;
 use axum::{
     Json,
@@ -13,21 +13,20 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     convert::Infallible,
-    env, io,
-    path::{Path, PathBuf},
+    io,
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
-    process::Command,
     sync::mpsc,
 };
 
 pub(super) struct Transfers {
     client: Client,
-    // Serialize downloads (and preparation, which can use significant memory).
+    // Serialize model transfers.
     active: Arc<Mutex<Option<(String, u64)>>>,
     hub: Url,
 }
@@ -186,13 +185,8 @@ pub(crate) async fn delete(
         .workers
         .try_write()
         .map_err(|_| failure(StatusCode::CONFLICT, "model in use; try again"))?;
-    let (path, checkpoint) = if registry.is_gguf(&id) {
-        let file = registry.gguf_path(&id).ok_or_else(|| not_installed(&id))?;
-        (file.parent().unwrap().to_path_buf(), file)
-    } else {
-        let dir = registry.local(&id).ok_or_else(|| not_installed(&id))?;
-        (dir.clone(), dir)
-    };
+    let checkpoint = registry.checkpoint(&id).ok_or_else(|| not_installed(&id))?;
+    let path = checkpoint.parent().unwrap().to_path_buf();
     // Retire only workers that might own this checkpoint. They can restart on demand.
     state.0.fast.unload(&checkpoint).await.map_err(|err| {
         failure(
@@ -201,7 +195,7 @@ pub(crate) async fn delete(
         )
     })?;
     if let Some(worker) = &state.0.words {
-        worker.unload(registry, &checkpoint).await.map_err(|err| {
+        worker.unload(&checkpoint).await.map_err(|err| {
             failure(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("cannot unload words model: {err}"),
@@ -225,14 +219,7 @@ pub(crate) async fn delete(
 
 async fn install(registry: &Registry, model: &Model, progress: &mut Progress) -> io::Result<()> {
     let dest = registry.directory(&model.id).unwrap();
-    let installed = match model.format {
-        Format::Mlx => registry.local(&model.id).is_some(),
-        Format::Gguf => registry
-            .canonical_local(&dest)
-            .and_then(|dir| model.gguf_checkpoint(&dir))
-            .is_some(),
-    };
-    if installed {
+    if registry.gguf_path(&model.id).is_some() {
         return Ok(());
     }
     if fs::symlink_metadata(&dest).await.is_ok() {
@@ -268,85 +255,24 @@ async fn install(registry: &Registry, model: &Model, progress: &mut Progress) ->
             received += file.size;
         }
     }
-    if model.format == Format::Gguf {
-        if model.gguf_checkpoint(&stage).is_none() {
-            return Err(io::Error::other(
-                "download did not contain the pinned GGUF file",
-            ));
-        }
-        let notice = model
-            .notice
-            .as_deref()
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| io::Error::other("GGUF catalog entry is missing its notice"))?;
-        let notice_path = stage.join("ARTIFACT-NOTICE.txt");
-        match fs::remove_file(&notice_path).await {
-            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
-            _ => {}
-        }
-        let mut file = fs::File::create_new(notice_path).await?;
-        file.write_all(notice.as_bytes()).await?;
-        file.flush().await?;
-        // Publish only after all weights and notices verify. Never run local conversion.
-        // Keep the rename synchronous so cancellation cannot release the transfer lock midway.
-        return std::fs::rename(&stage, &dest);
-    }
-    let prepared = if let Some(mode) = &model.prepare {
-        let _ = progress
-            .out
-            .send(json!({"bytes":received,"total":model.size,"preparing":true}))
-            .await;
-        let out = scratch.join(format!("{}.prepared", model.id));
-        remove_dir(&out).await?;
-        let script = env::var_os("TOT_MODEL_PREPARE_SCRIPT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                env::var_os("TOT_DIFFUSE_SCRIPT")
-                    .or_else(|| env::var_os("TOT_WORDS_SCRIPT"))
-                    .map(|path| PathBuf::from(path).with_file_name("prepare_model.py"))
-                    .unwrap_or_else(|| crate::config::worker_script("prepare_model.py"))
-            });
-        let python = env::var_os("TOT_MODEL_PYTHON")
-            .or_else(|| env::var_os("TOT_DIFFUSE_PYTHON").filter(|p| !p.is_empty()))
-            .or_else(|| env::var_os("TOT_WORDS_PYTHON").filter(|p| !p.is_empty()))
-            .unwrap_or_else(|| {
-                script
-                    .with_file_name(".venv")
-                    .join("bin/python")
-                    .into_os_string()
-            });
-        let status = Command::new(python)
-            .arg(script)
-            .arg(mode)
-            .arg(&stage)
-            .arg(&out)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status()
-            .await
-            .map_err(|err| {
-                io::Error::other(format!("cannot start local model preparation: {err}"))
-            })?;
-        if !status.success() || !super::usable(&out) {
-            return Err(io::Error::other("local model preparation failed"));
-        }
-        out
-    } else {
-        stage.clone()
-    };
-    if !super::usable(&prepared) {
+    if model.gguf_checkpoint(&stage).is_none() {
         return Err(io::Error::other(
-            "download did not contain an MLX checkpoint",
+            "download did not contain the pinned GGUF file",
         ));
     }
-    fs::rename(&prepared, &dest).await?;
-    if prepared != stage
-        && let Err(error) = remove_dir(&stage).await
-    {
-        eprintln!("cannot clean verified model sources: {error}");
+    if model.notice.is_empty() {
+        return Err(io::Error::other("GGUF catalog entry is missing its notice"));
     }
-    Ok(())
+    let notice_path = stage.join("ARTIFACT-NOTICE.txt");
+    match fs::remove_file(&notice_path).await {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let mut file = fs::File::create_new(notice_path).await?;
+    file.write_all(model.notice.as_bytes()).await?;
+    file.flush().await?;
+    // Keep the rename synchronous so cancellation cannot release the transfer lock midway.
+    std::fs::rename(&stage, &dest)
 }
 
 async fn real_dir(path: &Path) -> io::Result<()> {
@@ -359,13 +285,6 @@ async fn real_dir(path: &Path) -> io::Result<()> {
             Ok(())
         }
         Err(e) => Err(e),
-    }
-}
-
-async fn remove_dir(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path).await {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        result => result,
     }
 }
 

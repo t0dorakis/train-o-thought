@@ -26,8 +26,8 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-# Empty TOT_WORDS_PYTHON keeps the words worker off: one model only.
-TOT_HOME="$home" TOT_ENGINE_PORT="$port" TOT_WORDS_PYTHON= "$root/engine/run.sh" > "$out/engine.log" 2>&1 &
+# Empty TOT_WORDS_MODEL keeps the native words lane off: one model only.
+TOT_HOME="$home" TOT_ENGINE_PORT="$port" TOT_WORDS_MODEL= "$root/engine/run.sh" > "$out/engine.log" 2>&1 &
 pid=$!
 url="http://127.0.0.1:$port"
 for _ in $(seq 150); do
@@ -38,7 +38,8 @@ done
 curl -fsS --noproxy '*' "$url/health" > /dev/null
 : > "$out/suggest.txt"
 for text in 'On the other side of the river, we could see' 'She closed the notebook and' 'The last ferry cast off'; do
-  body=$(python3 -c 'import json, sys; print(json.dumps({"text": sys.argv[1], "tier": "fast"}))' "$text")
+  # The fixed ASCII seeds above contain no JSON escapes.
+  body=$(printf '{"text":"%s","tier":"fast"}' "$text")
   answer=$(curl -fsS --noproxy '*' "$url/suggest" -H 'Content-Type: application/json' -d "$body")
   printf '%s\n  -> %s\n' "$text" "$answer" | tee -a "$out/suggest.txt"
 done

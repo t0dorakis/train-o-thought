@@ -53,4 +53,4 @@ jobs:
         working-directory: app
         run: |
           cargo build --release --locked
-          python3 proof/check.py
+          cargo run --release --locked --example tot-proof -- check

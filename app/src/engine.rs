@@ -154,7 +154,7 @@ impl Engine {
             .ok()
     }
 
-    pub fn download_model(&self, id: &str, mut each: impl FnMut(u64, bool)) -> Result<(), String> {
+    pub fn download_model(&self, id: &str, mut each: impl FnMut(u64)) -> Result<(), String> {
         use std::io::BufRead;
         let response = self
             .agent
@@ -182,7 +182,7 @@ impl Engine {
                     .map_or(Ok(()), |err| Err(err.to_owned()));
             }
             if let Some(bytes) = frame["bytes"].as_u64() {
-                each(bytes, frame["preparing"].as_bool() == Some(true));
+                each(bytes);
             }
         }
         Err("download interrupted · click to resume".into())
