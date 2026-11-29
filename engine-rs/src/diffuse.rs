@@ -64,9 +64,10 @@ impl DiffuseConfig {
     /// off with one log line and never stops the engine from starting.
     pub(crate) fn from_env(models: &Path) -> Option<Self> {
         let python = env::var_os("TOT_DIFFUSE_PYTHON").filter(|s| !s.is_empty())?;
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let script = env::var_os("TOT_DIFFUSE_SCRIPT")
-            .map_or_else(|| root.join("engine/diffuse_worker.py"), PathBuf::from);
+        let script = env::var_os("TOT_DIFFUSE_SCRIPT").map_or_else(
+            || crate::config::worker_script("diffuse_worker.py"),
+            PathBuf::from,
+        );
         let model_dir = env::var_os("TOT_DIFFUSE_MODEL_DIR")
             .map_or_else(|| models.join(".diffusion").join(MODEL), PathBuf::from);
         let idle = env::var("TOT_DIFFUSE_IDLE_SECS")

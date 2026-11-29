@@ -20,6 +20,8 @@
 
 **Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns the prompt, model and text selection, response shaping and the JSONL event log. It spawns the completion worker on IPv6 loopback, and the words worker and the diffusion worker (Dream 7B, `/diffuse`) on first use, and reaps them on shutdown. A completion server named by an explicit URL is borrowed: never restarted or stopped.
 
+**Installed app.** The unsigned DMG contains the editor, engine, Python worker sources and lockfile, and uv; never weights. The editor uses bundled uv to sync a private environment under `~/Library/Application Support/Train of Thought/python`, reusing it when its Python and lock fingerprint match. The engine runs from the bundle on a separate loopback port (8766 by default) and shuts down on EOF of its parent pipe. `TOT_APP_SUPPORT_DIR` overrides application support; `TOT_HOME` still controls documents and `TOT_MODELS_DIR` can override the installed models directory. `TOT_ENGINE_URL` opts out of setup and sidecar ownership.
+
 **Completion.** Gemma 4 E2B, the pre-trained base model (not the chat model), converted to MLX 4-bit and served by `mlx_lm.server`. A base model continues text, which is what Tab completion needs. The server's prefix cache means a keystroke costs only the new tokens. One completion model is resident at a time; the white view switches between the installed ones.
 
 **Voice.** No training. The engine renders `prompt.md` with the enabled texts and the draft; each text contributes its chosen share. Word alternatives and surprise use a separate Gemma worker and no voice texts.

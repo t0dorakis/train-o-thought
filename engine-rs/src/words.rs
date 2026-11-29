@@ -46,10 +46,9 @@ impl WordsConfig {
         let Some(python) = env::var_os("TOT_WORDS_PYTHON").filter(|s| !s.is_empty()) else {
             return Ok(None);
         };
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let script = env::var_os("TOT_WORDS_SCRIPT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("engine/words_worker.py"))
+            .unwrap_or_else(|| crate::config::worker_script("words_worker.py"))
             .canonicalize()?;
         let models = models.canonicalize()?;
         let model = env::var("TOT_WORDS_MODEL").unwrap_or_else(|_| "gemma-4-E2B-4bit".into());

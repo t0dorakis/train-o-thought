@@ -1,10 +1,13 @@
+use std::io::{self, Write};
 use tokio::signal::unix::{SignalKind, signal};
 use tot_engine::{Config, State, router};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
+    let mut sidecar = false;
     match args.next().as_deref() {
+        Some("--app-sidecar") => sidecar = true,
         Some("compare") => {
             let text = args
                 .next()
@@ -30,6 +33,23 @@ With no subcommand, start the loopback engine."
     let state = State::new(config)?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
+    let parent_closed = async move {
+        if !sidecar {
+            return std::future::pending::<()>().await;
+        }
+        let (closed, wait) = tokio::sync::oneshot::channel();
+        // A plain thread: a borrowed stdin may remain open during SIGTERM.
+        std::thread::spawn(move || {
+            let _ = io::copy(&mut io::stdin().lock(), &mut io::sink());
+            let _ = closed.send(());
+        });
+        let _ = wait.await;
+    };
+    if sidecar {
+        let mut ready = io::stdout().lock();
+        writeln!(ready, "ready")?;
+        ready.flush()?;
+    }
     let startup = tokio::spawn({
         let state = state.clone();
         async move { state.start_fast().await }
@@ -42,6 +62,7 @@ With no subcommand, start the loopback engine."
             tokio::select! {
                 _ = interrupt.recv() => {},
                 _ = terminate.recv() => {},
+                () = parent_closed => {},
             }
             shutdown.shutdown_fast().await;
         })

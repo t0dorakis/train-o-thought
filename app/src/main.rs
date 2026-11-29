@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod bundle;
 mod context;
 mod diffuse;
 mod engine;
@@ -12,7 +13,7 @@ mod words;
 use engine::{Engine, Offer};
 use rune::{
     App, AppSpec, Color, Cx, El, Key, KeyEvent, Latest, ScrollSpec, Span, TextEdit, TextStyle,
-    Titlebar, Tx, col, el, text, text_input,
+    Titlebar, Tx, col, el, row, text, text_input,
 };
 use std::{path::PathBuf, time::Duration};
 
@@ -55,6 +56,8 @@ struct State {
     edit: TextEdit,
     saver: storage::Saver,
     engine: Option<Engine>,
+    bundle: Option<bundle::Bundle>,
+    bundle_waker: Option<rune::Waker>,
     fake: Option<String>,
     fake_seq: u64,
     events: engine::Events,
@@ -78,7 +81,10 @@ impl State {
     fn new(path: PathBuf, draft: String, fake: Option<String>) -> Self {
         let n = draft.len();
         let spans = markdown::spans(&draft);
-        let engine = fake.is_none().then(Engine::new).flatten();
+        let bundle = fake.is_none().then(bundle::Bundle::detect).flatten();
+        let engine = (fake.is_none() && bundle.is_none())
+            .then(Engine::new)
+            .flatten();
         let inspector = context::Inspector::new(fake.is_some());
         let mut s = Self {
             words: Default::default(),
@@ -88,6 +94,8 @@ impl State {
             saver: storage::Saver::new(path, || {}),
             events: engine::Events::new(engine.clone(), fake.is_some()),
             engine,
+            bundle,
+            bundle_waker: None,
             fake_seq: 0,
             word_press: false,
             word_feedback: None,
@@ -242,7 +250,21 @@ impl State {
         }
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let mut changed = self.poll_context(now, tx);
+        let mut changed = false;
+        if let Some(bundle) = &mut self.bundle
+            && bundle.poll(tx)
+        {
+            if bundle.ready() {
+                self.engine = Engine::at(format!("http://127.0.0.1:{}", bundle::port()));
+                self.events = engine::Events::new(self.engine.clone(), false);
+                if let Some(w) = self.bundle_waker.take() {
+                    self.setup_context(w);
+                }
+                self.restore_surprise(self.inspector.prefs.surprise);
+            }
+            changed = true;
+        }
+        changed |= self.poll_context(now, tx);
         if !self.inspector.open && !self.editing_context() {
             changed |= self.poll_words(now, tx);
         }
@@ -309,6 +331,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .absolute(0., 0.)
         .window_drag()
         .on_hover_change(|s: &mut State, over, _| s.near_top = over);
+    let status = s.bundle.as_ref().and_then(|bundle| bundle.line(left));
     if s.inspector.open {
         return graph::view(s, w, titlebar);
     }
@@ -455,7 +478,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = s.word_overlays(root, cx);
         root = s.diffuse_overlay(root, cx, left, width);
     }
-    root.child(titlebar).child(s.context_dot(w))
+    let root = root.child(titlebar);
+    if let Some(status) = status {
+        root.child(status)
+    } else {
+        root.child(s.context_dot(w))
+    }
 }
 fn init() -> State {
     let mut path = None;
@@ -498,11 +526,21 @@ fn main() {
             s.grammar.setup(w.clone());
             s.setup_words(w.clone());
             s.setup_diffuse(w.clone());
-            s.setup_context(w.clone());
+            if s.bundle.is_some() {
+                s.bundle_waker = Some(w.clone());
+            } else {
+                s.setup_context(w.clone());
+            }
             s.latest.set_waker(w);
         }),
         poll: Some(State::poll),
-        on_key: Some(State::context_key),
+        on_key: Some(|s, key, tx| {
+            if s.bundle.as_ref().is_none_or(bundle::Bundle::ready) {
+                s.context_key(key, tx)
+            } else {
+                false
+            }
+        }),
         ..AppSpec::new("Train of Thought", (1080., 720.), init, view)
     })
     .on_quit_request(|s, tx| {

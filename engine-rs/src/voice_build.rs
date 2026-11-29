@@ -95,7 +95,13 @@ fn extract(path: &Path) -> io::Result<String> {
             .arg(path.canonicalize()?)
             .arg("-")
             .output()
-            .map_err(|err| io::Error::other(format!("could not run pdftotext: {err}")))?;
+            .map_err(|err| match err.kind() {
+                io::ErrorKind::NotFound => io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "PDF import needs pdftotext (Poppler). Export the PDF as .txt and import that instead, or install Poppler.",
+                ),
+                _ => io::Error::other(format!("could not run pdftotext: {err}")),
+            })?;
         if !output.status.success() {
             return Err(io::Error::other(format!(
                 "pdftotext: {}",

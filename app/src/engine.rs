@@ -46,6 +46,9 @@ impl Engine {
     pub fn new() -> Option<Self> {
         let base =
             std::env::var("TOT_ENGINE_URL").unwrap_or_else(|_| "http://127.0.0.1:8765".into());
+        Self::at(base)
+    }
+    pub fn at(base: String) -> Option<Self> {
         let uri: ureq::http::Uri = base.parse().ok()?;
         let host = uri.host()?.trim_matches(['[', ']']);
         if uri.scheme_str() != Some("http")

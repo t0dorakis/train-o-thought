@@ -61,7 +61,7 @@ impl Fixture {
     fn config(&self) -> ManagedFast {
         ManagedFast::new(
             self.executable.clone(),
-            self.dir.path().to_str().unwrap(),
+            Some(self.dir.path().to_str().unwrap()),
             self.port,
         )
         .unwrap()
@@ -295,7 +295,7 @@ async fn startup_timeout_retires_child_and_does_not_loop() {
     // Neither a socket nor a process is needed: the synthetic launch never gets ready.
     let config = ManagedFast {
         executable: PathBuf::new(),
-        model: String::new(),
+        model: Some(String::new()),
         addr: SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0),
     };
     let worker = FastWorker::new(&config.url()).unwrap();
@@ -346,7 +346,7 @@ async fn port_collision_and_borrowed_shutdown_leave_external_child_alone() {
     let fixture = Fixture::new().await;
     let config = fixture.config();
     // Keep ownership in the test, not in the engine.
-    let mut external = config.spawn(&config.model).unwrap();
+    let mut external = config.spawn(config.model.as_deref().unwrap()).unwrap();
     let borrowed = FastWorker::new(&config.url()).unwrap();
     timeout(FIVE, async {
         while !borrowed.healthy().await {

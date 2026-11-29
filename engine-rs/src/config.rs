@@ -27,7 +27,11 @@ impl Config {
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(shared_models, PathBuf::from);
         let dir = env::var_os("TOT_FAST_MODEL_DIR")
             .map(PathBuf::from)
-            .or_else(|| env::var_os("TOT_FAST_MANAGED_PORT").map(|_| models_dir.join(&fast_model)));
+            .or_else(|| {
+                let default = models_dir.join(&fast_model);
+                (env::var_os("TOT_FAST_MANAGED_PORT").is_some() && default.exists())
+                    .then_some(default)
+            });
         let fast_model_dir = if let Some(dir) = dir.filter(|dir| !dir.as_os_str().is_empty()) {
             let local = dir.canonicalize()?;
             if !local.join("config.json").is_file() {
@@ -61,10 +65,56 @@ impl Config {
     }
 }
 
+fn bundled_resources(exe: &Path) -> Option<&Path> {
+    let resources = exe.parent()?;
+    let contents = resources.parent()?;
+    (resources.file_name()? == "Resources"
+        && contents.file_name()? == "Contents"
+        && contents.parent()?.extension()? == "app")
+        .then_some(resources)
+}
+
+fn dev_root() -> PathBuf {
+    let exe = env::current_exe().unwrap_or_default();
+    exe.ancestors()
+        .find(|p| p.join("engine/pyproject.toml").is_file())
+        .map(Path::to_owned)
+        .or_else(|| {
+            let cwd = env::current_dir().ok()?;
+            cwd.ancestors()
+                .find(|p| p.join("engine/pyproject.toml").is_file())
+                .map(Path::to_owned)
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+pub(crate) fn worker_script(name: &str) -> PathBuf {
+    let exe = env::current_exe().unwrap_or_default();
+    bundled_resources(&exe)
+        .map_or_else(dev_root, Path::to_owned)
+        .join("engine")
+        .join(name)
+}
+
 fn shared_models() -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    if env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(bundled_resources)
+        .is_some()
+    {
+        return env::var_os("TOT_APP_SUPPORT_DIR")
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::home_dir()
+                    .map(|home| home.join("Library/Application Support/Train of Thought"))
+            })
+            .unwrap_or_default()
+            .join("models");
+    }
+    let root = dev_root();
     std::process::Command::new("git")
-        .current_dir(root)
+        .current_dir(&root)
         .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .output()
         .ok()
@@ -119,12 +169,9 @@ fn fast_endpoint(
         return Err(io::Error::other("set TOT_FAST_URL or TOT_FAST_MANAGED_PORT, not both").into());
     }
     let port = port.to_str().unwrap_or_default().parse()?;
-    let model_dir = model_dir.ok_or_else(|| {
-        io::Error::other("TOT_FAST_MODEL_DIR is required with TOT_FAST_MANAGED_PORT")
-    })?;
     let executable = env::var_os("TOT_FAST_EXECUTABLE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/fast_worker"));
+        .unwrap_or_else(|| worker_script("fast_worker"));
     let managed = ManagedFast::new(executable, model_dir, port)?;
     Ok((managed.url(), Some(managed)))
 }
@@ -154,6 +201,19 @@ pub(crate) fn loopback_url(value: &str) -> Result<Url, io::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_app_contents_resources_is_a_bundle() {
+        let resources = Path::new("/Volumes/Test Install/Train of Thought.app/Contents/Resources");
+        assert_eq!(
+            bundled_resources(&resources.join("tot-engine")),
+            Some(resources)
+        );
+        assert_eq!(
+            bundled_resources(Path::new("/checkout/engine-rs/target/release/tot-engine")),
+            None
+        );
+    }
 
     #[test]
     fn only_literal_loopback_completions_urls() {

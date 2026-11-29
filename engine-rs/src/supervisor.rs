@@ -27,15 +27,17 @@ const BACKOFF: Duration = Duration::from_secs(1);
 
 pub struct ManagedFast {
     executable: PathBuf,
-    model: String,
+    model: Option<String>,
     addr: SocketAddrV6,
 }
 
 impl ManagedFast {
-    pub fn new(executable: PathBuf, model: &str, port: u16) -> io::Result<Self> {
-        if port == 0 || !std::path::Path::new(model).join("config.json").is_file() {
+    pub fn new(executable: PathBuf, model: Option<&str>, port: u16) -> io::Result<Self> {
+        if port == 0
+            || model.is_some_and(|m| !std::path::Path::new(m).join("config.json").is_file())
+        {
             return Err(io::Error::other(
-                "managed fast needs a local model and nonzero port",
+                "managed fast needs a nonzero port and a local model if specified",
             ));
         }
         // Do not canonicalize the interpreter/entry point out of its venv.
@@ -46,7 +48,7 @@ impl ManagedFast {
         }
         Ok(Self {
             executable,
-            model: model.into(),
+            model: model.map(str::to_owned),
             addr: SocketAddrV6::new(Ipv6Addr::LOCALHOST, port, 0, 0),
         })
     }
@@ -86,7 +88,7 @@ struct Slot {
     child: Option<Child>,
     ready: bool,
     next_start: Instant,
-    model: String,
+    model: Option<String>,
     #[cfg(test)]
     startup_test: Option<tests::StartupTest>,
 }
@@ -151,11 +153,15 @@ impl Supervisor {
 
     pub(crate) async fn ensure(&self, worker: &FastWorker, model: Option<&str>) -> bool {
         let mut slot = self.slot.lock().await;
-        let model = model.unwrap_or(&self.config.model);
-        if slot.model != model {
+        let model = model.or(self.config.model.as_deref());
+        if slot.model.as_deref() != model {
             slot.ready = false;
-            slot.model = model.to_owned();
+            slot.model = model.map(str::to_owned);
             slot.next_start = Instant::now();
+        }
+        if model.is_none() {
+            let _ = slot.retire().await;
+            return false;
         }
         if slot.ready && slot.alive() && !*self.stopped.borrow() {
             return true;
@@ -219,7 +225,11 @@ impl Supervisor {
             return test.launch().await;
         }
         slot.retire().await?;
-        slot.child = Some(self.config.spawn(&slot.model)?);
+        let model = slot
+            .model
+            .as_deref()
+            .ok_or_else(|| io::Error::other("no model selected"))?;
+        slot.child = Some(self.config.spawn(model)?);
         while slot.alive() {
             if worker.probe().await {
                 // Stock MLX may report healthy while its generation thread is

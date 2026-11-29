@@ -4,7 +4,15 @@ A personal writing app for the Mac. It suggests the next words as you type, in y
 
 Pause while writing to see a grey inline completion. Tab accepts it and Esc dismisses it. Click a word for other word choices. Cmd+P shows how expected each word was, and Cmd+G toggles grammar marks. Cmd+I or the dot opens the white view: switch your texts on and off, edit them and the prompt, choose the model, and set temperature, length and sound.
 
-## Run it
+## Install the DMG
+
+On Apple silicon with macOS 14 Sonoma or later, open the DMG, drag Train of Thought to Applications, then open it once.
+If macOS blocks the unsigned app, go to System Settings → Privacy & Security → Open Anyway and confirm.
+First launch needs internet to set up private Python; no model weights are included. For completions, put the local MLX model in `~/Library/Application Support/Train of Thought/models/gemma-4-E2B-4bit/` and reopen the app.
+
+Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the version in `app/Cargo.toml`). The script prints a draft-only GitHub release command; pass `--draft` to create the draft instead of just printing it. Artifacts go in `dist/`.
+
+## Run from source
 
 On Apple silicon, install the pinned Rust toolchain and `uv`. Put local MLX Gemma weights in `models/gemma-4-E2B-4bit/` (or set `TOT_MODELS_DIR` to their parent). The launcher does not download weights.
 
@@ -24,6 +32,8 @@ Ctrl+C in the engine terminal shuts down its workers. Your texts are the `.md` a
 ```sh
 engine-rs/target/release/tot-engine voice essay.md --name essays
 ```
+
+The editor imports Markdown and plain text. For a PDF, export it as text first, or install Poppler for the optional command-line importer.
 
 ## Read next
 

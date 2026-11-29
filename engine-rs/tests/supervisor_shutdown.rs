@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
+    io::{AsyncBufReadExt, BufReader},
     process::Command,
     time::{sleep, timeout},
 };
@@ -60,6 +61,40 @@ async fn cli_fixture_ignores_hostile_parent_environment() {
         String::from_utf8_lossy(&output.stderr)
     );
     eprintln!("CLI fixture passed under hostile settings; trap requests: {hits}");
+}
+
+#[tokio::test]
+async fn bundled_sidecar_starts_without_weights_and_stops_on_parent_eof() {
+    let root = tempfile::tempdir().unwrap();
+    let mut engine = Command::new(env!("CARGO_BIN_EXE_tot-engine"))
+        .arg("--app-sidecar")
+        .env_clear()
+        .env("TOT_HOME", root.path())
+        .env("TOT_MODELS_DIR", root.path())
+        .env("TOT_ENGINE_PORT", "0")
+        .env("TOT_FAST_MANAGED_PORT", "8766")
+        .env("TOT_FAST_EXECUTABLE", "/usr/bin/false")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(engine.stdout.take().unwrap()).lines();
+    let ready = timeout(Duration::from_secs(5), lines.next_line())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.as_deref(), Some("ready"));
+    assert!(root.path().join("prompt.md").is_file());
+    assert!(engine.try_wait().unwrap().is_none());
+    drop(engine.stdin.take());
+    assert!(
+        timeout(Duration::from_secs(5), engine.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .success()
+    );
 }
 
 #[tokio::test]

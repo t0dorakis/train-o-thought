@@ -61,7 +61,11 @@ Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot t
 
 ## App icon
 
-The owner's pen sketch, traced, centered on a white rounded square inside the 824 px macOS icon field. `design/icon.svg` is the source. `design/render-icon.sh` (macOS, ImageMagick) rebuilds `design/AppIcon.icns`. `scripts/bundle-app.sh` builds `dist/Train of Thought.app` for local use, without the engine.
+The owner's pen sketch, traced, centered on a white rounded square inside the 824 px macOS icon field. `design/icon.svg` is the source. `design/render-icon.sh` (macOS, ImageMagick) rebuilds `design/AppIcon.icns`. `scripts/bundle-app.sh` builds `dist/Train of Thought.app` with its own engine.
+
+### First launch
+
+The black editor stays writable. Above the draft, at its left edge, a small muted dot and one 12 pt grey line say “Preparing local Python…” while dependencies install. “Starting the local engine…” lasts only until the engine can answer; then the line disappears and the context dot returns. A failure replaces progress with one line and a Retry button. No modal, percentage or installer output.
 
 ## Word choice
 

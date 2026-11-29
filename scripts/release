@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+usage() { echo 'usage: scripts/release <version> [--draft]' >&2; exit 2; }
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
+case "${2-}" in
+    '') [ "$#" -eq 1 ] || usage ;;
+    --draft) ;;
+    *) usage ;;
+esac
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+version=$(awk -F '"' '/^version = / {print $2; exit}' app/Cargo.toml)
+if [ "$1" != "$version" ]; then
+    echo "Expected version $version from app/Cargo.toml." >&2
+    exit 2
+fi
+scripts/bundle-app.sh
+stage=$(mktemp -d "$root/dist/.dmg.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+mkdir "$stage/image"
+ditto 'dist/Train of Thought.app' "$stage/image/Train of Thought.app"
+ln -s /Applications "$stage/image/Applications"
+dmg="Train-of-Thought-$version-arm64.dmg"
+# Build a read-only image directly; no Finder scripting or mounted staging volume.
+hdiutil create -volname 'Train of Thought' -srcfolder "$stage/image" -format ULFO "$stage/$dmg"
+mv "$stage/$dmg" "dist/$dmg"
+(cd dist && shasum -a 256 "$dmg" > "$dmg.sha256")
+
+sha=$(git rev-parse HEAD)
+printf "gh release create 'v%s' --repo t0dorakis/train-o-thought --target '%s' --draft --generate-notes 'dist/%s' 'dist/%s.sha256'\n" "$version" "$sha" "$dmg" "$dmg"
+if [ "${2-}" = --draft ]; then
+    gh release create "v$version" --repo t0dorakis/train-o-thought --target "$sha" \
+        --draft --generate-notes "dist/$dmg" "dist/$dmg.sha256"
+fi

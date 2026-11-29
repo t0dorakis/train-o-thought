@@ -2,4 +2,4 @@
 # Use the project's locked MLX environment, independent of the caller's PATH.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
-exec "$HERE/.venv/bin/python" "$HERE/fast_worker.py" "$@"
+exec "${TOT_FAST_PYTHON:-$HERE/.venv/bin/python}" "$HERE/fast_worker.py" "$@"

@@ -7115,6 +7115,7 @@ dependencies = [
  "rune",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "ureq",
 ]

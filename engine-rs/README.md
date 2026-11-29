@@ -1,6 +1,6 @@
 # Rust engine
 
-`engine/run.sh` execs the release binary: the app API on `127.0.0.1:8765`, a managed completion worker on IPv6 loopback (same port number), and a words worker and a diffusion worker, each started on first use. Build with `cargo build --release --locked` here and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-it); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
+`engine/run.sh` execs the release binary: the app API on `127.0.0.1:8765`, a managed completion worker on IPv6 loopback (same port number), and a words worker and a diffusion worker, each started on first use. Build with `cargo build --release --locked` here and install the Python workers with `(cd ../engine && uv sync --locked)`. First-time setup is in [the project README](../README.md#run-from-source); the HTTP contract is [docs/seam.md](../docs/seam.md). Tests use loopback fixtures and need no model.
 
 ## Run on a private port
 
@@ -17,7 +17,7 @@ To borrow a completion server that already runs, set `TOT_FAST_URL='http://[::1]
 
 ## Completion worker
 
-- `/health` stays 503 until a synthetic one-token completion succeeds. Startup is capped at 120 s.
+- `/health` stays 503 until a synthetic one-token completion succeeds. Startup is capped at 120 s. With no installed default checkpoint, the managed API still starts but waits for a local model selection before spawning a worker.
 - One completion model is resident. Selecting another model starts nothing; the first generation with it reaps the old worker, then launches the new one.
 - One inference is admitted at a time, with no queue: an overlapping request returns an empty suggestion.
 - A dead process, an unhealthy generation loop or an inference timeout replaces the worker, and the request that found it retries once. An HTTP error with a healthy `/health` restarts nothing. Failed startups back off for 1 s.
@@ -39,7 +39,7 @@ cargo run --release --locked -- bench --port 8804 essay.md > essay-bench.md
 cargo run --release --locked -- compare "The last ferry cast off"
 ```
 
-**voice** imports PDF (`pdftotext`, from Poppler), Markdown or plain text. It filters page furniture and selects prose from across the source into `samples/<name>/<name>.md`. The budget defaults to 10,000 characters (`--budget`), with up to 5% slack for whole paragraphs. Re-importing a name replaces that text atomically.
+**voice** imports Markdown or plain text. PDF is optional: install Poppler for `pdftotext`, or export as plain text and import that instead. It filters page furniture and selects prose from across the source into `samples/<name>/<name>.md`. The budget defaults to 10,000 characters (`--budget`), with up to 5% slack for whole paragraphs. Re-importing a name replaces that text atomically.
 
 **bench** drives `/suggest` on a running engine. Use a private engine and `TOT_HOME`, because its requests write generated rows that are never shown. With no files it uses the bundled ferry fixture. It takes up to 20 fixed cuts per text, primes each cut with the prefix 40 characters shorter, and reports HTTP wall time, engine time and first-word and first-three-word matches. The first unprimed call is reported separately. These are request times, not key-to-ghost latency. Compare models by selecting one through `/settings` and running again with the same files.
 
@@ -63,7 +63,8 @@ Read once at startup; restart to pick up changes, including new model directorie
 | `TOT_FAST_MODEL_DIR` | `$TOT_MODELS_DIR/$TOT_FAST_MODEL` when managed | Local directory of the default model |
 | `TOT_FAST_MANAGED_PORT` | the engine port, set by `run.sh` | IPv6 loopback port of the managed worker |
 | `TOT_FAST_URL` | `http://127.0.0.1:8081/v1/completions` | Borrowed completion server; literal loopback HTTP only |
-| `TOT_FAST_EXECUTABLE` | `engine/fast_worker` | Worker entry point, for fixtures |
+| `TOT_FAST_EXECUTABLE` | `engine/fast_worker` | Worker entry point, for fixtures or relocated installs |
+| `TOT_FAST_PYTHON` | `engine/.venv/bin/python` | Python used by the managed entry point |
 | `TOT_WORDS_PYTHON` | set by `run.sh` | Python that runs the words worker; empty disables word tools |
 | `TOT_WORDS_MODEL` | `gemma-4-E2B-4bit` | Word-tools model, independent of the completion model |
 | `TOT_WORDS_SCRIPT` | `engine/words_worker.py` | Words worker script, for relocated installs |
