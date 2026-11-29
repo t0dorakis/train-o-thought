@@ -14,7 +14,8 @@ A personal Mac writing app. It shows grey inline suggestions in the writer's own
 
 ## Verify
 
-The `verify` skill (`.agents/skills/verify/SKILL.md`) maps the paths a change touches to the checks that prove it. Run them before every push. The Rust gates are `scripts/check all`.
+The `verify` skill (`.agents/skills/verify/SKILL.md`) maps the paths a change touches to the checks that prove it, and its `features/` map shows how to drive each feature headless. Run those checks before every push.
+Keep the skill current with `maintain-verification-skill`; `create-verification-skill` generated it.
 
 ## Rune
 

@@ -1,54 +1,93 @@
 ---
 name: verify
-description: Which checks prove a change in this repo, keyed by the paths it touches. Use before committing or pushing, and when asked to verify, prove, snapshot or smoke-test a change.
+description: Prove a change to Train of Thought, the Mac writing app: which checks a changed path needs, how to drive the editor headless with Rune --script and --snap, and how to smoke-test the engine with a real model on a private port. Use before committing or pushing, and when asked to verify, prove, snapshot or smoke-test a change.
 ---
 
 # Verify
 
-Find every row your change touches. Run its checks from the repo root, on the head you will push. Done means every named check ran green on that head and you looked at every image a row told you to look at. Report each command with its result, and name any check you skipped with the reason.
+The writer touches one surface: the Rune editor window (`app/`). It talks over HTTP to the engine (`engine-rs/`), which runs local models through the Python MLX workers (`engine/`). Every app run here is headless: a scripted input run that writes a tree dump and a PNG, opens no window and plays no sound. `create-verification-skill` and `maintain-verification-skill` target this skill and its `features/` map.
+
+Run everything from the repo root, on the head you will push. Done means every check your rows name ran green on that head, and you looked at every image a row told you to look at. Report each command with its result. Name any check you skipped and why.
+
+## What a change needs
 
 | Changed | Checks |
 |---|---|
 | Markdown only | none |
 | `app/` | `scripts/check app --replay` |
-| ...and something the writer sees | + `scripts/snap`, then look at each PNG in `app/proof/work/snap/` against `DESIGN.md` |
+| ...and something the writer sees | + `scripts/snap`, then look at each PNG in `app/proof/work/snap/` against `DESIGN.md`, + drive the matching [feature](features/README.md) |
 | ...and `app/src/sound.rs` | + a listen file |
 | `engine-rs/` | `scripts/check engine` |
 | ...and prompt, shaping or worker code | + a real-model smoke |
 | `engine/` | `(cd engine && uv run --locked python -m unittest discover -s fixtures)` + a real-model smoke |
-| `docs/seam.md`, or a route on either side | the `app/` and `engine-rs/` rows + `python3 app/proof/engine_journey.py fake` (models stubbed) |
+| `docs/seam.md`, or a route on either side | the `app/` and `engine-rs/` rows + `python3 app/proof/engine_journey.py fake` (models stubbed, port 8804) |
 | `experiments/` | `scripts/check experiments` |
 | `deny.toml`, `scripts/` | `scripts/check all --replay` |
+| `.agents/skills/verify/scripts/` | run the changed helper once as this page shows it |
 
-`scripts/check` needs `cargo-deny` installed. `--replay`, `scripts/snap` and every headless app run need a Metal device; they open no window and play no sound. All of them write only into the ignored `app/proof/work/`.
+`scripts/check` runs fmt, clippy, tests and `cargo deny` per crate, and stops at the first failure. When `cargo-deny` is missing it stops at the first crate: run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in each crate it names, then `(cd app && cargo build --release --locked && python3 proof/check.py)` for `--replay`, and report `cargo deny` as not run.
 
-`scripts/check` builds only the app's release binary, and only with `--replay`. The journey and the smoke run `engine-rs/target/release/tot-engine`: rebuild it first with `(cd engine-rs && cargo build --release --locked)`, or they test the old engine.
+## Launch
 
-## A new app behaviour
-
-`--replay` proves only the journeys written in `app/proof/check.py`. Give a new behaviour its own `run(...)` case there (the helper is `app/proof/replay.py`): timed input events, the expected draft text, and assertions on element keys from the tree dump. To look at one state by hand:
+Build both release binaries at the head under test:
 
 ```sh
-mkdir -p app/proof/work && cd app/proof/work
-printf 'Rain falls' > look.md
-echo '{"events":[{"t":0.1,"type":"type","text":" on the","every":0.02},{"t":0.8,"type":"key","name":"Tab"}]}' > look.json
-TOT_HOME="$(mktemp -d)" ../../target/release/train-o-thought look.md --fake-suggest ' river' \
-  --script look.json --at 1.2 --tree look.tree --snap look.png --size 1080x720
+(cd app && cargo build --release --locked)
+(cd engine-rs && cargo build --release --locked)
 ```
 
-`--fake-suggest` stands in for the engine. Events are `type`, `key` (with `"cmd": true` for shortcuts), `click` (a `key` from the tree, or `x` and `y`), `move` and `drag`. `look.tree` is JSON: `elements`, each with `key`, `text`, `rect`, `color` and `fill`. Add `--video look.mp4 --fps 24 --duration 1.2` when the change moves. A private `TOT_HOME` keeps the owner's settings untouched.
+`scripts/check` builds only the app, and only with `--replay`. The journey and the smoke run `engine-rs/target/release/tot-engine`; without a rebuild they test the old engine. Headless app runs need a Metal device. Nothing stays running: each app run exits at its `--at` time.
 
-## A listen file
+## Doctor
 
 ```sh
-printf 'A train of\tthought.\n' > app/proof/work/typing.txt
+.agents/skills/verify/scripts/doctor 8791
+```
+
+Read-only. It checks that both binaries are newer than their sources, that the shared `models/` (next to the main checkout's `.git`) holds the default model, that the private port is free on both loopbacks, and who holds the model slot. It names the owner's engine on 8765. Run it first, and again after any run that surprised you. A `FAIL` line means rebuild or pick another port before driving.
+
+## Drive
+
+`look` runs the release app once against a scripted input and prints the draft afterwards, every keyed element of the tree and the `tot-event` lines:
+
+```sh
+.agents/skills/verify/scripts/look tab 'Rain falls' '[{"t":0.1,"type":"type","text":" on the","every":0.02},{"t":0.8,"type":"key","name":"Tab"}]' 1.2 --fake-suggest ' river'
+```
+
+- Arguments: a name, the draft before the run, the events as JSON, and the moment in seconds that the tree and PNG show.
+- Engine: `--fake-suggest TEXT` stubs every model answer; `--context-fixture` serves a loopback stub for the white view; `TOT_ENGINE_URL=http://127.0.0.1:<port>` uses a private real engine (`scripts/smoke <port> --hold`). It refuses the owner's 8765.
+- Events: `type` (`text`, `every`), `key` (`name`, `"cmd": true` for shortcuts), `click` and `move` (a tree `key`, or `x` and `y`), `drag` (`x`, `y`, `dx`, `dy`, `dur`), `wheel` and `mark`.
+- Handles: element keys from the tree (`editor`, `ghost`, `context-dot`, `word-list`, `label-0`). Each word is keyed by its byte range (`8:15`); click the centre of its `rect`.
+- Options: `--size 390x720` for the narrow layout, `--video` for an MP4 when the change moves.
+
+`look` gives the app a temporary `TOT_HOME`, so the owner's settings and `draft.md` stay untouched. To make a journey permanent, add a `run(...)` case to `app/proof/check.py` (helpers in `app/proof/replay.py`).
+
+### A listen file
+
+```sh
+mkdir -p app/proof/work && printf 'A train of\tthought.\n' > app/proof/work/typing.txt
 app/target/release/train-o-thought --render-sound app/proof/work/typing.txt app/proof/work/sound.wav
 ```
 
-A Tab in the script accepts the rest of its line; `DESIGN.md` under Sound has the full format. Hand the owner the WAV path (`afplay` plays it). You rendered it; only the owner can judge it.
+A Tab in the script accepts the rest of its line; `DESIGN.md` under Sound has the format. Hand the owner the WAV path (`afplay` plays it). You rendered it; only the owner can judge it.
 
-## A real-model smoke
+### A real-model smoke
 
-Start a private engine as `engine-rs/README.md` shows under "Run on a private port": your own port, a temporary `TOT_HOME`. Wait for `/health` to return 200, then post two or three real sentences to `/suggest` and read the answers: a few words, at most one sentence, correct leading space, plausible as the next words. Only for word code, post to `/alternatives` and `/surprise` as well: the first call loads a second model and takes about 15 s.
+```sh
+.agents/skills/verify/scripts/smoke 8791
+```
 
-The machine has room for one private engine at a time. Agents share that room through a lock: `mkdir ~/dev/_scratch/mephisto/model-slot` before you start a real model, wait while it exists, `rmdir` it after. Stop the engine you started by its process id and confirm the port is free. The engine on 8765 and every process you did not start belong to the owner.
+It takes the model slot (`~/dev/_scratch/mephisto/model-slot`, waiting while another agent holds it), starts `engine/run.sh` on the port with a temporary `TOT_HOME` and the words worker off, waits for `/health`, posts three sentences to `/suggest`, then stops the engine, frees the slot and checks the port is free. Read every answer: a few words, at most one sentence, correct leading space, plausible as the next words. Add `--hold` after the port to keep the engine up for `look` until you press Ctrl+C. `/alternatives` and `/surprise` load a second model; the machine has room for one extra model, so test them only on `python3 app/proof/engine_journey.py fake` unless the owner grants a window.
+
+## Evidence
+
+Everything lands in the ignored `app/proof/work/`: `look/<name>.{md,json,tree,png,log}`, `snap/*.png`, `smoke/{suggest.txt,engine.log}`, `fake/` for the journey. Proof standards:
+
+- Drive the writer's path: keys, clicks and the real engine routes. `--fake-suggest` stands in for the model only.
+- Keep the action and the result: the events JSON, the tree after, and the draft file after (the app saves it).
+- Open each PNG and compare it with `DESIGN.md`. A passing tree assertion says nothing about how it looks.
+- Check side effects: the draft text, `tot-event` feedback lines, and the files the white view writes.
+
+## Cleanup
+
+App runs and `look` exit by themselves and delete their temporary home. `smoke` stops its own engine by process id and frees the slot, also on Ctrl+C. After a crash, stop only a process you started (`kill -TERM <pid>`), `rmdir ~/dev/_scratch/mephisto/model-slot` if you took it, and rerun the doctor. Never stop the engine on 8765, its workers, or any process you did not start. Cleanup never deletes `app/proof/work/`; that is the evidence.

@@ -1,0 +1,48 @@
+#!/bin/bash
+# Real-model smoke: one private engine, one model, private TOT_HOME. Usage in SKILL.md.
+set -eu
+root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+port=${1:-8791}
+hold=${2:-}
+(( port >= 8790 )) || { echo "use a port from 8790 up; 8765 belongs to the owner" >&2; exit 2; }
+if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port is taken" >&2; exit 1; fi
+slot="$HOME/dev/_scratch/mephisto/model-slot"
+until mkdir "$slot" 2>/dev/null; do echo "waiting for $slot ($(cat "$slot/owner" 2>/dev/null))" >&2; sleep 5; done
+echo "verify-smoke $$ port $port" > "$slot/owner"
+out="$root/app/proof/work/smoke"
+mkdir -p "$out"
+home=$(mktemp -d)
+pid=
+cleanup() {
+  if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+    kill -TERM "$pid"
+    wait "$pid" || true
+  fi
+  rm -f "$slot/owner"
+  rmdir "$slot"
+  rm -rf "$home"
+  if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port still taken after stop" >&2; exit 1; fi
+  echo "stopped engine $pid; port $port free; evidence in $out" >&2
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+# Empty TOT_WORDS_PYTHON keeps the words worker off: one model only.
+TOT_HOME="$home" TOT_ENGINE_PORT="$port" TOT_WORDS_PYTHON= "$root/engine/run.sh" > "$out/engine.log" 2>&1 &
+pid=$!
+url="http://127.0.0.1:$port"
+for _ in $(seq 150); do
+  kill -0 "$pid" 2>/dev/null || { echo "engine exited; see $out/engine.log" >&2; exit 1; }
+  curl -fsS --noproxy '*' "$url/health" >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS --noproxy '*' "$url/health" > /dev/null
+: > "$out/suggest.txt"
+for text in 'On the other side of the river, we could see' 'She closed the notebook and' 'The last ferry cast off'; do
+  body=$(python3 -c 'import json, sys; print(json.dumps({"text": sys.argv[1], "tier": "fast"}))' "$text")
+  answer=$(curl -fsS --noproxy '*' "$url/suggest" -H 'Content-Type: application/json' -d "$body")
+  printf '%s\n  -> %s\n' "$text" "$answer" | tee -a "$out/suggest.txt"
+done
+if [[ $hold == --hold ]]; then
+  echo "engine $pid holds $url; TOT_ENGINE_URL=$url for look. Ctrl+C or kill -TERM $$ stops it." >&2
+  wait "$pid"
+fi
