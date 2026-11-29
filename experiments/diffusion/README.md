@@ -10,13 +10,13 @@ Measured 2026-11-29 on the M4 Max (36 GB) with the owner's engine idle beside it
 |---|---|
 | `diffusion.py` | The sampler. It loads an mlx-lm Qwen2 or Qwen3 checkpoint and runs it with **no causal mask**, so every token sees both sides. It has the three operations and a trace of every step. |
 | `worker.py` | A stdio JSON Lines worker shaped like `engine/words_worker.py`. It can become an engine worker later. |
-| `prepare.py` | Builds the model folders: Dream GGUF Q8_0 to MLX 4-bit, and the A2D Qwen3 config fix. |
+| `prepare.py` | Builds the model folders: Dream GGUF Q8_0 to MLX 4-bit, and the A2D Qwen3 config fix. The Dream conversion peaks at 12.7 GB of memory (13.3 GB for 8-bit), so run it when nothing else large is loaded. |
 | `sanity.py` | Fails if the model cannot see the right context, and prints a known answer. |
 | `bench.py`, `examples.py` | Steps vs latency vs output, English and German. Results are in `results/`. |
 
 ```sh
 cd experiments/diffusion && uv sync
-M=~/dev/train-o-thought/models/.diffusion
+M=../../../train-o-thought/models/.diffusion   # models/ of the main checkout
 .venv/bin/python sanity.py $M/dream-v0-base-7b-4bit dream
 printf '%s\n' '{"op":"infill","text":"The cat [gap] on the mat.","tokens":3}' \
   | .venv/bin/python worker.py $M/dream-v0-base-7b-4bit dream
@@ -48,11 +48,13 @@ Every reply has `text` (the whole new text), `generated` (only the new part), `m
 
 ### Options I did not pick
 
-- **llama.cpp `llama-diffusion-cli`** (installed, 1.1.0) runs Dream, LLaDA and RND1 GGUFs. It only continues a prompt, so it offers no infill or renoise. With the same Dream Q8_0 it took 138 ms per step at about 43 tokens, against about 95 ms per step for this MLX 4-bit sampler at the same length, and it has no server mode.
-- **LLaDA-8B-Base** (MIT) is the original masked diffusion LLM. It was trained mostly on English and Chinese, so it is weaker for German than Dream's Qwen2.5 base.
-- **mlx-vlm 0.8.1** (already in the engine venv) ships diffusion generators for `nemotron_labs_diffusion`, `llada2_moe` and `diffusion_gemma`. Those models are instruct models (Nemotron 3B 4-bit is 2.2 GB under the NVIDIA Open Model License; LLaDA2.0-mini 4-bit is 9 GB; DiffusionGemma 26B-A4B is 13 GB or more). They are the path for an instruct "rewrite this" tool, not for base infill.
-- **MacPaw Fast-dLLM-mlx** adds KV caching for Dream-style models. It is the reference for making this faster (see next steps).
-- **MDLM-OWT (170M)** is the original MDLM. It uses a GPT-2 tokenizer, English only and its own DiT code. It is too weak to show the interaction.
+- **llama.cpp `llama-diffusion-cli`** (installed, 1.1.0) runs Dream, LLaDA and RND1 GGUFs. It only continues a prompt, so it offers no infill or renoise. As a rough reference only: with the Dream Q8_0 GGUF and a 64-token context it reported 138 ms per step. It also seemed to ignore `-n` on the first try. It has no server mode.
+- **LLaDA-8B-Base** (MIT) is the original masked diffusion LLM, trained from scratch. I did not check its German. Dream starts from Qwen2.5, which is multilingual, so I tried Dream first.
+- **mlx-vlm 0.8.1** (already in the engine venv) ships diffusion generators for `nemotron_labs_diffusion`, `llada2_moe` and `diffusion_gemma`. Those models are instruct models. On the Hub, Nemotron-Labs-Diffusion-3B 4-bit is 2.2 GB (NVIDIA Open Model License), LLaDA2.0-mini 4-bit is 9.2 GB and DiffusionGemma 26B-A4B 4-bit is 16.6 GB. They are the path for an instruct "rewrite this" tool, not for base infill.
+- **MacPaw Fast-dLLM-mlx** ports Fast-dLLM's dual-cache decoding and parallel token finalization to MLX for Dream-style models (per its README; not run here). It is the reference for making this faster (see next steps).
+- **MDLM-OWT** is the original MDLM: about 130M non-embedding parameters, the GPT-2 tokenizer, English OpenWebText only (per its card). It is too weak to show the interaction.
+- **PyTorch on MPS** with the models' own Hugging Face code would need torch, Dream's `trust_remote_code` modules and the 15.2 GB bf16 weights. That download was out of reach on this network, and MPS runs bf16 7B models slower than MLX 4-bit. I did not try it.
+- **The dLLM toolkit** (ZHZisZZ/dllm) trains and samples diffusion models in PyTorch. I used its 0.6B checkpoint and ported its sampler idea, not the toolkit.
 
 ## Speed
 
@@ -67,19 +69,20 @@ Peak memory: Dream 5.0 GB, the 0.6B model 1.9 GB. Load: about 0.3 s from a warm 
 
 ### Steps vs quality vs latency (Dream, 16 tokens, temperature 0, entropy order)
 
-The sequences are 24-45 tokens long. Latency moved by up to 1.5x between two identical runs, because the owner's engine shares the GPU. The table shows the first, quieter run.
+Two runs back to back (`results/dream-v0-base-7b-4bit.jsonl` and `-run2.jsonl`) gave identical text and latencies within 10%. Each latency range spans the six cases, whose sequences are 24 (continue) to 43 (infill) tokens long: 54-111 ms per step. An earlier run was up to 1.5x slower; I do not know why.
 
 | Steps | Tokens per step | Infill (EN) | Renoise (EN) | Latency | Quality |
 |---|---|---|---|---|---|
-| 2 | 8 | " when the sun set,, the would,, a beam of light lighted" | " Women h and and and and and ..." | 0.12-0.23 s | Broken: doubled words and stray commas. |
-| 4 | 4 | " when the sun set,, the lighthouse would a a beam of light out" | " Women haggled back and forth, selling the prices over, fruit and vegetables" | 0.25-0.45 s | Readable but wrong in places. |
-| 8 | 2 | " when the sun set, the lighthouse keeper would shine the bright beam of light" | " Women were selling eggs, cheese, bread, meat, fish, fruit and vegetables" | 0.5-0.95 s | **Good for English.** German still breaks. |
-| 16 | 1 | " when the sun set, the lighthouse keeper lit the lamp. Its light danced" | " Women were selling fish, meat, vegetables, fruit, flowers, bread and cakes" | 0.9-1.8 s | Best. German becomes mostly grammatical. |
+| 2 | 8 | " when the sun set,, the would,, a beam of light lighted" | " Women h and and and and and ..." | 0.11-0.22 s | Broken: doubled words and stray commas. |
+| 4 | 4 | " when the sun set,, the lighthouse would a a beam of light out" | " Women haggled back and forth, selling the prices over, fruit and vegetables" | 0.22-0.45 s | Readable but wrong in places. |
+| 8 | 2 | " when the sun set, the lighthouse keeper would shine the bright beam of light" | " Women were selling eggs, cheese, bread, meat, fish, fruit and vegetables" | 0.43-0.89 s | **Good for English.** German still breaks. |
+| 16 | 1 | " when the sun set, the lighthouse keeper lit the lamp. Its light danced" | " Women were selling fish, meat, vegetables, fruit, flowers, bread and cakes" | 0.87-1.78 s | Best. German becomes mostly grammatical. |
 
 - `entropy` and `maskgit_plus` order give similar quality. `maskgit_plus` writes a little more varied text ("Women in bright, flowing gowns haggled over prices of fruits and vegetables").
 - Temperature 0.8 with top-p 0.95 gives a different, mostly fluent span per seed at the same cost. That is the "re-roll" button.
-- Partial renoise is the cheapest operation. At strength 0.25 the English span re-masks two words and takes 0.06-0.15 s; the longer German span takes 0.3-0.9 s.
+- Partial renoise is the cheapest operation. At strength 0.25 the English span re-masks two words and takes 0.11 s; the longer German span takes 0.7 s.
 - The 0.6B model is 6-8x faster (16 steps in about 0.18 s), but its text is not usable.
+- **8-bit is not better.** A Dream 8-bit build from the same GGUF ran at the same speed (the passes are compute-bound) and wrote equally weak German ("Niemand stiegte ein", "Die Wetter war kalt"). See `results/dream-v0-base-7b-8bit.jsonl`. The German weakness comes from the model, not from the 4-bit quantization. I deleted the 8-bit folder afterwards.
 
 ## Example outputs (Dream base, temperature 0)
 
@@ -105,7 +108,7 @@ German is the weak spot. Short German spans work. Longer ones drift into repetit
 
 ### A denoising sequence (infill, English, 16 tokens, 16 steps)
 
-Each line is one forward pass. `░` is a token that is still noise.
+Selected frames out of 17 (the start plus one per forward pass). `░` is a token that is still noise.
 
 ```
 ░░░░░░░░░░░░░░░░
@@ -166,7 +169,7 @@ The mode is a user choice, not an automatic switch: the two modes compete for th
 
 - **Speed is the main gap.** A 16-token span takes about 1 s; 8 steps are acceptable in English (about 0.5-0.9 s). Two known fixes remain: (1) a context window around the span (64 tokens instead of 256 makes each step about 3.7x cheaper); (2) caching the keys and values of the context, which stays fixed during a fill (the Fast-dLLM dual cache, ported for MLX by MacPaw).
 - **Fixed length.** The model fills exactly N tokens. EOS tokens are dropped from the result, which lets a span shrink somewhat. A UI may want 2-3 lengths and pick the most confident one.
-- **German** is usable only for short spans with Dream 7B at 4 bits. Try Q8 (8 GB, about 2x slower) or a newer multilingual base diffusion model before building the UI around German.
-- **Not verified:** quality of MLX 4-bit against bf16 Dream (the bf16 weights were not downloaded), and behaviour beyond 256 tokens of context.
+- **German** is usable only for short spans with Dream 7B, at 4 or 8 bits. A German writer needs a stronger multilingual base diffusion model before the UI is built around German.
+- **Not verified:** quality of 4-bit against bf16 Dream (the bf16 weights were not downloaded; 8-bit matched 4-bit), and behaviour beyond 256 tokens of context.
 
 **Recommended next step:** add the context window and the step-count default (one step per token, capped at 16) to `worker.py`. Then open an issue for `/fill` and `/renoise` with a throwaway UI mock driven by the saved traces. That mock answers the real question, whether crystallizing a span feels good while writing, before any engine work.
