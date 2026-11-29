@@ -33,7 +33,6 @@ One Python-era run (2026-11-27, M4 Max 36 GB, 20 cuts of one test text, warm cac
 - **MLX over llama.cpp.** Apple-silicon work lands in MLX first, and `mlx_lm.server` has the token-level prefix cache Tab completion needs.
 - **Engine as a sidecar.** Models change weekly; the app should not. The sidecar also lets the bench use the exact production prompt.
 - **Python only as model workers.** llama.cpp from Rust was slower than MLX (148 vs 125 ms p50, #22), and PMetal cannot load Gemma 4 E2B yet (#31). [experiments/pmetal/README.md](experiments/pmetal/README.md) lists what must hold before the workers can go.
-- **The five-month rule** applies to the app framework and the models. Runtimes are judged by release cadence instead.
 
 ## Open questions
 
