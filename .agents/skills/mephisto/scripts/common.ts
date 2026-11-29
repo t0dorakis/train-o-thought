@@ -458,7 +458,7 @@ export const hostFor = Effect.fn("Mephisto.hostFor")(function* (config: {
   // Claude Code workers run unattended like Pi workers; Pi's provider selection does not apply.
   const agentArgv = (worker: Worker, selection: Selection, session?: string) =>
     kindOf(worker) === "claude"
-      ? ["claude", "--dangerously-skip-permissions"]
+      ? ["claude", "--dangerously-skip-permissions", ...(process.env.MEPHISTO_CLAUDE_MODEL ? ["--model", process.env.MEPHISTO_CLAUDE_MODEL] : [])]
       : ["pi", ...piArgs(selection, session)]
   const terminalAgent = (agent: TerminalAgent): Agent => ({
     name: agent.name,
