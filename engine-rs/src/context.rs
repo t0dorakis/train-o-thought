@@ -15,6 +15,7 @@ pub(crate) struct Context {
     chars: usize,
     tokens: Option<usize>,
     special_tokens: Option<usize>,
+    context_window: Option<usize>,
     will_generate: bool,
 }
 
@@ -55,6 +56,7 @@ pub(crate) async fn context(
         } else {
             (None, None)
         };
+        let context_window = crate::models::context_window(selection.path.as_deref());
         let choices = selection.choices;
         Json(Context {
             model: choices.model,
@@ -71,6 +73,7 @@ pub(crate) async fn context(
             chars: rendered.prompt.chars().count(),
             tokens,
             special_tokens,
+            context_window,
             will_generate,
         })
     })

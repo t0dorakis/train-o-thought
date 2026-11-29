@@ -113,6 +113,10 @@ impl Choices {
         self.validate()
     }
 
+    pub(crate) fn forget(&mut self, path: &str) {
+        self.texts.remove(path);
+    }
+
     fn text(&self, path: &str) -> TextChoice {
         let saved = self.texts.get(path);
         let share = saved.map_or(1., |c| c.share);
@@ -151,6 +155,10 @@ impl Files {
                 })
                 .collect(),
         }))
+    }
+
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        self.texts.contains_key(path)
     }
 
     pub(crate) fn init(prompt_path: &Path, samples_dir: &Path) -> io::Result<Arc<Self>> {
@@ -280,6 +288,20 @@ pub(crate) async fn post(
 ) -> Result<Json<View>, StatusCode> {
     let Json(update) = body.map_err(|_| StatusCode::BAD_REQUEST)?;
     task(state, |models| models.update_settings(update)).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Delete {
+    path: String,
+}
+
+pub(crate) async fn delete(
+    ExtractState(state): ExtractState<State>,
+    body: Result<Json<Delete>, JsonRejection>,
+) -> Result<Json<View>, StatusCode> {
+    let Json(Delete { path }) = body.map_err(|_| StatusCode::BAD_REQUEST)?;
+    task(state, move |models| models.delete_text(&path)).await
 }
 
 pub(crate) async fn rescan(

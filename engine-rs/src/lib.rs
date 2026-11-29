@@ -77,6 +77,7 @@ pub fn router(state: State) -> Router {
         .route("/health", get(health))
         .route("/settings", get(settings::get).post(settings::post))
         .route("/rescan", post(settings::rescan))
+        .route("/texts/delete", post(settings::delete))
         .route("/alternatives", post(words::alternatives))
         .route("/surprise", post(words::surprise))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))

@@ -177,6 +177,29 @@ impl Models {
         Ok(self.settings_view(selection))
     }
 
+    /// Delete one scanned text file and forget its switch and share.
+    pub(crate) fn delete_text(&self, path: &str) -> Result<settings::View, StatusCode> {
+        let mut current = self.current.lock().unwrap();
+        // Only a key from the last scan names a file; never interpret request paths.
+        if !current.files.contains(path) {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        let dir = self.samples_dir.canonicalize().map_err(io_status)?;
+        let file = dir.join(path).canonicalize().map_err(io_status)?;
+        if !file.starts_with(&dir) || !file.is_file() {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        fs::remove_file(&file).map_err(io_status)?;
+        let mut choices = current.choices.clone();
+        choices.forget(path);
+        choices.save(&self.settings_path).map_err(io_status)?;
+        current.choices = choices;
+        current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
+        let selection = self.select(current.clone());
+        drop(current);
+        Ok(self.settings_view(selection))
+    }
+
     pub(crate) fn rescan(&self) -> Result<settings::View, StatusCode> {
         let mut current = self.current.lock().unwrap();
         current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
@@ -204,6 +227,16 @@ impl Models {
             prompt_path: self.prompt_path.clone(),
         }
     }
+}
+
+/// The selected model's own context length, from its config.json.
+pub(crate) fn context_window(path: Option<&str>) -> Option<usize> {
+    let bytes = fs::read(Path::new(path?).join("config.json")).ok()?;
+    let config: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    [&config, &config["text_config"]]
+        .into_iter()
+        .find_map(|c| c["max_position_embeddings"].as_u64())
+        .and_then(|n| usize::try_from(n).ok())
 }
 
 fn io_status(error: io::Error) -> StatusCode {

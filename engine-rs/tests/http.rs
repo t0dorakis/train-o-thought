@@ -773,3 +773,73 @@ async fn adapter_keeps_raw_text_token_count_and_request_local_logprobs() {
         "stream": false, "logprobs": true, "top_logprobs": 2})]
     );
 }
+
+#[tokio::test]
+async fn delete_removes_only_a_scanned_text_and_forgets_its_choice() {
+    let (worker, _) = worker(StatusCode::OK, GOOD).await;
+    let home = tempfile::tempdir().unwrap();
+    let cfg = config(worker.port, home.path());
+    let samples = cfg.samples_dir.clone();
+    fs::create_dir_all(samples.join("b")).unwrap();
+    fs::write(samples.join("a.md"), "Kept a while.").unwrap();
+    fs::write(samples.join("b/c.md"), "Stays.").unwrap();
+    fs::write(home.path().join("outside.md"), "Not a text.").unwrap();
+    let engine = engine_with(cfg).await;
+    settings(
+        &engine,
+        Some(json!({"texts":[{"path":"a.md","on":false,"share":0.5}]})),
+    )
+    .await;
+    for (body, status) in [
+        (json!({"path":"missing.md"}), StatusCode::NOT_FOUND),
+        (json!({"path":"../outside.md"}), StatusCode::NOT_FOUND),
+        (json!({"path":"b"}), StatusCode::NOT_FOUND),
+        (json!({"name":"a.md"}), StatusCode::BAD_REQUEST),
+    ] {
+        let reply = request(&engine, "texts/delete", reqwest::Method::POST, Some(body)).await;
+        assert_eq!(reply.status(), status);
+    }
+    assert!(home.path().join("outside.md").exists());
+    let view = post_json(&engine, "texts/delete", Some(json!({"path":"a.md"}))).await;
+    assert!(!samples.join("a.md").exists() && samples.join("b/c.md").exists());
+    let paths: Vec<_> = view["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["b/c.md"]);
+    let saved = fs::read_to_string(home.path().join(".train-o-thought/settings.json")).unwrap();
+    assert!(!saved.contains("a.md"), "{saved}");
+    fs::write(samples.join("a.md"), "Back again.").unwrap();
+    let back = post_json(&engine, "rescan", None).await;
+    assert_eq!(back["texts"][0]["path"], "a.md");
+    assert_eq!(back["texts"][0]["on"], true);
+    assert_eq!(back["texts"][0]["share"], 1.0);
+}
+
+#[tokio::test]
+async fn context_reports_the_selected_models_window() {
+    let (worker, _) = worker(StatusCode::OK, GOOD).await;
+    let home = tempfile::tempdir().unwrap();
+    let cfg = config(worker.port, home.path());
+    for (id, config) in [
+        ("flat", json!({"max_position_embeddings": 4096})),
+        (
+            "nested",
+            json!({"text_config": {"max_position_embeddings": 131072, "sliding_window": 512}}),
+        ),
+    ] {
+        let dir = model_dir(&cfg.models_dir, id);
+        fs::write(Path::new(&dir).join("config.json"), config.to_string()).unwrap();
+    }
+    let engine = engine_with(cfg).await;
+    let window = async |engine: &Server| {
+        post_json(engine, "context", Some(json!({"text": "A"}))).await["context_window"].clone()
+    };
+    assert_eq!(window(&engine).await, Value::Null); // A borrowed default has no config.
+    settings(&engine, Some(json!({"model":"flat"}))).await;
+    assert_eq!(window(&engine).await, 4096);
+    settings(&engine, Some(json!({"model":"nested"}))).await;
+    assert_eq!(window(&engine).await, 131072);
+}
