@@ -217,3 +217,92 @@ Goal: pick a template by numbers, with the owner's text never leaving his Mac. O
 - StoryScope (Russell et al., UMD and Google DeepMind, 2026, arXiv 2604.03136): seen only as cited in the unslop README, which says structure-based detection barely dropped after surface edits.
 - The Gemma 4 card's per-layer details (sliding window size, layer layout): seen only in a summarised fetch, not used for a recency claim.
 - Other humanizer and stop-slop forks, and voice-skill repos seen only in search listings (voice-skill-builder, myvoice-skill, voiceprint).
+
+
+## Results: held-out log-probability, 2026-11-29
+
+**What ran.** `experiments/voice-prompt/score.py` (mlx_lm 0.32.2 from the engine venv, model loaded in-process, model slot held). It ran the primary score and the bench guards from the Measurement section. It replaced the bench run with greedy 12-token continuations scored in the same pass. The blind test did not run.
+
+**Data.** The owner has one long owner-written document, German, about 10,500 characters in 7 paragraphs. His other own text is one line. That is too little for leave-one-out over texts, so each paragraph is held out in turn. The other six paragraphs are the samples, and no paragraph is ever both sample and draft. Cuts follow the bench boundary rule. Short cuts are the first sentence end plus cuts at characters 100 to 400; this extends the doc's two short cuts, to get more of them. Long cuts follow bench's region (after character 800, at most 20). Cuts sit at least 6 words apart so the 5-word targets never overlap. That gives 135 cuts (46 short, 89 long). The target is a leading space plus the next five words; only tokens from the cut on count. All templates score identical target bytes.
+
+**How the prompts were checked.** The script copies `render`, `doc_tail`, `share_cut` and the sample file walk from `engine-rs` into Python. A private engine (port 8792, private `TOT_HOME` and `TOT_SAMPLES`, dead `TOT_FAST_URL`, no model) built prompts with `POST /context`. Those matched the script byte for byte in 70 of 70 cases: 5 templates, 7 voice states (one or six texts at share 1, 0.5 and 0.25, and no texts) and a short and a long draft. Template A is byte-identical to the owner's current `prompt.md`, which has no trailing newline. Token ids equal `mlx_lm.server`'s `tokenizer.encode(prompt)` (BOS included for Gemma) for both models. No cut had a token crossing the cut.
+
+**Scorer check.** One forward pass per paragraph and template scores all cuts, and each greedy continuation forks from the cache at its cut. Against a fresh pass per cut, the per-cut mean log-prob differs by 0.007 nats on average (chunked prefill noise in 4-bit), with no bias. Greedy continuations were identical in 5 of 5 checked cuts for Gemma and 4 of 5 for LFM.
+
+**Statistic.** Mean log-prob per target token (nats, higher is better). "Diff" is a template minus A on the same cut. Brackets show 95% bootstrap intervals (10,000 resamples). The first resamples cuts, as the doc prescribes for fewer than eight texts. The second resamples the 7 paragraphs, which is coarse and given only as a check. `*` marks an interval over cuts that excludes zero. Copy is the share of suggestions of at least three words whose whole word sequence appears in the samples, next to the same rate for the owner's real continuation. A leak is a suggestion that starts with template label text. Template D used the owner's first name, set locally.
+
+### gemma-4-E2B-4bit: texts on at share 1.0 (the main score)
+
+| Template | Log-prob/token | Bits/byte | Diff vs A, all cuts [95% CI cuts] [95% CI paragraphs] | Diff, short cuts | Diff, long cuts | First word | First 3 words | Copy: suggestion / owner | Label leaks |
+|---|---:|---:|---|---|---|---:|---:|---|---:|
+| A | -2.421 | 0.698 | - | - | - | 37% | 4% | 1% / 0% (n=121) | 0 |
+| B | -2.416 | 0.696 | +0.005 (n=135) [-0.004, +0.014] [-0.002, +0.013] | +0.003 (n=46) [-0.022, +0.026] | +0.006 (n=89) [-0.001, +0.013] | 39% | 4% | 1% / 0% (n=122) | 0 |
+| C | -2.413 | 0.696 | +0.008 (n=135) [-0.001, +0.017] [-0.004, +0.019] | +0.007 (n=46) [-0.014, +0.027] | +0.009 (n=89) [-0.000, +0.018] | 39% | 4% | 1% / 0% (n=123) | 0 |
+| D | -2.415 | 0.697 | +0.006 (n=135) [-0.002, +0.014] [-0.000, +0.014] | +0.012 (n=46) [-0.007, +0.030] | +0.003 (n=89) [-0.006, +0.011] | 39% | 4% | 1% / 0% (n=123) | 0 |
+| E | -2.419 | 0.697 | +0.002 (n=135) [-0.005, +0.009] [-0.007, +0.010] | -0.006 (n=46) [-0.023, +0.010] | +0.006 (n=89) [-0.001, +0.014] | 37% | 4% | 1% / 0% (n=121) | 0 |
+
+### gemma-4-E2B-4bit: template minus A in every voice setting (all 135 cuts)
+
+| Voice setting | A log-prob/token | B − A | C − A | D − A | E − A |
+|---|---:|---|---|---|---|
+| texts on, share 1.0 (one text) | -2.421 | +0.005 [-0.004, +0.014] | +0.008 [-0.001, +0.017] | +0.006 [-0.002, +0.014] | +0.002 [-0.005, +0.009] |
+| texts on, share 1.0 (six texts) | -2.423 | +0.004 [-0.005, +0.013] | -0.000 [-0.010, +0.009] | +0.005 [-0.005, +0.014] | +0.003 [-0.004, +0.009] |
+| share 0.5 (one text) | -2.475 | +0.005 [-0.005, +0.014] | +0.007 [-0.002, +0.015] | +0.008 [-0.002, +0.017] | -0.005 [-0.014, +0.004] |
+| share 0.5 (six texts) | -2.446 | +0.005 [-0.004, +0.013] | -0.002 [-0.012, +0.008] | -0.003 [-0.012, +0.006] | +0.002 [-0.007, +0.010] |
+| share 0.25 (one text) | -2.503 | +0.011 [+0.003, +0.020] * | +0.010 [-0.000, +0.021] | +0.011 [+0.002, +0.021] * | +0.005 [-0.004, +0.013] |
+| share 0.25 (six texts) | -2.510 | +0.012 [+0.003, +0.021] * | -0.001 [-0.010, +0.007] | +0.009 [+0.000, +0.017] | +0.007 [+0.001, +0.013] * |
+| no texts on | -2.606 | +0.024 [+0.005, +0.043] * | -0.014 [-0.031, +0.003] | -0.008 [-0.024, +0.008] | -0.015 [-0.027, -0.005] * |
+| distilled summary, long, filtered | -2.492 | +0.008 [+0.000, +0.017] | +0.013 [+0.004, +0.022] * | +0.010 [+0.002, +0.017] * | +0.001 [-0.006, +0.007] |
+| owner text at the long summary's length | -2.440 | +0.002 [-0.010, +0.013] | +0.005 [-0.005, +0.015] | +0.006 [-0.004, +0.015] | -0.002 [-0.011, +0.007] |
+| distilled summary, short, filtered | -2.545 | +0.012 [+0.000, +0.023] | +0.018 [+0.008, +0.029] * | +0.020 [+0.008, +0.031] * | +0.010 [+0.002, +0.019] * |
+| owner text at the short summary's length | -2.506 | +0.010 [+0.000, +0.021] | +0.006 [-0.004, +0.015] | +0.006 [-0.004, +0.016] | +0.000 [-0.007, +0.008] |
+
+"One text" means the six paragraphs form one sample text, as in production. "Six texts" joins them with `* * *`. The distilled summaries are model-written digests of the same document. About 78% of their 6-grams are verbatim from it, so for each held-out paragraph every summary sentence sharing a 4-gram with that paragraph was removed (about 7,900 of 9,700 and 2,000 of 2,400 characters survived on average). The "owner text at the summary's length" rows are the control at the same character budget.
+
+### lfm2.5-2.6b-base-4bit: template minus A (all 135 cuts)
+
+| Voice setting | A log-prob/token | B − A | C − A | D − A | E − A |
+|---|---:|---|---|---|---|
+| texts on, share 1.0 (one text) | -2.140 | -0.003 [-0.012, +0.007] | -0.004 [-0.018, +0.009] | +0.006 [-0.005, +0.020] | -0.003 [-0.012, +0.006] |
+| texts on, share 1.0 (six texts) | -2.141 | -0.000 [-0.011, +0.011] | -0.002 [-0.014, +0.011] | +0.007 [-0.006, +0.021] | -0.005 [-0.013, +0.003] |
+| no texts on | -2.371 | -0.023 [-0.047, +0.001] | -0.020 [-0.040, -0.002] * | -0.010 [-0.032, +0.011] | -0.033 [-0.056, -0.013] * |
+
+### What the samples and the share setting add (template held fixed)
+
+| Model | Template | Voice setting | Diff vs share 1.0, all cuts [95% CI cuts] [95% CI paragraphs] | Short cuts | Long cuts | First word |
+|---|---|---|---|---|---|---:|
+| gemma-4-E2B-4bit | A | distilled summary, long, filtered | -0.071 [-0.105, -0.040] [-0.094, -0.054] | -0.174 [-0.252, -0.102] | -0.017 [-0.039, +0.005] | 36% |
+| gemma-4-E2B-4bit | A | distilled summary, short, filtered | -0.124 [-0.196, -0.066] [-0.183, -0.077] | -0.256 [-0.370, -0.160] | -0.056 [-0.148, +0.006] | 35% |
+| gemma-4-E2B-4bit | A | no texts on | -0.185 [-0.272, -0.107] [-0.258, -0.126] | -0.379 [-0.557, -0.230] | -0.084 [-0.175, -0.009] | 30% |
+| gemma-4-E2B-4bit | A | share 0.25 (one text) | -0.081 [-0.143, -0.030] [-0.113, -0.051] | -0.128 [-0.222, -0.043] | -0.057 [-0.140, +0.005] | 36% |
+| gemma-4-E2B-4bit | A | share 0.5 (one text) | -0.054 [-0.111, -0.010] [-0.087, -0.023] | -0.056 [-0.121, +0.007] | -0.052 [-0.132, +0.002] | 36% |
+| gemma-4-E2B-4bit | A | owner text at the long summary's length | -0.019 [-0.035, -0.003] [-0.042, -0.002] | -0.020 [-0.054, +0.012] | -0.019 [-0.035, -0.003] | 36% |
+| gemma-4-E2B-4bit | A | owner text at the short summary's length | -0.085 [-0.150, -0.031] [-0.119, -0.051] | -0.136 [-0.241, -0.043] | -0.059 [-0.141, +0.004] | 36% |
+| gemma-4-E2B-4bit | A | share 0.25 (six texts) | -0.089 [-0.151, -0.037] [-0.137, -0.047] | -0.145 [-0.241, -0.056] | -0.060 [-0.141, -0.003] | 36% |
+| gemma-4-E2B-4bit | A | share 0.5 (six texts) | -0.025 [-0.052, +0.001] [-0.040, -0.013] | -0.027 [-0.087, +0.028] | -0.024 [-0.050, +0.002] | 37% |
+| gemma-4-E2B-4bit | A | texts on, share 1.0 (six texts) | -0.002 [-0.010, +0.006] [-0.009, +0.005] | -0.001 [-0.017, +0.016] | -0.002 [-0.010, +0.006] | 38% |
+| gemma-4-E2B-4bit | B | distilled summary, long, filtered | -0.067 [-0.103, -0.036] [-0.090, -0.053] | -0.171 [-0.255, -0.091] | -0.014 [-0.037, +0.009] | 36% |
+| gemma-4-E2B-4bit | B | distilled summary, short, filtered | -0.117 [-0.190, -0.059] [-0.170, -0.077] | -0.251 [-0.366, -0.156] | -0.049 [-0.142, +0.016] | 36% |
+| gemma-4-E2B-4bit | B | no texts on | -0.166 [-0.250, -0.090] [-0.242, -0.116] | -0.339 [-0.499, -0.198] | -0.077 [-0.170, +0.003] | 31% |
+| gemma-4-E2B-4bit | B | share 0.25 (one text) | -0.076 [-0.139, -0.023] [-0.102, -0.051] | -0.107 [-0.205, -0.019] | -0.059 [-0.143, +0.003] | 36% |
+| gemma-4-E2B-4bit | B | share 0.5 (one text) | -0.054 [-0.114, -0.008] [-0.083, -0.026] | -0.051 [-0.117, +0.014] | -0.055 [-0.139, +0.003] | 36% |
+| gemma-4-E2B-4bit | B | owner text at the long summary's length | -0.023 [-0.039, -0.006] [-0.039, -0.011] | -0.033 [-0.072, +0.005] | -0.017 [-0.032, -0.004] | 37% |
+| gemma-4-E2B-4bit | B | owner text at the short summary's length | -0.080 [-0.147, -0.024] [-0.113, -0.049] | -0.105 [-0.220, -0.006] | -0.068 [-0.150, -0.004] | 35% |
+| gemma-4-E2B-4bit | B | share 0.25 (six texts) | -0.082 [-0.146, -0.030] [-0.131, -0.036] | -0.118 [-0.213, -0.030] | -0.063 [-0.147, -0.004] | 34% |
+| gemma-4-E2B-4bit | B | share 0.5 (six texts) | -0.026 [-0.055, +0.003] [-0.045, -0.009] | -0.015 [-0.083, +0.047] | -0.031 [-0.060, -0.004] | 36% |
+| gemma-4-E2B-4bit | B | texts on, share 1.0 (six texts) | -0.003 [-0.013, +0.008] [-0.013, +0.005] | +0.003 [-0.022, +0.030] | -0.006 [-0.015, +0.003] | 38% |
+| lfm2.5-2.6b-base-4bit | A | no texts on | -0.231 [-0.320, -0.153] [-0.327, -0.163] | -0.375 [-0.541, -0.226] | -0.156 [-0.259, -0.074] | 39% |
+| lfm2.5-2.6b-base-4bit | A | texts on, share 1.0 (six texts) | -0.001 [-0.009, +0.007] [-0.008, +0.007] | -0.006 [-0.023, +0.013] | +0.001 [-0.007, +0.009] | 43% |
+| lfm2.5-2.6b-base-4bit | B | no texts on | -0.251 [-0.346, -0.165] [-0.346, -0.177] | -0.399 [-0.585, -0.230] | -0.174 [-0.282, -0.086] | 36% |
+| lfm2.5-2.6b-base-4bit | B | texts on, share 1.0 (six texts) | +0.002 [-0.007, +0.011] [-0.010, +0.012] | +0.001 [-0.020, +0.021] | +0.002 [-0.007, +0.011] | 41% |
+
+The paired comparison of distilled summary against owner text at the same length (gemma, A): long summary −0.052 [−0.089, −0.019], short summary −0.039 [−0.074, −0.005]. Both losses come from short cuts; on long cuts they tie.
+
+### Reading
+
+- **The template barely matters once texts are on.** On both models, no template differs from A by more than 0.008 nats per target token with texts on at share 1.0, and every interval includes zero. That is under 0.4% of the score. First-word match moves by at most 2 points (37-39% on gemma, 38-43% on LFM). Copy rates are 0-2% against 0% for the owner, about one suggestion in a hundred, and no label leaked. By the decision rule above, no candidate earns a switch on this evidence.
+- **Small differences appear only when the samples are short or missing.** With no texts on, B beats A on gemma (+0.024, short cuts +0.043), while C and E lose. On LFM the sign flips: A is best and B is −0.023. With share 0.25, B and D gain about +0.01 on gemma, mostly on short cuts.
+- **The samples matter far more than the wording.** On gemma, switching the texts off costs 0.185 nats per token (short cuts 0.379), and first-word match drops from 37% to 30%. On LFM it costs 0.231. Share 0.5 costs 0.054 and share 0.25 costs 0.081 against share 1.0. One text versus six texts makes no difference. The owner's settings currently have every text switched off, so his live prompt is the "no texts on" row.
+- **The distilled summaries help, and owner text helps more.** After filtering, the summaries beat no texts but lose to the same length of owner text, entirely on short drafts. They are mostly extracts of the same document, so this does not show that a summary in other words would help.
+
+**Limits.** All evidence comes from one German document, with samples on the same topic as each draft. The Catch Me If You Can paper suggests that same-topic samples are a favourable case. There are 7 held-out units, and the paragraph-level intervals are rough. Generation was greedy, while the owner runs temperature 0.6 with 24 tokens. The blind test has not run.
