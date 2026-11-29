@@ -787,7 +787,7 @@ async fn delete_removes_only_a_scanned_text_and_forgets_its_choice() {
     let engine = engine_with(cfg).await;
     settings(
         &engine,
-        Some(json!({"texts":[{"path":"a.md","on":false,"share":0.5}]})),
+        Some(json!({"texts":[{"path":"a.md","on":true,"share":0.5}]})),
     )
     .await;
     for (body, status) in [
@@ -814,7 +814,8 @@ async fn delete_removes_only_a_scanned_text_and_forgets_its_choice() {
     fs::write(samples.join("a.md"), "Back again.").unwrap();
     let back = post_json(&engine, "rescan", None).await;
     assert_eq!(back["texts"][0]["path"], "a.md");
-    assert_eq!(back["texts"][0]["on"], true);
+    // Forgotten: a re-created file starts like any new text, off at full share.
+    assert_eq!(back["texts"][0]["on"], false);
     assert_eq!(back["texts"][0]["share"], 1.0);
 }
 
