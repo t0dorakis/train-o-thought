@@ -25,14 +25,13 @@ Status: draft for discussion.
 
 - Mac with Apple silicon only. My machine is an M4 Max with 36 GB of memory.
 - Suggestions must feel instant. The target is under 300 ms until the first word appears.
-- New stack on purpose. I avoid frameworks that are older than about five months. Today that means Rune for the app. The completion model is Gemma 4 E2B base.
+- The app runs on Rune. The completion model is Gemma 4 E2B base.
 - Plain files. My texts live as Markdown files in a folder I choose. I can leave the app at any time.
 
 **Train of Thought is not.**
 
 - Not a chat assistant and not a "write this for me" tool.
 - Not a cloud product and not a team product.
-- Not a grammar checker. Other tools do that well.
 
 **Answers so far (2026-11-27).**
 

@@ -10,6 +10,8 @@ source-count: 36
 # Fast decision models next to Gemma 4 E2B
 
 > Status 2026-11-29: of the build order, `events.jsonl` now records display, feedback with outcome and visible time, and log-probability confidence fields. The richer context features of step 1 and steps 3 to 5 are open. The page describes the Python-era engine: `engine/serve.py`, `engine/bench.py`, the Inkling slow tier and the two local pages cited as [34] are gone; `engine-rs/` and `tot-engine bench` replaced them.
+>
+> Status 2026-11-29: PRODUCT.md no longer has the five-month rule. The places below that apply it record the reasoning of 2026-11-27 only.
 
 ## Executive Summary
 
