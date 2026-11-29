@@ -42,9 +42,7 @@ pub fn view(s: &State, w: f32, titlebar: El) -> El {
     let margin = if w >= 760. { 48. } else { 20. };
     let width = (w - 2. * margin).max(1.);
     let mut page = col().pl(margin).pt(64.).pb(36.).child(budget(s, width));
-    if let Some(settings) = &s.inspector.settings {
-        page = page.child(graph(s, settings, width));
-    }
+    // Failures sit above the graph, where a long text column cannot push them off screen.
     if let Some(error) = &s.inspector.error {
         page = page.child(
             label(error, true)
@@ -55,6 +53,9 @@ pub fn view(s: &State, w: f32, titlebar: El) -> El {
         );
     } else if s.inspector.settings.is_none() {
         page = page.child(label("…", true).key("context-status").mt(20.));
+    }
+    if let Some(settings) = &s.inspector.settings {
+        page = page.child(graph(s, settings, width));
     }
     page = page.child(switches(s).mt(20.));
     let scroll = s.inspector.graph_scroll.clone();
@@ -221,6 +222,7 @@ fn move_node(s: &mut State, id: &str, d: &mut rune::Drag, tx: &mut Tx) {
         .get(id)
         .copied()
         .unwrap_or_default();
+    s.inspector.confirm_delete = None;
     match d.phase {
         Phase::Down => (),
         Phase::Move => s.inspector.node_drag = Some((id.to_owned(), [x + d.dx, y + d.dy])),
@@ -494,6 +496,7 @@ fn sample_card(
                         .fill(ink(if on { "#222222" } else { "#999999" })),
                 )
                 .on_drag(move |s: &mut State, d, tx| {
+                    s.inspector.confirm_delete = None;
                     let value = ((d.x / track).clamp(0.05, 1.) * 100.).round() / 100.;
                     if d.phase == Phase::Up {
                         s.inspector.share_drag = None;
@@ -593,6 +596,7 @@ fn switches(s: &State) -> El {
                 choice(name_value, enabled == on)
                     .key(format!("{name}-{i}"))
                     .on_press_tx(move |s: &mut State, tx| {
+                        s.inspector.confirm_delete = None;
                         set(s, on, tx);
                         tx.instant();
                     }),

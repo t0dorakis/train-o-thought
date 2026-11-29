@@ -332,6 +332,7 @@ impl State {
             .and_then(|r| r.try_recv().ok())
         {
             self.inspector.pending -= 1;
+            self.inspector.confirm_delete = None;
             if let Some(settings) = reply {
                 let paths = settings
                     .texts
