@@ -1,4 +1,4 @@
-use crate::{Cue, Outcome, State, engine, ink, markdown, storage};
+use crate::{Cue, Outcome, State, engine, ink, markdown, sound::Palette, storage};
 use rune::{Color, El, Key, KeyEvent, Latest, TextEdit, Tx, Waker, el};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,6 +40,7 @@ pub struct Piece {
 pub struct Preferences {
     pub grammar: bool,
     pub sound: bool,
+    pub sound_palette: Palette,
     pub surprise: bool,
     pub checked_recommended: bool,
     pub show_graph: bool,
@@ -52,6 +53,7 @@ impl Default for Preferences {
         Self {
             grammar: false,
             sound: true,
+            sound_palette: Palette::default(),
             surprise: false,
             checked_recommended: false,
             show_graph: false,
@@ -233,6 +235,7 @@ impl State {
         self.grammar.enabled = self.inspector.prefs.grammar;
         // A restored switch checks the opened draft without waiting for an edit.
         self.grammar.invalidate(0.);
+        self.sound.set_palette(self.inspector.prefs.sound_palette);
         self.sound.enable(self.inspector.prefs.sound);
         self.restore_surprise(self.inspector.prefs.surprise);
     }
@@ -355,6 +358,13 @@ impl State {
         self.sound.enable(on);
         self.sound.play(Cue::toggle(on)); // Turning sound off is immediately silent.
         self.inspector.prefs.sound = on;
+        self.inspector.persist();
+    }
+
+    pub(crate) fn set_sound_palette(&mut self, palette: Palette) {
+        self.sound.set_palette(palette);
+        self.sound.play(Cue::toggle(palette == Palette::Warm));
+        self.inspector.prefs.sound_palette = palette;
         self.inspector.persist();
     }
 

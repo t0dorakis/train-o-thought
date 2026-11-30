@@ -429,6 +429,15 @@ fn completion() {
             "no-device",
             vec![press(0.55, "sound-toggle"), press(0.95, "sound-toggle")],
         ),
+        (
+            "palette",
+            vec![
+                press(0.36, "sound-rough"),
+                press(0.5, "sound-toggle"),
+                press(0.66, "sound-warm"),
+                press(0.95, "sound-toggle"),
+            ],
+        ),
     ] {
         let no_device = mode == "no-device";
         let events = add(
@@ -463,6 +472,22 @@ fn completion() {
             "no-device" => assert!(cap.log.contains("tot-sound no output device")),
             "off" => assert_eq!(cap.cues(), ["SettingsIn"]),
             "on-again" => assert_eq!(cap.cues(), ["SettingsIn", "ToggleOn", "SettingsOut"]),
+            "palette" => {
+                let cues: Vec<_> = cap
+                    .log
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("tot-palette "))
+                    .collect();
+                assert_eq!(
+                    cues,
+                    [
+                        "warm SettingsIn",
+                        "rough ToggleOff",
+                        "warm ToggleOn",
+                        "warm SettingsOut"
+                    ]
+                );
+            }
             _ => assert_eq!(cap.cues(), ["SettingsIn", "SettingsOut"]),
         }
     }

@@ -2,6 +2,25 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::{Producer, RingBuffer};
 use rune::{Key, KeyEvent};
+use serde::{Deserialize, Serialize};
+
+mod warm;
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Palette {
+    #[default]
+    Warm,
+    Rough,
+}
+impl Palette {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Warm => "warm",
+            Self::Rough => "rough",
+        }
+    }
+}
 use std::{
     f32::consts::TAU,
     path::Path,
@@ -105,6 +124,7 @@ struct Hit {
 
 pub(crate) struct Sound {
     enabled: bool,
+    palette: Palette,
     started: bool,
     trace: bool,
     output: Option<Output>,
@@ -120,6 +140,7 @@ impl Sound {
         };
         Self {
             enabled: true,
+            palette: Palette::default(),
             started: false,
             trace: rune::is_headless() && proof.as_deref() == Some("trace"),
             output,
@@ -127,6 +148,15 @@ impl Sound {
     }
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
+    }
+    pub(crate) fn set_palette(&mut self, palette: Palette) {
+        self.palette = palette;
+        if let Some(output) = &self.output {
+            output
+                .controls
+                .rough
+                .store(palette == Palette::Rough, Relaxed);
+        }
     }
     pub(crate) fn enable(&mut self, enabled: bool) {
         if self.enabled == enabled {
@@ -166,6 +196,7 @@ impl Sound {
     pub(crate) fn play(&mut self, cue: Cue) {
         if self.trace && self.enabled {
             eprintln!("tot-cue {cue:?}");
+            eprintln!("tot-palette {} {cue:?}", self.palette.label());
         }
         let epoch = self
             .output
@@ -201,6 +232,7 @@ enum Probe {
 }
 struct Controls {
     mute_epoch: AtomicUsize,
+    rough: AtomicBool,
     startup: AtomicBool,
     diffusion: AtomicUsize,
 }
@@ -217,6 +249,7 @@ impl Output {
     fn start(probe: Probe) -> Option<Self> {
         let controls = Arc::new(Controls {
             mute_epoch: AtomicUsize::new(0),
+            rough: AtomicBool::new(false),
             startup: AtomicBool::new(false),
             diffusion: AtomicUsize::new(0),
         });
@@ -253,6 +286,7 @@ impl Output {
                     config,
                     move |data: &mut [f32], _| {
                         let count = input.slots();
+                        mixer.palette = if playing.rough.load(Relaxed) { Palette::Rough } else { Palette::Warm };
                         let mute_epoch = playing.mute_epoch.load(Relaxed);
                         let on = mute_epoch & 1 == 0;
                         if last_mute != mute_epoch {
@@ -352,6 +386,12 @@ struct Voice {
 
 struct Mixer {
     rate: f32,
+    palette: Palette,
+    warm_keys: [warm::Note; 8],
+    warm_tab: warm::Lane,
+    warm_startup: warm::Lane,
+    warm_interaction: warm::Lane,
+    warm_diffusion: warm::Lane,
     degree: usize,
     seed: u32,
     last: Option<Instant>,
@@ -369,6 +409,12 @@ impl Mixer {
         let rate = rate as f32;
         Self {
             rate,
+            palette: Palette::default(),
+            warm_keys: Default::default(),
+            warm_tab: warm::Lane::new(rate, false),
+            warm_startup: warm::Lane::new(rate, true),
+            warm_interaction: warm::Lane::new(rate, true),
+            warm_diffusion: warm::Lane::new(rate, false),
             degree: 0,
             seed: 0x243f_6a88,
             last: None,
@@ -389,8 +435,28 @@ impl Mixer {
         (self.seed >> 8) as f32 / 8_388_608. - 1.
     }
     fn hit(&mut self, key: Strike, now: Instant) {
-        // The rough cues never touch the typing walk, RNG or speed estimate.
+        // Interaction cues never touch the typing walk, RNG or speed estimate.
         match key {
+            Strike::Accept(chars) if self.palette == Palette::Warm => {
+                self.warm_tab.hit(warm::Phrase::tab(chars, self.rate));
+                return;
+            }
+            Strike::Startup if self.palette == Palette::Warm => {
+                self.warm_startup.hit(warm::Phrase::startup(self.rate));
+                return;
+            }
+            Strike::Cue(cue, epoch) if self.palette == Palette::Warm => {
+                if cue.follows_diffusion() {
+                    if epoch == self.epoch {
+                        self.warm_diffusion
+                            .hit(warm::Phrase::interaction(cue, self.rate));
+                    }
+                } else {
+                    self.warm_interaction
+                        .hit(warm::Phrase::interaction(cue, self.rate));
+                }
+                return;
+            }
             Strike::Accept(chars) => {
                 self.tab = RoughCue::tab(chars, self.rate);
                 return;
@@ -431,18 +497,44 @@ impl Mixer {
             Strike::Accept(_) | Strike::Startup | Strike::Cue(..) => unreachable!(),
         };
         self.degree = degree;
-        let hz = 293.66 * 2.0_f32.powf((SCALE[degree] as f32 + 0.11 * self.jitter()) / 12.);
-        let samples = self.rate * length * (0.55 + 0.45 * speed);
+        let cents = 0.11 * self.jitter();
+        let gain = 0.085 * force * (0.5 + 0.5 * speed) * (1. + 0.13 * self.jitter());
+        let partial = 4.8 + 0.8 * self.jitter();
+        let speed_length = 0.55 + 0.45 * speed;
+        if self.palette == Palette::Warm {
+            let length = length * speed_length;
+            use warm::Color::*;
+            let hz = warm::pitch(SCALE[degree] as i8);
+            let color = match key {
+                Strike::Space => Sub,
+                Strike::Backspace => Muted,
+                _ => Felt,
+            };
+            self.warm_key(warm::Note::new(color, hz, 0., length, gain, self.rate));
+            if matches!(key, Strike::Enter) {
+                self.warm_key(warm::Note::new(
+                    Felt,
+                    warm::pitch(7),
+                    0.028,
+                    length * 0.72,
+                    gain * 0.62,
+                    self.rate,
+                ));
+            }
+            return;
+        }
+        let hz = 293.66 * 2.0_f32.powf((SCALE[degree] as f32 + cents) / 12.);
+        let samples = self.rate * length * speed_length;
         let voice = Voice {
             left: samples as u32,
             age: 0,
             ramp: self.attack,
             phase: 0.,
             step: TAU * hz / self.rate,
-            level: 0.085 * force * (0.5 + 0.5 * speed) * (1. + 0.13 * self.jitter()),
+            level: gain,
             decay: (-5. / samples).exp(),
             click,
-            partial: 4.8 + 0.8 * self.jitter(),
+            partial,
         };
         // Use an empty slot first, otherwise replace the quietest tail.
         let slot = self
@@ -453,7 +545,21 @@ impl Mixer {
             *slot = voice;
         }
     }
+    fn warm_key(&mut self, note: warm::Note) {
+        if let Some(slot) = self
+            .warm_keys
+            .iter_mut()
+            .min_by(|a, b| a.level().total_cmp(&b.level()))
+        {
+            *slot = note;
+        }
+    }
     fn silence(&mut self) {
+        self.warm_keys.fill(warm::Note::default());
+        self.warm_tab.clear();
+        self.warm_startup.clear();
+        self.warm_interaction.clear();
+        self.warm_diffusion.clear();
         self.voices.fill(Voice::default());
         self.tab = RoughCue::default();
         self.startup = RoughCue::default();
@@ -464,6 +570,7 @@ impl Mixer {
         if self.epoch != epoch {
             self.epoch = epoch;
             self.diffusion.release();
+            self.warm_diffusion.release();
         }
     }
     fn sample(&mut self) -> f32 {
@@ -478,7 +585,16 @@ impl Mixer {
             v.click *= self.click_decay;
             v.level = if v.left == 0 { 0. } else { v.level * v.decay };
         }
-        (mix + self.tab.sample()
+        mix += self
+            .warm_keys
+            .iter_mut()
+            .map(warm::Note::sample)
+            .sum::<f32>();
+        (mix + self.warm_tab.sample()
+            + self.warm_startup.sample()
+            + self.warm_interaction.sample()
+            + self.warm_diffusion.sample()
+            + self.tab.sample()
             + self.startup.sample()
             + self.interaction.sample()
             + self.diffusion.sample())
@@ -943,51 +1059,191 @@ const PALETTE: &[Cue] = &{
 pub(crate) fn render_cues(out: &Path, index: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use std::fmt::Write;
     let now = Instant::now();
-    let mut mix = Mixer::new(RENDER_RATE);
     let mut wav = open_wav(out)?;
-    let mut cues = String::from("Start (seconds)   Cue\n");
+    let mut cues = String::from("Start (seconds)   Palette  Cue\n");
+    let mut mix = Mixer::new(RENDER_RATE);
     let mut ms = 100;
     write_wav(&mut wav, &mut mix, ms)?;
-    let mut hit = |strike, label: &str, gap| -> Result<(), hound::Error> {
-        writeln!(cues, "{:>7}.{:03}       {label}", ms / 1000, ms % 1000).unwrap();
+    let mut hit = |mix: &mut Mixer, strike, label: &str, gap| -> Result<(), hound::Error> {
+        writeln!(
+            cues,
+            "{:>7}.{:03}       {:<7}  {label}",
+            ms / 1000,
+            ms % 1000,
+            mix.palette.label()
+        )
+        .unwrap();
         mix.hit(strike, now + Duration::from_millis(ms));
-        write_wav(&mut wav, &mut mix, gap)?;
+        write_wav(&mut wav, mix, gap)?;
         ms += gap;
         Ok(())
     };
-    hit(Strike::Startup, "Motor (startup)", 1800)?;
-    hit(Strike::Accept(15), "Ratchet (Tab)", 450)?;
-    for &cue in PALETTE {
-        hit(Strike::Cue(cue, 0), &format!("{cue:?}"), 400)?;
+    for (strike, label, gap) in examples() {
+        for palette in [Palette::Rough, Palette::Warm] {
+            // Give the two halves the same starting pitch, jitter and speed history.
+            let mut mix = Mixer::new(RENDER_RATE);
+            mix.palette = palette;
+            hit(&mut mix, strike, &label, gap)?;
+        }
     }
-    // Also hear the diffusion pieces in animation order with natural spacing.
-    for (cue, gap) in [
-        (Cue::Dissolve, 100),
-        (Cue::Grain(16), 85),
-        (Cue::Grain(8), 85),
-        (Cue::Grain(3), 85),
-        (Cue::Grain(1), 85),
-        (Cue::Land, 400),
-    ] {
-        hit(
-            Strike::Cue(cue, 0),
-            &format!("Diffusion demo: {cue:?}"),
-            gap,
-        )?;
+    // Also hear how each palette follows a denoising run at natural spacing.
+    for palette in [Palette::Rough, Palette::Warm] {
+        mix.palette = palette;
+        for (cue, gap) in [
+            (Cue::Dissolve, 100),
+            (Cue::Grain(16), 85),
+            (Cue::Grain(8), 85),
+            (Cue::Grain(3), 85),
+            (Cue::Grain(1), 85),
+            (Cue::Land, 450),
+        ] {
+            let epoch = mix.epoch + 1;
+            mix.diffusion_epoch(epoch);
+            hit(
+                &mut mix,
+                Strike::Cue(cue, epoch),
+                &format!("Diffusion demo: {cue:?}"),
+                gap,
+            )?;
+        }
     }
     wav.finalize()?;
     std::fs::write(index, cues)?;
     Ok(())
 }
 
+fn examples() -> impl Iterator<Item = (Strike, String, u64)> {
+    [
+        (Strike::Startup, "Startup", 1800),
+        (Strike::Glyph('a'), "Glyph (a)", 250),
+        (Strike::Space, "Space", 250),
+        (Strike::Enter, "Return", 280),
+        (Strike::Backspace, "Backspace", 250),
+        (Strike::Accept(15), "Tab (15 characters)", 410),
+    ]
+    .into_iter()
+    .map(|(strike, label, gap)| (strike, label.into(), gap))
+    .chain(PALETTE.iter().map(|&cue| {
+        (
+            Strike::Cue(cue, 0),
+            format!("{cue:?}"),
+            if cue == Cue::DownloadDone { 760 } else { 340 },
+        )
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn rough_mixer() -> Mixer {
+        let mut mix = Mixer::new(48_000);
+        mix.palette = Palette::Rough;
+        mix
+    }
+
+    #[test]
+    fn palettes_cover_every_strike_with_quiet_distinct_click_free_tails() {
+        let now = Instant::now();
+        for rate in [44_100, 48_000, 96_000] {
+            for palette in [Palette::Rough, Palette::Warm] {
+                let mut signatures = std::collections::HashSet::new();
+                for (strike, label, ms) in examples() {
+                    let mut mix = Mixer::new(rate);
+                    mix.palette = palette;
+                    mix.hit(strike, now);
+                    let wave: Vec<_> = (0..u64::from(rate) * ms / 1000)
+                        .map(|_| mix.sample())
+                        .collect();
+                    let peak = wave.iter().map(|s| s.abs()).fold(0., f32::max);
+                    assert!(
+                        (0.005..0.15).contains(&peak),
+                        "{palette:?} {label}: peak {peak}"
+                    );
+                    assert!(
+                        wave.iter().all(|&p| p == 0. || p.is_normal()),
+                        "{palette:?} {label}: non-normal"
+                    );
+                    let last = wave.iter().rposition(|&p| p != 0.).unwrap();
+                    let window_size = (rate / 100) as usize;
+                    assert!(
+                        last + window_size < wave.len(),
+                        "{palette:?} {label}: duration"
+                    );
+                    assert!(
+                        wave[last].abs() < 0.001,
+                        "{palette:?} {label}: end sample {}",
+                        wave[last]
+                    );
+                    let signature: Vec<_> = wave
+                        .chunks(window_size)
+                        .map(|window| {
+                            (
+                                (window.iter().map(|s| s * s).sum::<f32>() * 20_000.).round()
+                                    as u32,
+                                window
+                                    .windows(2)
+                                    .filter(|s| (s[0] < 0.) != (s[1] < 0.))
+                                    .count(),
+                            )
+                        })
+                        .take(last / window_size + 1)
+                        .collect();
+                    assert!(
+                        signatures.insert(signature),
+                        "{palette:?} {label}: duplicate"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn warm_startup_samples_at_the_device_rate() {
+        let now = Instant::now();
+        let mut mix = Mixer::new(96_000);
+        mix.hit(Strike::Startup, now);
+        let samples: Vec<_> = (0..2048).map(|_| mix.sample()).collect();
+        // A low-rate hold would repeat most samples at this device rate.
+        let changed = samples.windows(2).filter(|w| w[0] != w[1]).count();
+        assert!(changed > 2_000, "{changed} device-rate transitions");
+    }
+
+    #[test]
+    fn runtime_palette_change_routes_new_strikes_without_cutting_tails() {
+        let now = Instant::now();
+        let mut live = Mixer::new(48_000);
+        let mut warm = Mixer::new(48_000);
+        let mut rough = rough_mixer();
+        assert_eq!(live.palette, Palette::Warm);
+        for mix in [&mut live, &mut warm] {
+            mix.hit(Strike::Startup, now);
+        }
+        for _ in 0..480 {
+            assert_eq!(live.sample(), warm.sample());
+        }
+        live.palette = Palette::Rough;
+        for mix in [&mut live, &mut rough] {
+            mix.hit(Strike::Cue(Cue::Back, 0), now);
+        }
+        for _ in 0..480 {
+            assert_eq!(live.sample(), warm.sample() + rough.sample());
+        }
+        live.silence();
+        assert_eq!(live.sample(), 0.);
+        live.palette = Palette::Warm;
+        live.hit(Strike::Cue(Cue::Back, 0), now);
+        let mut fresh = Mixer::new(48_000);
+        fresh.hit(Strike::Cue(Cue::Back, 0), now);
+        for _ in 0..480 {
+            assert_eq!(live.sample(), fresh.sample());
+        }
+    }
+
     #[test]
     fn melody_resolves_and_repeated_keys_vary() {
         let start = Instant::now();
-        let mut mix = Mixer::new(48_000);
+        let mut mix = rough_mixer();
         let mut hit = |key, ms| mix.hit(key, start + Duration::from_millis(ms));
         hit(Strike::Glyph('s'), 500);
         hit(Strike::Glyph('s'), 700);
@@ -1076,24 +1332,26 @@ mod tests {
     #[test]
     fn cancellation_releases_the_tail_and_rejects_queued_diffusion_but_not_restore() {
         let now = Instant::now();
-        let mut mix = Mixer::new(48_000);
-        mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
-        assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
-        mix.diffusion_epoch(1);
-        mix.hit(Strike::Cue(Cue::Grain(16), 0), now);
-        assert_eq!(mix.diffusion.end, 0.);
-        for _ in 0..150 {
-            mix.sample();
+        for palette in [Palette::Rough, Palette::Warm] {
+            let mut mix = Mixer::new(48_000);
+            mix.palette = palette;
+            mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
+            assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
+            mix.diffusion_epoch(1);
+            mix.hit(Strike::Cue(Cue::Grain(16), 0), now);
+            for _ in 0..150 {
+                mix.sample();
+            }
+            assert_eq!(mix.sample(), 0.);
+            mix.hit(Strike::Cue(Cue::Restore, 1), now);
+            assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
         }
-        assert_eq!(mix.sample(), 0.);
-        mix.hit(Strike::Cue(Cue::Restore, 1), now);
-        assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
     }
 
     #[test]
     fn rough_cues_do_not_change_typing_state_and_mute_clears_them() {
         let now = Instant::now();
-        let mut mix = Mixer::new(48_000);
+        let mut mix = rough_mixer();
         mix.hit(Strike::Glyph('a'), now);
         let state = (mix.degree, mix.seed, mix.last);
         mix.hit(Strike::accept("word"), now);
@@ -1113,7 +1371,7 @@ mod tests {
     #[test]
     fn burst_is_quieter_and_shorter_and_mix_returns_to_silence() {
         let start = Instant::now();
-        let mut mix = Mixer::new(48_000);
+        let mut mix = rough_mixer();
         mix.hit(Strike::Enter, start + Duration::from_millis(500));
         mix.hit(Strike::Enter, start + Duration::from_millis(520));
         assert!(mix.voices[1].level < mix.voices[0].level);

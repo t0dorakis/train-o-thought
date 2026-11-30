@@ -55,6 +55,8 @@ pub fn check() {
             "feature-rewrite",
             "your-voice",
             "fine-tune",
+            "sound-warm",
+            "sound-rough",
             "budget-total",
             "show-graph",
             "get-rewrite",
@@ -62,6 +64,8 @@ pub fn check() {
         ] {
             assert!(contains(&opening, key), "{size}: {key}");
         }
+        assert_eq!(opening["sound-warm"]["fill"], "#000000ff");
+        assert_ne!(opening["sound-rough"]["fill"], "#000000ff");
         let [x, y, w, _] = rect(&opening["feature-tab"]);
         let [wx, wy, ..] = rect(&opening["feature-words"]);
         if narrow {
@@ -155,12 +159,19 @@ pub fn check() {
                 press(1.1, "sound-toggle"),
                 press(1.25, "temperature-4"),
                 press(1.45, "tokens-12"),
+                press(1.65, "sound-rough"),
             ],
-            1.8,
+            1.9,
         );
         let prefs = read(home.path().join(".train-o-thought/app.json"));
         assert_eq!(prefs["grammar"], true);
         assert_eq!(prefs["sound"], false);
+        assert_eq!(prefs["sound_palette"], "rough");
+        assert_eq!(n["sound-rough"]["fill"], "#000000ff");
+        let restored = capture("palette-restored", &[wheel(0.6, -3000.)], 0.95);
+        assert_eq!(restored["sound-rough"]["fill"], "#000000ff");
+        assert_ne!(restored["sound-warm"]["fill"], "#000000ff");
+        assert_ne!(restored["sound-toggle"]["fill"], "#000000ff");
         assert_eq!(server.state()["temperature"], 0.8);
         assert_eq!(server.state()["tokens"], 12);
         assert!(contains(&n, "show-graph"));

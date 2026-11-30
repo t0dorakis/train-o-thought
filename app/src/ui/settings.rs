@@ -4,6 +4,7 @@ use crate::{
     context::SettingsPage,
     engine::{Checkpoint, Sample, Settings, Transfer},
     graph,
+    sound::Palette,
 };
 use rune::{Phase, ScrollSpec, text_input};
 use serde_json::json;
@@ -657,6 +658,22 @@ fn tune(s: &State, settings: Option<&Settings>, catalog: &[Checkpoint], width: f
             s.set_sound(on);
             tx.instant();
         });
+    let palettes = [Palette::Warm, Palette::Rough]
+        .into_iter()
+        .fold(segment(), |row, palette| {
+            let label = palette.label();
+            let selected = s.inspector.prefs.sound_palette == palette;
+            row.child(
+                choice(label, selected, false)
+                    .key(format!("sound-{label}"))
+                    .on_press_tx(move |s: &mut State, tx| {
+                        if s.inspector.prefs.sound_palette != palette {
+                            s.set_sound_palette(palette);
+                            tx.instant();
+                        }
+                    }),
+            )
+        });
     let surprise = match catalog.iter().find(|m| m.kind == "words") {
         Some(model) if !model.installed => match s.model_status(download_id(model)) {
             Some(status) => transfer_label(status),
@@ -680,7 +697,7 @@ fn tune(s: &State, settings: Option<&Settings>, catalog: &[Checkpoint], width: f
     ))
     .child(setting_row(
         "Typing sound",
-        "Quiet clicks as you type.",
-        sound,
+        "Mute or restore all editor sounds.",
+        row().gap(12.).items_center().child(sound).child(palettes),
     ))
 }
