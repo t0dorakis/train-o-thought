@@ -9,6 +9,7 @@ mod markdown;
 mod model_ui;
 mod sound;
 mod storage;
+mod ui;
 mod words;
 
 use engine::{Engine, Offer};
@@ -334,7 +335,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_hover_change(|s: &mut State, over, _| s.near_top = over);
     let status = s.bundle.as_ref().and_then(|bundle| bundle.line(left));
     if s.inspector.open {
-        return graph::view(s, w, titlebar);
+        return ui::view(s, w, titlebar);
     }
     let preview = s.diffuse_preview().or_else(|| s.preview());
     let shown = preview.as_ref().unwrap_or(&s.edit);

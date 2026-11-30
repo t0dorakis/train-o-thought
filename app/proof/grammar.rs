@@ -33,7 +33,8 @@ pub fn check() {
     let checked = [cmd(0.1, "g"), mark(0.7)];
     let panel_on = [
         cmd(0.1, "i"),
-        press(0.25, "grammar-1"),
+        settings_end(0.15),
+        press(0.25, "grammar-toggle"),
         press(0.4, "context-dot"),
         mark(1.),
     ];
@@ -49,7 +50,8 @@ pub fn check() {
                 &panel_on,
                 [
                     cmd(1.1, "i"),
-                    press(1.2, "grammar-0"),
+                    settings_end(1.15),
+                    press(1.2, "grammar-toggle"),
                     press(1.3, "context-dot")
                 ]
             ),

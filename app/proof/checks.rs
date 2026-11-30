@@ -8,6 +8,7 @@ use std::fs;
 pub fn all() {
     context();
     crate::installs::check();
+    crate::settings::check();
     completion();
     crate::diffusion::check();
     crate::grammar::check();
@@ -41,6 +42,15 @@ fn drag(t: f64, node: &Value, dx: f64, dy: f64) -> Value {
 }
 pub fn rect(node: &Value) -> [f64; 4] {
     std::array::from_fn(|i| node["rect"][i].as_f64().unwrap())
+}
+
+fn prefer_graph(home: &std::path::Path) {
+    fs::create_dir_all(home.join(".train-o-thought")).unwrap();
+    fs::write(
+        home.join(".train-o-thought/app.json"),
+        r#"{"show_graph":true}"#,
+    )
+    .unwrap();
 }
 
 fn context() {
@@ -80,6 +90,7 @@ fn context() {
     for size in ["1080x720", "390x720"] {
         let name = |phase| format!("context-{size}-{phase}");
         let home = tempfile::tempdir().unwrap();
+        prefer_graph(home.path());
         let port = std::env::var("TOT_CONTEXT_PROOF_PORT").map_or(0, |p| p.parse().unwrap());
         let server = Server::new(home.path(), Mode::Context, port);
         let live = Run {
@@ -269,6 +280,7 @@ fn context() {
     }
     for size in ["1080x720", "390x720"] {
         let home = tempfile::tempdir().unwrap();
+        prefer_graph(home.path());
         let server = Server::new(home.path(), Mode::Models, 0);
         let view = |phase, events: &[Value], end| {
             let name = format!("models-{size}-{phase}");
@@ -406,15 +418,15 @@ fn completion() {
     assert!((0. ..=240.).contains(&rect(&n["caret"])[1]) && !contains(&n, "debug"));
     for (mode, switch) in [
         ("default", vec![]),
-        ("off", vec![press(0.2, "sound-0")]),
+        ("off", vec![press(0.2, "sound-toggle")]),
         (
             "no-device",
-            vec![press(0.2, "sound-0"), press(0.3, "sound-1")],
+            vec![press(0.2, "sound-toggle"), press(0.3, "sound-toggle")],
         ),
     ] {
         let no_device = mode == "no-device";
         let events = add(
-            &[cmd(0.1, "i")],
+            &[cmd(0.1, "i"), settings_end(0.15)],
             switch.into_iter().chain([
                 press(0.35, "context-dot"),
                 typed(0.52, "A trainx"),
@@ -450,12 +462,14 @@ fn completion() {
             typed(0.4, "A"),
             key(0.82, "Tab"),
             cmd(1., "i"),
-            press(1.1, "sound-0"),
+            settings_end(1.05),
+            press(1.1, "sound-toggle"),
             press(1.2, "context-dot"),
             typed(1.3, "."),
             key(1.72, "Tab"),
             cmd(1.85, "i"),
-            press(2., "sound-1"),
+            settings_end(1.9),
+            press(2., "sound-toggle"),
             press(2.1, "context-dot"),
             typed(2.6, "."),
             key(3.03, "Tab"),

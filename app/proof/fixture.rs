@@ -101,12 +101,11 @@ impl Server {
             ] {
                 let installed = installed && !installs;
                 let download_id = if installs && id == WORDS { BASE } else { id };
-                let size = if !installs {
-                    1000
-                } else if id == DREAM {
-                    DREAM_SIZE
-                } else {
-                    BASE_SIZE
+                let size = match id {
+                    DREAM => DREAM_SIZE,
+                    OTHER => 5_335_289_308,
+                    LFM => 1_674_468_360,
+                    _ => BASE_SIZE,
                 };
                 data.catalog.push(json!({"id":id,"kind":kind,"size":size,"license":"Apache-2.0","installed":installed,"removable":installed,"trial":trial,"downloading":null,"download_id":download_id,"recommended": installs && id == BASE}));
             }

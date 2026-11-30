@@ -33,15 +33,18 @@ fn run(
 
 pub fn check() {
     let (cap, requests) = run("first-launch", |_| {}, &[cmd(0.3, "i")], 0.8);
-    assert!(contains(&cap.nodes, "model-progress-0") && contains(&cap.nodes, "model-cancel-0"));
+    assert!(
+        contains(&cap.nodes, &format!("progress-{BASE}"))
+            && contains(&cap.nodes, &format!("cancel-{BASE}"))
+    );
     assert!(requests.contains(&("/models/download".into(), json!({"id":BASE}))));
     let (cap, requests) = run(
         "first-launch-cancel",
         |_| {},
-        &[cmd(0.3, "i"), press(0.8, "model-cancel-0")],
+        &[cmd(0.3, "i"), press(0.8, &format!("cancel-{BASE}"))],
         1.25,
     );
-    assert!(!contains(&cap.nodes, "model-progress-0"));
+    assert!(!contains(&cap.nodes, &format!("progress-{BASE}")));
     assert!(requests.contains(&("/models/cancel".into(), json!({"id":BASE}))));
     assert_eq!(
         requests
@@ -99,10 +102,16 @@ pub fn check() {
     let (cap, requests) = run(
         "dream-queue-cancel",
         |_| {},
-        &add(&rewrite, [cmd(1.65, "i"), press(1.95, "model-cancel-4")]),
+        &add(
+            &rewrite,
+            [cmd(1.65, "i"), press(1.95, &format!("cancel-{DREAM}"))],
+        ),
         2.2,
     );
-    assert!(!contains(&cap.nodes, "model-cancel-4") && contains(&cap.nodes, "model-cancel-0"));
+    assert!(
+        !contains(&cap.nodes, &format!("cancel-{DREAM}"))
+            && contains(&cap.nodes, &format!("cancel-{BASE}"))
+    );
     assert!(requests.contains(&("/models/cancel".into(), json!({"id":DREAM}))));
     let (cap, _) = run("dream-progress", |_| {}, &rewrite, 3.2);
     assert!(

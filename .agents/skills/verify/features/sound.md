@@ -5,7 +5,7 @@ Typing plays quiet pitched clicks, Tab plays a three-tick clack, and the first f
 ## Sub-features
 
 - `render`: `--render-sound` writes a WAV of a typing script.
-- `switch`: `sound-0` and `sound-1` in the white view.
+- `switch`: `sound-toggle` in the white sheet (or `sound-0` and `sound-1` in advanced graph mode).
 - `no-device`: typing and Tab work without an output device.
 
 ## How to get to it (user POV)
@@ -18,7 +18,7 @@ Preconditions: release app built. Headless runs play no sound, so judge sound on
 
 - **Listen file:** `printf 'A train of\tthought.\n' > app/proof/work/typing.txt && app/target/release/train-o-thought --render-sound app/proof/work/typing.txt app/proof/work/sound.wav`
   Proof: `app/proof/work/sound.wav` exists; hand its path to the owner (`afplay` plays it).
-- **Switch off:** `.agents/skills/verify/scripts/look sound-off 'A' '[{"t":0.1,"type":"key","name":"i","cmd":true},{"t":0.2,"type":"click","key":"sound-0"},{"t":0.35,"type":"click","key":"context-dot"},{"t":0.5,"type":"type","text":" train","every":0.02}]' 0.9 --fake-suggest ''`
+- **Switch off:** `.agents/skills/verify/scripts/look sound-off 'A' '[{"t":0.1,"type":"key","name":"i","cmd":true},{"t":0.15,"type":"wheel","x":180,"y":540,"dy":-3000},{"t":0.2,"type":"click","key":"sound-toggle"},{"t":0.35,"type":"click","key":"context-dot"},{"t":0.5,"type":"type","text":" train","every":0.02}]' 0.9 --fake-suggest ''`
   Proof: `draft after: 'A train'`; `scripts/check app --replay` asserts the saved setting.
 
 ## Gotchas

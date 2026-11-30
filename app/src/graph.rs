@@ -1,24 +1,15 @@
-use crate::{State, engine, ink};
-use rune::{
-    Color, Cursor, El, Phase, ScrollSpec, Shape, TextStyle, Tx, canvas, col, el, row, text,
-    text_input,
-};
+use crate::{State, engine, ink, ui};
+use rune::{Color, Cursor, El, Phase, Shape, Tx, canvas, col, el, row, text_input};
 use serde_json::json;
+use ui::{FONT, label};
 
-const FONT: TextStyle = TextStyle::new(12., 400.).mono().lh(20.);
 const INSET: f32 = 12.;
 const TEXT_H: f32 = 72.;
 const TEXT_GAP: f32 = 8.;
 const ADD_H: f32 = 36.;
 const TRIAL_H: f32 = 124.;
 
-fn label(value: impl Into<String>, quiet: bool) -> El {
-    text(value.into())
-        .font(FONT)
-        .color(if quiet { ink("#606060") } else { Color::BLACK })
-}
-
-fn count(tokens: Option<usize>) -> String {
+pub fn count(tokens: Option<usize>) -> String {
     tokens.map_or_else(|| "—".into(), grouped)
 }
 
@@ -35,55 +26,10 @@ fn grouped(n: usize) -> String {
 }
 
 fn button(value: impl Into<String>, quiet: bool) -> El {
-    label(value, quiet).role("button").cursor(Cursor::Pointer)
+    ui::themed_button(value, quiet, ui::Button::Inline)
 }
 
-pub fn view(s: &State, w: f32, titlebar: El) -> El {
-    let margin = if w >= 760. { 48. } else { 20. };
-    let width = (w - 2. * margin).max(1.);
-    let mut page = col().pl(margin).pt(64.).pb(36.).child(budget(s, width));
-    // Failures sit above the graph, where a long text column cannot push them off screen.
-    if let Some(error) = &s.inspector.error {
-        page = page.child(
-            label(error, true)
-                .key("context-status")
-                .mt(20.)
-                .w(width)
-                .wrap(),
-        );
-    } else if s.inspector.settings.is_none() {
-        page = page.child(label("…", true).key("context-status").mt(20.));
-    }
-    if let Some(settings) = &s.inspector.settings {
-        page = page.child(graph(s, settings, width));
-    }
-    page = page.child(switches(s).mt(20.));
-    let scroll = s.inspector.graph_scroll.clone();
-    let mut viewport = col()
-        .key("context-view")
-        .w_full()
-        .h_full()
-        .scroll(ScrollSpec::default())
-        .on_scroll_offset(move |pos| scroll.set(pos.offset[1]))
-        .child(page);
-    if s.inspector.restore_graph_scroll {
-        let offset = s.inspector.graph_scroll.get();
-        viewport = viewport.on_layout_tx(move |s: &mut State, _, tx| {
-            s.inspector.restore_graph_scroll = false;
-            tx.scroll_to_instant("context-view", 0., offset);
-        });
-    }
-    col()
-        .key("ground")
-        .w_full()
-        .h_full()
-        .fill(Color::WHITE)
-        .child(viewport)
-        .child(titlebar)
-        .child(s.context_dot(w))
-}
-
-fn budget(s: &State, width: f32) -> El {
+pub fn budget(s: &State, width: f32) -> El {
     let (mut total, mut voice, mut draft, mut window) = (None, None, None, None);
     if let Some(snapshot) = &s.inspector.snapshot {
         total = snapshot.tokens;
@@ -104,7 +50,7 @@ fn budget(s: &State, width: f32) -> El {
         }
     }
     // The bar fills by total / context window; the draft's share is grey inside the fill.
-    let mut bar = row().w(width).h(3.).fill(ink("#E6E6E6"));
+    let mut bar = row().w(width).h(3.).fill(ui::rule());
     if let (Some(total), Some(window)) = (total, window)
         && total > 0
         && window > 0
@@ -269,7 +215,7 @@ fn wire(mut shape: Shape, from: [f32; 2], to: [f32; 2], weight: f32, off: bool) 
     shape
 }
 
-fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
+pub fn graph(s: &State, settings: &engine::Settings, width: f32) -> El {
     let compact = width < 670.;
     let text_w = if compact {
         (width - 16.).max(1.)
@@ -414,7 +360,7 @@ fn trial_card(s: &State, node: Node) -> El {
         .label_static("Trial line")
         .single_line()
         .w_full()
-        .color(ink("#606060"))
+        .color(ui::quiet())
         .caret(Color::BLACK, ink("#D6D6D6"))
         .placeholder(crate::context::TRIAL_SEED, ink("#B0B0B0"))
         .no_focus_ring()
@@ -427,14 +373,15 @@ fn trial_card(s: &State, node: Node) -> El {
         Some(text) if text.trim().is_empty() => label("(nothing)", true),
         Some(text) => label(text.trim_start(), false),
     };
-    node.card("trial", "trial", false).child(seed).child(
+    node.card("trial", "trial", false).child(ui::trial_line(
+        seed,
         continuation
             .key("trial-text")
             .mt(4.)
             .w_full()
             .wrap()
             .max_lines(3),
-    )
+    ))
 }
 
 fn sample_card(
@@ -503,32 +450,7 @@ fn sample_card(
                         ),
                 ),
         )
-        .child(
-            el().key(format!("text-share-{i}"))
-                .label(format!("Share {:.0}%", share * 100.))
-                .role("slider")
-                .size(track, 16.)
-                .cursor(Cursor::ResizeEw)
-                .child(el().absolute(0., 7.).size(track, 2.).fill(ink("#E0E0E0")))
-                .child(
-                    el().absolute(0., 7.)
-                        .size(track * share, 2.)
-                        .fill(ink(if on { "#222222" } else { "#999999" })),
-                )
-                .on_drag(move |s: &mut State, d, tx| {
-                    s.inspector.confirm_delete = None;
-                    let value = ((d.x / track).clamp(0.05, 1.) * 100.).round() / 100.;
-                    if d.phase == Phase::Up {
-                        s.inspector.share_drag = None;
-                        if !d.cancelled() {
-                            s.update_setting(json!({"texts":[{"path": path, "share": value}]}), tx);
-                        }
-                    } else {
-                        s.inspector.share_drag = Some((path.clone(), value));
-                    }
-                    tx.instant();
-                }),
-        )
+        .child(ui::settings::sample_share(&path, i, track, share, on))
 }
 
 fn model_card(s: &State, node: Node, settings: &engine::Settings) -> El {
@@ -572,29 +494,18 @@ fn model_card(s: &State, node: Node, settings: &engine::Settings) -> El {
                 .h(40.),
         );
     }
-    let mut temperature = row().gap(8.).child(label("temperature", true));
-    for (i, name) in ["0", ".2", ".4", ".6", ".8", "1", "1.2"]
-        .into_iter()
-        .enumerate()
-    {
-        let value = i as f64 / 5.;
-        temperature = temperature.child(
-            choice(name, (f64::from(settings.temperature) - value).abs() < 0.01)
-                .key(format!("temperature-{i}"))
-                .on_press_tx(move |s: &mut State, tx| {
-                    s.update_setting(json!({"temperature":value}), tx)
-                }),
-        );
-    }
-    let mut tokens = row().gap(12.).child(label("tokens", true));
-    for n in [4, 8, 12, 24] {
-        tokens = tokens.child(
-            choice(n.to_string(), settings.tokens == n)
-                .key(format!("tokens-{n}"))
-                .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"tokens":n}), tx)),
-        );
-    }
-    card.child(temperature).child(tokens)
+    card.child(
+        row()
+            .gap(8.)
+            .child(label("temperature", true))
+            .child(ui::settings::creativity(settings, true)),
+    )
+    .child(
+        row()
+            .gap(12.)
+            .child(label("tokens", true))
+            .child(ui::settings::length(settings, true)),
+    )
 }
 
 fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, width: f32) -> El {
@@ -720,16 +631,7 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
     line
 }
 
-fn choice(value: impl Into<String>, selected: bool) -> El {
-    let choice = button(value, !selected);
-    if selected {
-        choice.border_sides([0., 0., 1., 0.], Color::BLACK)
-    } else {
-        choice
-    }
-}
-
-fn switches(s: &State) -> El {
+pub fn switches(s: &State) -> El {
     let mut switches = col().key("context-switches").gap(4.);
     for (name, enabled, set) in [
         (
@@ -752,7 +654,7 @@ fn switches(s: &State) -> El {
         for (i, name_value) in ["off", "on"].into_iter().enumerate() {
             let on = i == 1;
             line = line.child(
-                choice(name_value, enabled == on)
+                ui::choice(name_value, enabled == on, true)
                     .key(format!("{name}-{i}"))
                     .on_press_tx(move |s: &mut State, tx| {
                         s.inspector.confirm_delete = None;

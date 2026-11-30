@@ -25,6 +25,9 @@ pub fn typed(t: f64, text: &str) -> Value {
 pub fn press(t: f64, key: &str) -> Value {
     json!({"t":t,"type":"click","key":key})
 }
+pub fn settings_end(t: f64) -> Value {
+    json!({"t":t,"type":"wheel","x":180,"y":540,"dy":-3000})
+}
 pub fn mark(t: f64) -> Value {
     json!({"t":t,"type":"mark","name":"grammar-ready:"})
 }

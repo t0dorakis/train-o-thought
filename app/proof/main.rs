@@ -5,6 +5,7 @@ mod grammar;
 mod installs;
 mod journey;
 mod replay;
+mod settings;
 
 use fixture::{Mode, Server};
 use replay::*;
@@ -16,15 +17,16 @@ fn main() {
         Some("check") => checks::all(),
         Some("snap") => snap(),
         Some("installs") => installs::check(),
+        Some("settings") => settings::check(),
         Some("look") => look(args.collect()),
         Some("journey") => journey::run(args.collect()),
-        _ => panic!("usage: tot-proof check|snap|look|journey"),
+        _ => panic!("usage: tot-proof check|settings|installs|snap|look|journey"),
     }
 }
 
 fn snap() {
     let home = tempfile::tempdir().unwrap();
-    let server = Server::new(home.path(), Mode::Context, 0);
+    let server = Server::new(home.path(), Mode::Models, 0);
     let out = work().join("snap");
     std::fs::create_dir_all(&out).unwrap();
     for width in [1080, 390] {
@@ -32,7 +34,7 @@ fn snap() {
         let sentence = "We were walking at the river.";
         for (view, draft, events, end, expected) in [
             ("writing", sentence, vec![], 0.25, "editor"),
-            ("white", sentence, vec![cmd(0.2, "i")], 0.8, "budget-total"),
+            ("white", sentence, vec![cmd(0.2, "i")], 0.8, "feature-tab"),
             (
                 "words",
                 sentence,

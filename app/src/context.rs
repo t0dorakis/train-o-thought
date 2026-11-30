@@ -40,6 +40,7 @@ pub struct Preferences {
     pub sound: bool,
     pub surprise: bool,
     pub checked_recommended: bool,
+    pub show_graph: bool,
     pub positions: BTreeMap<String, [f32; 2]>,
     pub trial: String,
 }
@@ -51,6 +52,7 @@ impl Default for Preferences {
             sound: true,
             surprise: false,
             checked_recommended: false,
+            show_graph: false,
             positions: BTreeMap::new(),
             trial: TRIAL_SEED.into(),
         }
