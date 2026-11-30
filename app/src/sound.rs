@@ -1,4 +1,4 @@
-//! Quiet, synthesized typing and completion sounds. Core Audio owns the mix.
+//! Quiet, synthesized typing and interaction sounds. Core Audio owns the mix.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::{Producer, RingBuffer};
 use rune::{Key, KeyEvent};
@@ -7,11 +7,59 @@ use std::{
     path::Path,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         mpsc,
     },
     time::{Duration, Instant},
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cue {
+    RewriteMark,
+    Dissolve,
+    Grain(usize), // Remaining masked tokens across the visible alternatives.
+    Land,
+    RewriteUp,
+    RewriteDown,
+    RewriteKeep,
+    Restore,
+    Word,
+    WordPick,
+    WordKeep,
+    Download,
+    Use,
+    Remove,
+    Confirm,
+    Keep,
+    Cancel,
+    ToggleOn,
+    ToggleOff,
+    Creativity,
+    Length,
+    TextOn,
+    TextOff,
+    Share,
+    OpenPrompt,
+    OpenText,
+    NewText,
+    SettingsIn,
+    SettingsOut,
+    Back,
+    DownloadDone,
+    Error,
+}
+
+impl Cue {
+    pub(crate) fn toggle(on: bool) -> Self {
+        if on { Self::ToggleOn } else { Self::ToggleOff }
+    }
+    pub(crate) fn text(on: bool) -> Self {
+        if on { Self::TextOn } else { Self::TextOff }
+    }
+    fn follows_diffusion(self) -> bool {
+        matches!(self, Self::Dissolve | Self::Grain(_) | Self::Land)
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Strike {
@@ -21,6 +69,7 @@ enum Strike {
     Backspace,
     Accept(usize), // Number of characters, capped before queuing.
     Startup,
+    Cue(Cue, usize), // Diffusion epoch at enqueue time.
 }
 impl Strike {
     fn glyph(c: char) -> Option<Self> {
@@ -51,11 +100,13 @@ impl Strike {
 struct Hit {
     strike: Strike,
     at: Instant,
+    mute_epoch: usize,
 }
 
 pub(crate) struct Sound {
     enabled: bool,
     started: bool,
+    trace: bool,
     output: Option<Output>,
 }
 impl Sound {
@@ -70,6 +121,7 @@ impl Sound {
         Self {
             enabled: true,
             started: false,
+            trace: rune::is_headless() && proof.as_deref() == Some("trace"),
             output,
         }
     }
@@ -77,12 +129,16 @@ impl Sound {
         self.enabled
     }
     pub(crate) fn enable(&mut self, enabled: bool) {
+        if self.enabled == enabled {
+            return;
+        }
         self.enabled = enabled;
         if let Some(output) = &self.output {
             if !enabled {
                 output.controls.startup.store(false, Relaxed);
             }
-            output.controls.enabled.store(enabled, Relaxed);
+            // Low bit is mute; upper bits change even if both flips occur in one buffer.
+            output.controls.mute_epoch.fetch_add(1, Relaxed);
         }
     }
     pub(crate) fn startup(&mut self) {
@@ -107,12 +163,32 @@ impl Sound {
             self.strike(Strike::accept(text), at);
         }
     }
+    pub(crate) fn play(&mut self, cue: Cue) {
+        if self.trace && self.enabled {
+            eprintln!("tot-cue {cue:?}");
+        }
+        let epoch = self
+            .output
+            .as_ref()
+            .map_or(0, |o| o.controls.diffusion.load(Relaxed));
+        self.strike(Strike::Cue(cue, epoch), Instant::now());
+    }
+    pub(crate) fn cancel_diffusion(&self) {
+        if let Some(o) = &self.output {
+            o.controls.diffusion.fetch_add(1, Relaxed);
+        }
+    }
     fn strike(&mut self, strike: Strike, at: Instant) {
         if self.enabled
             && let Some(output) = &mut self.output
         {
             // Whole strike or nothing. Never make the writer wait for an audio buffer.
-            let _ = output.keys.push(Hit { strike, at });
+            let mute_epoch = output.controls.mute_epoch.load(Relaxed);
+            let _ = output.keys.push(Hit {
+                strike,
+                at,
+                mute_epoch,
+            });
         }
     }
 }
@@ -124,8 +200,9 @@ enum Probe {
     Latency,
 }
 struct Controls {
-    enabled: AtomicBool,
+    mute_epoch: AtomicUsize,
     startup: AtomicBool,
+    diffusion: AtomicUsize,
 }
 enum Reading {
     Startup,
@@ -139,8 +216,9 @@ struct Output {
 impl Output {
     fn start(probe: Probe) -> Option<Self> {
         let controls = Arc::new(Controls {
-            enabled: AtomicBool::new(true),
+            mute_epoch: AtomicUsize::new(0),
             startup: AtomicBool::new(false),
+            diffusion: AtomicUsize::new(0),
         });
         let (keys, mut input) = RingBuffer::<Hit>::new(QUEUE_SIZE);
         let (stop, stopped) = mpsc::channel();
@@ -170,21 +248,29 @@ impl Output {
                 let channels = usize::from(config.channels);
                 let rate = config.sample_rate;
                 let mut mixer = Mixer::new(rate);
+                let mut last_mute = 0;
                 let Ok(stream) = device.build_output_stream(
                     config,
                     move |data: &mut [f32], _| {
-                        let on = playing.enabled.load(Relaxed);
+                        let count = input.slots();
+                        let mute_epoch = playing.mute_epoch.load(Relaxed);
+                        let on = mute_epoch & 1 == 0;
+                        if last_mute != mute_epoch {
+                            mixer.silence();
+                            last_mute = mute_epoch;
+                        }
                         if playing.startup.load(Relaxed) && playing.startup.swap(false, Relaxed) && on {
                             mixer.hit(Strike::Startup, Instant::now());
                             if let Some(report) = &mut report {
                                 let _ = report.push(Reading::Startup);
                             }
                         }
-                        let count = input.slots();
+                        mixer.diffusion_epoch(playing.diffusion.load(Relaxed));
                         let mut hits = [const { None }; QUEUE_SIZE];
                         for consumed in &mut hits[..count] {
                             if let Ok(hit) = input.pop()
                                 && on
+                                && hit.mute_epoch == mute_epoch
                                 && hit.at.elapsed() < Duration::from_millis(50)
                             {
                                 mixer.hit(hit.strike, hit.at);
@@ -196,7 +282,6 @@ impl Output {
                                 frame.fill(mixer.sample());
                             }
                         } else {
-                            mixer.silence();
                             data.fill(0.);
                         }
                         if let Some(report) = &mut report {
@@ -225,10 +310,10 @@ impl Output {
                                 eprintln!("tot-sound startup");
                                 continue;
                             };
-                            let source = if matches!(strike, Strike::Accept(_)) {
-                                "tab"
-                            } else {
-                                "key"
+                            let source = match strike {
+                                Strike::Accept(_) => "tab",
+                                Strike::Cue(..) => "cue",
+                                _ => "key",
                             };
                             eprintln!(
                                 "tot-sound {source}-to-buffer {:.3} ms ({frames} frames at {rate} Hz)",
@@ -273,6 +358,9 @@ struct Mixer {
     voices: [Voice; 8],
     tab: RoughCue,
     startup: RoughCue,
+    interaction: RoughCue,
+    diffusion: RoughCue,
+    epoch: usize,
     attack: f32,
     click_decay: f32,
 }
@@ -287,6 +375,9 @@ impl Mixer {
             voices: Default::default(),
             tab: RoughCue::default(),
             startup: RoughCue::default(),
+            interaction: RoughCue::default(),
+            diffusion: RoughCue::default(),
+            epoch: 0,
             attack: 1. / (rate * 0.0007),
             click_decay: (-1. / (rate * 0.0015)).exp(),
         }
@@ -308,6 +399,16 @@ impl Mixer {
                 self.startup = RoughCue::startup(self.rate);
                 return;
             }
+            Strike::Cue(cue, epoch) => {
+                if cue.follows_diffusion() {
+                    if epoch == self.epoch {
+                        self.diffusion = RoughCue::interaction(cue, self.rate);
+                    }
+                } else {
+                    self.interaction = RoughCue::interaction(cue, self.rate);
+                }
+                return;
+            }
             _ => {}
         }
         let speed = self.last.replace(now).map_or(1., |last| {
@@ -327,7 +428,7 @@ impl Mixer {
             Strike::Space => (if self.degree >= 5 { 5 } else { 0 }, 0.78, 0.042, 0.3),
             Strike::Enter => (0, 1.08, 0.056, 0.38),
             Strike::Backspace => (self.degree.saturating_sub(1), 0.48, 0.032, 0.24),
-            Strike::Accept(_) | Strike::Startup => unreachable!(),
+            Strike::Accept(_) | Strike::Startup | Strike::Cue(..) => unreachable!(),
         };
         self.degree = degree;
         let hz = 293.66 * 2.0_f32.powf((SCALE[degree] as f32 + 0.11 * self.jitter()) / 12.);
@@ -356,6 +457,14 @@ impl Mixer {
         self.voices.fill(Voice::default());
         self.tab = RoughCue::default();
         self.startup = RoughCue::default();
+        self.interaction = RoughCue::default();
+        self.diffusion = RoughCue::default();
+    }
+    fn diffusion_epoch(&mut self, epoch: usize) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.diffusion.release();
+        }
     }
     fn sample(&mut self) -> f32 {
         let mut mix = 0.;
@@ -369,7 +478,11 @@ impl Mixer {
             v.click *= self.click_decay;
             v.level = if v.left == 0 { 0. } else { v.level * v.decay };
         }
-        (mix + self.tab.sample() + self.startup.sample()).clamp(-1., 1.)
+        (mix + self.tab.sample()
+            + self.startup.sample()
+            + self.interaction.sample()
+            + self.diffusion.sample())
+        .clamp(-1., 1.)
     }
 }
 
@@ -419,11 +532,51 @@ impl Family {
 }
 
 #[derive(Clone, Copy, Default)]
+enum Source {
+    #[default]
+    Relay,
+    PhaseSweep {
+        from: f32,
+        to: f32,
+    },
+    Metal,
+    Snarl,
+    Chip,
+}
+
+// FM-1 scene inspiration: Felucca-Engines PHASE, NOISE and LOFI; see the MIT
+// notice in app/Felucca-Engines-LICENSE. The waveforms and cue recipes are local.
+fn bent_cosine(phase: f32, bend: f32) -> f32 {
+    let phase = phase.fract();
+    let corner = 0.5 - 0.44 * bend;
+    let shifted = if phase < corner {
+        phase / corner
+    } else {
+        1. + (phase - corner) / (1. - corner)
+    };
+    -(std::f32::consts::PI * shifted).cos()
+}
+
+// One 15-clock period of a four-bit Fibonacci register (x^4 + x + 1).
+const METAL: [f32; 15] = {
+    let mut reg = 1u8;
+    let mut table = [0.; 15];
+    let mut i = 0;
+    while i < table.len() {
+        table[i] = if reg & 1 == 1 { 0.65 } else { -0.65 };
+        reg = (reg >> 1) | (((reg ^ (reg >> 1)) & 1) << 3);
+        i += 1;
+    }
+    table
+};
+
+#[derive(Clone, Copy, Default)]
 struct Pulse {
     hz: f32,
     delay: f32,
     end: f32,
     gain: f32,
+    source: Source,
 }
 impl Pulse {
     fn new(hz: f32, delay: f32, length: f32, gain: f32) -> Self {
@@ -432,6 +585,7 @@ impl Pulse {
             delay,
             end: delay + length,
             gain,
+            source: Source::Relay,
         }
     }
     fn sample(self, t: f32, texture: &Texture, noise: f32) -> (f32, f32) {
@@ -440,12 +594,38 @@ impl Pulse {
         }
         let age = t - self.delay;
         // Hard attack, short noise burst, and a quiet detuned pulse pair with a falling pitch.
-        let envelope =
-            ((age + 0.00025) * 1250.).min(1.) * ((self.end - t) / (self.end - self.delay)).powi(3);
+        let tail = (self.end - t) / (self.end - self.delay);
+        let mut decay = tail.powi(3);
         let phase = age * self.hz * (1. + 0.20 / (1. + 45. * age));
         let pulse = |p: f32| f32::from(p.fract() < texture.duty) - texture.duty;
-        let body = pulse(phase) + 0.55 * pulse(0.3 + phase * (1. + texture.detune));
-        let click = (1. - age / 0.019).max(0.).powi(2);
+        let metal = || METAL[(phase.fract() * METAL.len() as f32) as usize];
+        let (body, grit) = match self.source {
+            Source::Relay => (
+                pulse(phase) + 0.55 * pulse(0.3 + phase * (1. + texture.detune)),
+                1.,
+            ),
+            Source::PhaseSweep { from, to } => {
+                let bend = to + (from - to) * tail * tail;
+                decay = tail * tail; // Leave the sweep audible through the grain's tail.
+                let main = bent_cosine(phase, bend);
+                let pair = bent_cosine(phase * (1. + texture.detune) + 0.16, bend * 0.8);
+                (0.70 * main + 0.22 * pair, bend * 0.7)
+            }
+            Source::Metal => (0.7 * metal() + 0.35 * pulse(phase), 0.60),
+            Source::Snarl => {
+                let fold = ((TAU * phase).sin() * (1.8 + 4.2 * tail)).sin();
+                (0.76 * fold + 0.38 * metal(), 0.55)
+            }
+            Source::Chip => {
+                // Volume sampled at 240 Hz and quantized to sixteen steps.
+                let clock = (age * 240.).floor() / 240.;
+                let remaining = 1. - clock / (self.end - self.delay);
+                decay = (15. * remaining.powi(2)).round() / 15.;
+                (0.92 * pulse(phase), 0.30)
+            }
+        };
+        let envelope = ((age + 0.00025) * 1250.).min(1.) * decay;
+        let click = grit * (1. - age / 0.019).max(0.).powi(2);
         let gain = self.gain * envelope;
         (gain * (body + texture.noise * click * noise), gain)
     }
@@ -463,6 +643,8 @@ struct RoughCue {
     seed: u32,
     low_noise: f32,
     predictor: f32,
+    release: f32,
+    release_step: f32,
 }
 impl RoughCue {
     fn new(family: Family, pulses: [Pulse; 3], rate: f32) -> Self {
@@ -472,6 +654,7 @@ impl RoughCue {
             pulses,
             phase: 1., // First sample in the next device buffer, without a resampling delay.
             step: family.texture().rate / rate,
+            release_step: 1. / (0.003 * rate),
             seed: 0xa4b5_c639,
             ..Self::default()
         }
@@ -519,9 +702,106 @@ impl RoughCue {
         };
         Self::new(STARTUP_FAMILY, pulses, rate)
     }
+    fn interaction(cue: Cue, rate: f32) -> Self {
+        use Cue::*;
+        use Family::{Motor, Ratchet, Relay};
+        // Recipes in Hz and milliseconds: single catches, paired latches, and
+        // staggered knocks. Keep the pitch low and the transients dry, not bell-like.
+        let (family, recipe) = match cue {
+            RewriteMark => (Ratchet, [(418, 0, 29), (242, 12, 34), (0, 0, 0)]),
+            Dissolve => (Ratchet, [(132, 0, 78), (173, 17, 63), (0, 0, 0)]),
+            Grain(masked) => {
+                let n = masked.clamp(1, 255) as u16;
+                let hz = 336 - (210 * n) / (n + 12);
+                // Fewer mask cells: thinner, brighter grains, then a single tick.
+                let n = n.min(24);
+                let gap = 21 - n / 2;
+                (
+                    Ratchet,
+                    [
+                        (hz, 0, 21 + n / 2),
+                        if n > 2 { (hz + 38, gap, 18) } else { (0, 0, 0) },
+                        if n > 8 {
+                            (hz - 24, 2 * gap, 20)
+                        } else {
+                            (0, 0, 0)
+                        },
+                    ],
+                )
+            }
+            Land => (Motor, [(207, 0, 67), (0, 0, 0), (0, 0, 0)]),
+            RewriteUp => (Relay, [(238, 0, 22), (367, 11, 24), (0, 0, 0)]),
+            RewriteDown => (Relay, [(367, 0, 22), (238, 11, 24), (0, 0, 0)]),
+            RewriteKeep => (Ratchet, [(291, 0, 25), (146, 21, 66), (0, 0, 0)]),
+            Restore => (Motor, [(156, 0, 52), (111, 28, 48), (0, 0, 0)]),
+            Word => (Relay, [(475, 0, 26), (0, 0, 0), (0, 0, 0)]),
+            WordPick => (Ratchet, [(505, 0, 24), (0, 0, 0), (0, 0, 0)]),
+            WordKeep => (Relay, [(353, 0, 29), (222, 17, 42), (0, 0, 0)]),
+            Download => (Motor, [(106, 0, 54), (163, 27, 45), (228, 59, 62)]),
+            Use => (Relay, [(204, 0, 39), (289, 27, 65), (0, 0, 0)]),
+            Remove => (Ratchet, [(170, 0, 60), (114, 13, 42), (0, 0, 0)]),
+            Confirm => (Ratchet, [(272, 0, 24), (182, 32, 54), (122, 43, 71)]),
+            Keep => (Motor, [(258, 0, 32), (192, 30, 49), (0, 0, 0)]),
+            Cancel => (Ratchet, [(231, 0, 25), (115, 21, 47), (0, 0, 0)]),
+            ToggleOn => (Ratchet, [(262, 0, 20), (393, 20, 31), (0, 0, 0)]),
+            ToggleOff => (Ratchet, [(330, 0, 20), (196, 20, 31), (0, 0, 0)]),
+            Creativity => (Ratchet, [(363, 0, 26), (469, 8, 32), (0, 0, 0)]),
+            Length => (Motor, [(183, 0, 32), (273, 12, 48), (0, 0, 0)]),
+            TextOn => (Motor, [(133, 0, 36), (298, 16, 42), (0, 0, 0)]),
+            TextOff => (Motor, [(284, 0, 22), (139, 16, 41), (0, 0, 0)]),
+            Share => (Ratchet, [(165, 0, 21), (215, 9, 22), (257, 20, 23)]),
+            OpenPrompt => (Motor, [(116, 0, 47), (213, 26, 63), (0, 0, 0)]),
+            OpenText => (Relay, [(185, 0, 47), (252, 18, 56), (0, 0, 0)]),
+            NewText => (Relay, [(246, 0, 27), (308, 18, 27), (399, 33, 44)]),
+            SettingsIn => (Motor, [(115, 0, 42), (184, 23, 61), (284, 53, 50)]),
+            SettingsOut => (Motor, [(284, 0, 37), (184, 21, 48), (115, 45, 58)]),
+            Back => (Relay, [(320, 0, 31), (158, 24, 58), (0, 0, 0)]),
+            DownloadDone => (Motor, [(196, 0, 25), (247, 25, 25), (294, 50, 65)]),
+            Error => (Ratchet, [(93, 0, 54), (101, 41, 72), (0, 0, 0)]),
+        };
+        let source = match cue {
+            Dissolve => Source::PhaseSweep { from: 0.25, to: 1. },
+            Grain(masked) => Source::PhaseSweep {
+                from: 0.22 + 0.78 * masked.min(24) as f32 / 24.,
+                to: 0.,
+            },
+            Land => Source::PhaseSweep { from: 0.05, to: 0. },
+            Back => Source::Metal,
+            Error => Source::Snarl,
+            ToggleOn | ToggleOff | DownloadDone => Source::Chip,
+            _ => Source::Relay,
+        };
+        let mut i = 0;
+        let pulses = recipe.map(|(hz, at, ms)| {
+            let gain = [0.54, 0.43, 0.36][i];
+            i += 1;
+            if ms == 0 {
+                Pulse::default()
+            } else {
+                Pulse {
+                    source,
+                    ..Pulse::new(
+                        f32::from(hz),
+                        f32::from(at) / 1000.,
+                        f32::from(ms) / 1000.,
+                        gain,
+                    )
+                }
+            }
+        });
+        Self::new(family, pulses, rate)
+    }
+    fn release(&mut self) {
+        if self.end > 0. {
+            self.end = 0.;
+            self.release = 1.;
+        }
+    }
     fn sample(&mut self) -> f32 {
         if self.end == 0. {
-            return 0.;
+            let tail = self.held * self.release;
+            self.release = (self.release - self.release_step).max(0.);
+            return tail;
         }
         let texture = self.family.texture();
         // Low-rate synthesis, zero-order hold at the device rate. The discontinuous pulse
@@ -558,31 +838,38 @@ impl RoughCue {
     }
 }
 
-/// Render startup and UTF-8 typing (LF = Return, U+0008 = Backspace, Tab through LF = acceptance).
-pub(crate) fn render(script: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    const RATE: u32 = 48_000;
-    let text = std::fs::read_to_string(script)?;
-    let mut wav = hound::WavWriter::create(
+const RENDER_RATE: u32 = 48_000;
+type Wav = hound::WavWriter<std::io::BufWriter<std::fs::File>>;
+
+fn open_wav(out: &Path) -> Result<Wav, hound::Error> {
+    hound::WavWriter::create(
         out,
         hound::WavSpec {
             channels: 1,
-            sample_rate: RATE,
+            sample_rate: RENDER_RATE,
             bits_per_sample: 16,
             sample_format: hound::SampleFormat::Int,
         },
-    )?;
+    )
+}
+
+fn write_wav(wav: &mut Wav, mix: &mut Mixer, ms: u64) -> Result<(), hound::Error> {
+    for _ in 0..u64::from(RENDER_RATE) * ms / 1000 {
+        wav.write_sample((mix.sample() * f32::from(i16::MAX)).round() as i16)?;
+    }
+    Ok(())
+}
+
+/// Render startup and UTF-8 typing (LF = Return, U+0008 = Backspace, Tab through LF = acceptance).
+pub(crate) fn render(script: &Path, out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let text = std::fs::read_to_string(script)?;
+    let mut wav = open_wav(out)?;
     let start = Instant::now();
-    let mut mix = Mixer::new(RATE);
+    let mut mix = Mixer::new(RENDER_RATE);
     let mut elapsed = 100;
-    let mut write = |mix: &mut Mixer, ms| -> Result<(), hound::Error> {
-        for _ in 0..u64::from(RATE) * ms / 1000 {
-            wav.write_sample((mix.sample() * f32::from(i16::MAX)).round() as i16)?;
-        }
-        Ok(())
-    };
-    write(&mut mix, elapsed)?;
+    write_wav(&mut wav, &mut mix, elapsed)?;
     mix.hit(Strike::Startup, start + Duration::from_millis(elapsed));
-    write(&mut mix, 1750)?;
+    write_wav(&mut wav, &mut mix, 1750)?;
     elapsed += 1750;
     let mut remaining = text.as_str();
     let strikes = std::iter::from_fn(|| {
@@ -604,11 +891,92 @@ pub(crate) fn render(script: &Path, out: &Path) -> Result<(), Box<dyn std::error
             Strike::Accept(_) => 380,
             _ => [73, 60, 49, 83, 52, 96, 57][i % 7],
         };
-        write(&mut mix, gap)?;
+        write_wav(&mut wav, &mut mix, gap)?;
         elapsed += gap;
     }
-    write(&mut mix, 180)?;
+    write_wav(&mut wav, &mut mix, 180)?;
     wav.finalize()?;
+    Ok(())
+}
+
+const PALETTE: &[Cue] = &{
+    use Cue::*;
+    [
+        RewriteMark,
+        Dissolve,
+        Grain(16),
+        Grain(8),
+        Grain(3),
+        Grain(1),
+        Land,
+        RewriteUp,
+        RewriteDown,
+        RewriteKeep,
+        Restore,
+        Word,
+        WordPick,
+        WordKeep,
+        Download,
+        Use,
+        Remove,
+        Confirm,
+        Keep,
+        Cancel,
+        ToggleOn,
+        ToggleOff,
+        Creativity,
+        Length,
+        TextOn,
+        TextOff,
+        Share,
+        OpenPrompt,
+        OpenText,
+        NewText,
+        SettingsIn,
+        SettingsOut,
+        Back,
+        DownloadDone,
+        Error,
+    ]
+};
+
+pub(crate) fn render_cues(out: &Path, index: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::fmt::Write;
+    let now = Instant::now();
+    let mut mix = Mixer::new(RENDER_RATE);
+    let mut wav = open_wav(out)?;
+    let mut cues = String::from("Start (seconds)   Cue\n");
+    let mut ms = 100;
+    write_wav(&mut wav, &mut mix, ms)?;
+    let mut hit = |strike, label: &str, gap| -> Result<(), hound::Error> {
+        writeln!(cues, "{:>7}.{:03}       {label}", ms / 1000, ms % 1000).unwrap();
+        mix.hit(strike, now + Duration::from_millis(ms));
+        write_wav(&mut wav, &mut mix, gap)?;
+        ms += gap;
+        Ok(())
+    };
+    hit(Strike::Startup, "Motor (startup)", 1800)?;
+    hit(Strike::Accept(15), "Ratchet (Tab)", 450)?;
+    for &cue in PALETTE {
+        hit(Strike::Cue(cue, 0), &format!("{cue:?}"), 400)?;
+    }
+    // Also hear the diffusion pieces in animation order with natural spacing.
+    for (cue, gap) in [
+        (Cue::Dissolve, 100),
+        (Cue::Grain(16), 85),
+        (Cue::Grain(8), 85),
+        (Cue::Grain(3), 85),
+        (Cue::Grain(1), 85),
+        (Cue::Land, 400),
+    ] {
+        hit(
+            Strike::Cue(cue, 0),
+            &format!("Diffusion demo: {cue:?}"),
+            gap,
+        )?;
+    }
+    wav.finalize()?;
+    std::fs::write(index, cues)?;
     Ok(())
 }
 
@@ -669,6 +1037,60 @@ mod tests {
     }
 
     #[test]
+    fn interaction_cues_have_distinct_timing_and_spectra_at_quiet_levels() {
+        let mut signatures = std::collections::HashSet::new();
+        let rate = 48_000.;
+        for cue in PALETTE
+            .iter()
+            .copied()
+            .filter(|c| !matches!(c, Cue::Grain(_)))
+            .chain((1..=24).map(Cue::Grain))
+        {
+            let mut voice = RoughCue::interaction(cue, rate);
+            let length = voice.end;
+            assert!((0.020..=0.14).contains(&length), "{cue:?}: {length}");
+            let wave: Vec<f32> = (0..6_750).map(|_| voice.sample()).collect();
+            let peak = wave.iter().map(|s| s.abs()).fold(0., f32::max);
+            assert!((0.01..0.065).contains(&peak), "{cue:?}: peak {peak}");
+            assert_eq!(voice.sample(), 0., "{cue:?}");
+            // Per-10 ms energy and zero crossings: envelope and a coarse pitch/noise signature.
+            let signature: Vec<_> = wave
+                .chunks(480)
+                .map(|window| {
+                    let energy =
+                        (window.iter().map(|s| s * s).sum::<f32>() * 5_000.).round() as u32;
+                    let crossing = window
+                        .windows(2)
+                        .filter(|s| (s[0] < 0.) != (s[1] < 0.))
+                        .count();
+                    (energy, crossing)
+                })
+                .collect();
+            assert!(signatures.insert(signature), "indistinguishable: {cue:?}");
+        }
+        let dense = RoughCue::interaction(Cue::Grain(16), rate);
+        let sparse = RoughCue::interaction(Cue::Grain(1), rate);
+        assert!(dense.end > sparse.end && dense.pulses[0].hz < sparse.pulses[0].hz);
+    }
+
+    #[test]
+    fn cancellation_releases_the_tail_and_rejects_queued_diffusion_but_not_restore() {
+        let now = Instant::now();
+        let mut mix = Mixer::new(48_000);
+        mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
+        assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
+        mix.diffusion_epoch(1);
+        mix.hit(Strike::Cue(Cue::Grain(16), 0), now);
+        assert_eq!(mix.diffusion.end, 0.);
+        for _ in 0..150 {
+            mix.sample();
+        }
+        assert_eq!(mix.sample(), 0.);
+        mix.hit(Strike::Cue(Cue::Restore, 1), now);
+        assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
+    }
+
+    #[test]
     fn rough_cues_do_not_change_typing_state_and_mute_clears_them() {
         let now = Instant::now();
         let mut mix = Mixer::new(48_000);
@@ -676,11 +1098,14 @@ mod tests {
         let state = (mix.degree, mix.seed, mix.last);
         mix.hit(Strike::accept("word"), now);
         mix.hit(Strike::Startup, now);
+        mix.hit(Strike::Cue(Cue::Word, 0), now);
+        mix.hit(Strike::Cue(Cue::Grain(5), 0), now);
         for _ in 0..100 {
             mix.sample();
         }
         assert_eq!((mix.degree, mix.seed, mix.last), state);
         assert!(mix.tab.tick > 0 && mix.startup.tick > 0);
+        assert!(mix.interaction.tick > 0 && mix.diffusion.tick > 0);
         mix.silence();
         assert_eq!(mix.sample(), 0.);
     }

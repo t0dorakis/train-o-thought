@@ -113,6 +113,7 @@ impl State {
     pub fn toggle_grammar(&mut self, tx: &mut Tx) {
         self.close_words();
         self.grammar.toggle(tx.clock());
+        self.sound.play(Cue::toggle(self.grammar.enabled));
         self.inspector.prefs.grammar = self.grammar.enabled;
         self.inspector.persist();
         if self.grammar.enabled {
@@ -125,6 +126,7 @@ impl State {
         self.words.due = on.then_some(0.);
     }
     pub fn set_surprise(&mut self, on: bool, tx: &mut Tx) {
+        self.sound.play(Cue::toggle(on));
         self.words.surprise = on;
         self.words_changed(tx.clock());
         self.words.due = on.then_some(tx.clock());
@@ -237,6 +239,7 @@ impl State {
         } else {
             return;
         }
+        self.sound.play(Cue::Word);
         self.words.menu = Some(m);
         tx.instant();
     }
@@ -264,16 +267,18 @@ impl State {
             }
         }
     }
-    fn keep_word(&mut self, tx: &mut Tx) {
+    fn keep_word(&mut self, cue: Cue, tx: &mut Tx) {
         if let Some(m) = self.words.menu.take()
             && let Some(w) = m.value()
-            && w != &self.edit.text[m.range.clone()]
         {
-            self.edit.undo_group(|e| {
-                e.set_selection(m.range.start, m.range.end);
-                e.insert(w)
-            });
-            self.changed(tx)
+            self.sound.play(cue);
+            if w != &self.edit.text[m.range.clone()] {
+                self.edit.undo_group(|e| {
+                    e.set_selection(m.range.start, m.range.end);
+                    e.insert(w)
+                });
+                self.changed(tx)
+            }
         }
         self.close_words();
         tx.focus("editor", false);
@@ -286,19 +291,23 @@ impl State {
             match k.key {
                 Key::Down | Key::Up => {
                     if !m.choices.is_empty() {
+                        let before = m.selected;
                         m.selected = if m.message.is_some() && k.key == Key::Down {
                             (m.selected + 1) % m.choices.len()
                         } else if k.key == Key::Down {
                             (m.selected + 1).min(m.choices.len() - 1)
                         } else {
                             m.selected.saturating_sub(1)
+                        };
+                        if m.selected != before {
+                            self.sound.play(Cue::WordPick);
                         }
                     }
                     tx.instant();
                     return true;
                 }
                 Key::Enter => {
-                    self.keep_word(tx);
+                    self.keep_word(Cue::WordKeep, tx);
                     return true;
                 }
                 Key::Escape => {
@@ -548,7 +557,7 @@ impl State {
                         .on_press_tx(move |s: &mut State, tx| {
                             if let Some(m) = &mut s.words.menu {
                                 m.selected = i;
-                                s.keep_word(tx)
+                                s.keep_word(Cue::WordPick, tx)
                             }
                         })
                         .child(

@@ -8,7 +8,7 @@ Selecting three or more words and pausing 0.7 s shows one small grey `▒` mark 
 - `mark`: after the pause `diffuse-hint` (glyph `diffuse-hint-glyph`, `▒`, `#5c5c5cff`; Ink on hover) sits at the top right of the selection's first visual line: the last `diffuse-hint-at-<byte>` glyph on the top row (the selection's end when it fits on one line). No `/diffuse` request until a click or Tab, which also works during the pause.
 - `mark-leaves`: Shift+arrows, a caret move, typing, Backspace, Esc and the white view remove it; Cmd+C keeps it. After Esc, Tab does not start that selection.
 - `dissolve`: `editor` text shows `░▒▓█` in place of the span; `diffuse-list` with `diffuse-alt-N` rows appears.
-- `crystallize`: settled words replace glyphs step by step; the first rewrite previews inline.
+- `crystallize`: settled words replace glyphs step by step; the first rewrite previews inline. A [rough cue](sound.md) tracks the remaining mask count across visible rows, then lands once the animation settles. `TOT_PROOF_SOUND=trace` traces the cues without playing them.
 - `pick` / `keep`: Down previews row 1 inline (Ink), Enter writes it as one undo step.
 - `escape` / `leave`: Esc restores and does not restart; typing, Shift+arrows or a click leave the mode.
 - `download`: a missing Dream checkpoint automatically queues when starting a rewrite. The `diffuse-download-glyph` shows `··· ×` while queued, a percent during transfer, or `↓ 4.7 GB` after cancel/failure. The action resumes only while the original selection stays.

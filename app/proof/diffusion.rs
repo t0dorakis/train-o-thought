@@ -24,11 +24,25 @@ fn run(
         url: Some(&server.url),
         fake: None,
         realtime: true,
-        env: &[("TOT_PROOF_DIFFUSE_TIMING", "1")],
+        env: &[
+            ("TOT_PROOF_DIFFUSE_TIMING", "1"),
+            ("TOT_PROOF_SOUND", "trace"),
+        ],
         ..Run::default()
     }
     .drive(format!("diffuse-{name}"), initial, events, at)
     .check(expected, rendered, None, false);
+    let cues = cap.cues();
+    match name {
+        "keep" | "text-only" => {
+            assert!(cues.contains(&"RewriteDown") && cues.last() == Some(&"RewriteKeep"));
+            if name == "text-only" {
+                assert!(!cues.iter().any(|c| c.starts_with("Grain(")));
+            }
+        }
+        "escape" => assert!(cues.ends_with(&["Restore"]) && !cues.contains(&"Land")),
+        _ => {}
+    }
     (cap.nodes, requests(&server))
 }
 
@@ -228,6 +242,7 @@ pub fn check() {
             fake: None,
             realtime: true,
             snap: Some(work().join(format!("diffuse-{name}.png"))),
+            env: &[("TOT_PROOF_SOUND", "trace")],
             ..Run::default()
         }
         .drive(
@@ -255,6 +270,8 @@ pub fn check() {
             .collect();
         rows.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
         let rows = strings(&rows, "diffuse-alt-");
+        let cues = cap.cues();
+        assert!(cues.starts_with(&["RewriteMark", "Dissolve"]), "{cues:?}");
         match name {
             "dissolve" => {
                 assert!(middle.chars().all(|c| c == ' ' || NOISE.contains(c)));
@@ -267,6 +284,19 @@ pub fn check() {
             _ => {
                 assert_eq!(rows, ALTS);
                 assert_eq!(cap.nodes["diffuse-alt-0"]["color"], "#e6e6e6ff");
+                assert_eq!(cues.last(), Some(&"Land"));
+                let masks: Vec<usize> = cues
+                    .iter()
+                    .filter_map(|cue| cue.strip_prefix("Grain(")?.strip_suffix(')')?.parse().ok())
+                    .collect();
+                assert!(
+                    masks.first().is_some_and(|&n| (12..18).contains(&n)),
+                    "{cues:?}"
+                );
+                assert!(
+                    masks.last().is_some_and(|&n| n <= 3) && masks.windows(2).all(|p| p[0] > p[1]),
+                    "{cues:?}"
+                );
             }
         }
     }

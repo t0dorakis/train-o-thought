@@ -1,6 +1,5 @@
 use crate::{State, engine, ink, ui};
 use rune::{Color, Cursor, El, Phase, Shape, Tx, canvas, col, el, row, text_input};
-use serde_json::json;
 use ui::{FONT, label};
 
 const INSET: f32 = 12.;
@@ -416,7 +415,7 @@ fn sample_card(
                 .cursor(Cursor::Pointer)
                 .child(dot)
                 .on_press_tx(move |s: &mut State, tx| {
-                    s.update_setting(json!({"texts":[{"path": path_toggle, "on": !on}]}), tx);
+                    s.set_text_on(&path_toggle, !on, tx);
                 }),
         )
         .child(
@@ -480,7 +479,7 @@ fn model_card(s: &State, node: Node, settings: &engine::Settings) -> El {
                 .w_full()
                 .key(format!("model-{i}"))
                 .help(&model.id)
-                .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"model":id}), tx)),
+                .on_press_tx(move |s: &mut State, tx| s.use_model(&id, tx)),
             );
         }
     }
@@ -567,9 +566,9 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
             .cursor(Cursor::Pointer)
             .on_press_tx(move |s: &mut State, tx| {
                 if installed {
-                    s.update_setting(json!({"model": id}), tx);
+                    s.use_model(&id, tx);
                 } else {
-                    s.model_action(&id, false, tx);
+                    s.download_model(&id, tx);
                 }
             });
     }
@@ -644,9 +643,7 @@ pub fn switches(s: &State) -> El {
             }) as fn(&mut State, bool, &mut Tx),
         ),
         ("sound", s.sound.enabled(), |s, on, _| {
-            s.sound.enable(on);
-            s.inspector.prefs.sound = on;
-            s.inspector.persist();
+            s.set_sound(on);
         }),
         ("surprise", s.inspector.prefs.surprise, State::set_surprise),
     ] {

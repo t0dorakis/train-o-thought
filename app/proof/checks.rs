@@ -418,22 +418,26 @@ fn completion() {
     assert!((0. ..=240.).contains(&rect(&n["caret"])[1]) && !contains(&n, "debug"));
     for (mode, switch) in [
         ("default", vec![]),
-        ("off", vec![press(0.2, "sound-toggle")]),
+        ("off", vec![press(0.55, "sound-toggle")]),
+        (
+            "on-again",
+            vec![press(0.55, "sound-toggle"), press(0.95, "sound-toggle")],
+        ),
         (
             "no-device",
-            vec![press(0.2, "sound-toggle"), press(0.3, "sound-toggle")],
+            vec![press(0.55, "sound-toggle"), press(0.95, "sound-toggle")],
         ),
     ] {
         let no_device = mode == "no-device";
         let events = add(
             &[cmd(0.1, "i"), settings_end(0.15)],
             switch.into_iter().chain([
-                press(0.35, "context-dot"),
-                typed(0.52, "A trainx"),
-                key(0.78, "Backspace"),
-                key(0.88, "Enter"),
-                typed(1., "Again."),
-                key(1.42, "Tab"),
+                press(1.2, "context-dot"),
+                typed(1.37, "A trainx"),
+                key(1.63, "Backspace"),
+                key(1.73, "Enter"),
+                typed(1.85, "Again."),
+                key(2.27, "Tab"),
             ]),
         );
         let expected = "A train\nAgain. The lights went out.";
@@ -443,18 +447,21 @@ fn completion() {
             env: if no_device {
                 &[("TOT_PROOF_SOUND", "no-device")]
             } else {
-                &[]
+                &[("TOT_PROOF_SOUND", "trace")]
             },
             ..Run::default()
         }
-        .drive(format!("sound-{mode}"), "", &events, 1.55)
+        .drive(format!("sound-{mode}"), "", &events, 2.4)
         .check(expected, None, None, false);
         assert_eq!(
             cap.nodes["editor"]["selection"],
             json!([expected.len(), expected.len()])
         );
-        if no_device {
-            assert!(cap.log.contains("tot-sound no output device"));
+        match mode {
+            "no-device" => assert!(cap.log.contains("tot-sound no output device")),
+            "off" => assert_eq!(cap.cues(), ["SettingsIn"]),
+            "on-again" => assert_eq!(cap.cues(), ["SettingsIn", "ToggleOn", "SettingsOut"]),
+            _ => assert_eq!(cap.cues(), ["SettingsIn", "SettingsOut"]),
         }
     }
     if std::env::var("TOT_PROOF_TAB_LATENCY").as_deref() == Ok("1") {
@@ -520,13 +527,13 @@ fn completion() {
     );
     assert_eq!(strings(&cap.ordered, "index-"), ["2%", "16%", "3%", ".4%"]);
     let down = add(&opened, [key(0.6, "Down")]);
-    basic(
-        "keep",
-        sentence,
-        &add(&down, [key(0.8, "Enter")]),
-        1.1,
-        &sentence.replace("walking", "waiting"),
-    );
+    let cap = Run {
+        env: &[("TOT_PROOF_SOUND", "trace")],
+        ..Run::default()
+    }
+    .drive("keep", sentence, &add(&down, [key(0.8, "Enter")]), 1.1)
+    .check(&sentence.replace("walking", "waiting"), None, None, false);
+    assert_eq!(cap.cues(), ["Word", "WordPick", "WordKeep"]);
     basic(
         "restore",
         sentence,

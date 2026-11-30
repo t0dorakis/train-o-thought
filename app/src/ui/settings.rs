@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    State,
+    Cue, State,
     engine::{Checkpoint, Sample, Settings, Transfer},
     graph,
 };
@@ -60,6 +60,7 @@ fn advanced(on: bool) -> El {
         .child(label("Show as graph (advanced)", false))
         .child(toggle("Show as graph", on).key("show-graph").on_press_tx(
             move |s: &mut State, tx| {
+                s.sound.play(Cue::toggle(!on));
                 s.inspector.prefs.show_graph = !on;
                 s.inspector.confirm_model = None;
                 s.inspector.confirm_delete = None;
@@ -205,7 +206,7 @@ fn get_model(model: &Checkpoint, feature: &str, caption: &str) -> El {
     button(format!("↓ {caption} · {}", size(model)), Button::Primary)
         .label(format!("{caption} {feature} · {}", size(model)))
         .key(format!("get-{feature}"))
-        .on_press_tx(move |s: &mut State, tx| s.model_action(&id, false, tx))
+        .on_press_tx(move |s: &mut State, tx| s.download_model(&id, tx))
 }
 
 fn removal(s: &State, model: &Checkpoint) -> Option<El> {
@@ -232,6 +233,7 @@ fn removal(s: &State, model: &Checkpoint) -> Option<El> {
                             button("Keep", Button::Outline)
                                 .key(format!("remove-keep-{}", model.id))
                                 .on_press_tx(|s: &mut State, tx| {
+                                    s.sound.play(Cue::Keep);
                                     s.inspector.confirm_model = None;
                                     tx.instant();
                                 }),
@@ -294,7 +296,7 @@ fn tab_card(s: &State, settings: Option<&Settings>, catalog: &[Checkpoint], widt
                     .label(format!("Use {}", name(model)))
                     .on_press_tx(move |s: &mut State, tx| {
                         s.inspector.confirm_model = None;
-                        s.update_setting(json!({"model": id}), tx);
+                        s.use_model(&id, tx);
                     }),
             )
         } else {
@@ -336,9 +338,7 @@ fn tab_card(s: &State, settings: Option<&Settings>, catalog: &[Checkpoint], widt
                         Button::Quiet,
                     )
                     .key(format!("fallback-{id}"))
-                    .on_press_tx(move |s: &mut State, tx| {
-                        s.update_setting(json!({"model":id}), tx)
-                    }),
+                    .on_press_tx(move |s: &mut State, tx| s.use_model(&id, tx)),
                 );
             }
         } else {
@@ -409,7 +409,7 @@ fn sample_row(s: &State, sample: &Sample, i: usize, width: f32) -> El {
     let switch = toggle(&format!("Use {path}"), on)
         .key(format!("text-on-{i}"))
         .on_press_tx(move |s: &mut State, tx| {
-            s.update_setting(json!({"texts":[{"path":id,"on":!on}]}), tx);
+            s.set_text_on(&id, !on, tx);
         });
     let id = path.clone();
     let mut actions = row().gap(4.).items_center().child(
@@ -430,6 +430,7 @@ fn sample_row(s: &State, sample: &Sample, i: usize, width: f32) -> El {
                 button("Keep", Button::Outline)
                     .key(format!("delete-keep-{i}"))
                     .on_press_tx(|s: &mut State, tx| {
+                        s.sound.play(Cue::Keep);
                         s.inspector.confirm_delete = None;
                         tx.instant();
                     }),
@@ -476,6 +477,9 @@ pub(crate) fn sample_share(path: &str, i: usize, track: f32, share: f32, on: boo
         on,
         move |s: &mut State, d, tx| {
             s.inspector.confirm_delete = None;
+            if d.phase == Phase::Down {
+                s.sound.play(Cue::Share);
+            }
             let value = ((d.x / track).clamp(0.05, 1.) * 100.).round() / 100.;
             if d.phase == Phase::Up {
                 s.inspector.share_drag = None;
@@ -488,6 +492,7 @@ pub(crate) fn sample_share(path: &str, i: usize, track: f32, share: f32, on: boo
             tx.instant();
         },
         move |s: &mut State, value, tx| {
+            s.sound.play(Cue::Share);
             s.update_setting(json!({"texts":[{"path":key_path,"share":value}]}), tx)
         },
     )
@@ -567,6 +572,7 @@ pub(crate) fn creativity(settings: &Settings, compact: bool) -> El {
             )
             .key(format!("temperature-{i}"))
             .on_press_tx(move |s: &mut State, tx| {
+                s.sound.play(Cue::Creativity);
                 s.update_setting(json!({"temperature":value}), tx)
             }),
         );
@@ -588,7 +594,10 @@ pub(crate) fn length(settings: &Settings, compact: bool) -> El {
                 compact,
             )
             .key(format!("tokens-{n}"))
-            .on_press_tx(move |s: &mut State, tx| s.update_setting(json!({"tokens":n}), tx)),
+            .on_press_tx(move |s: &mut State, tx| {
+                s.sound.play(Cue::Length);
+                s.update_setting(json!({"tokens":n}), tx);
+            }),
         );
     }
     choices
@@ -621,9 +630,7 @@ fn tune(s: &State, settings: Option<&Settings>, catalog: &[Checkpoint], width: f
         .key("sound-toggle")
         .on_press_tx(|s: &mut State, tx| {
             let on = !s.sound.enabled();
-            s.sound.enable(on);
-            s.inspector.prefs.sound = on;
-            s.inspector.persist();
+            s.set_sound(on);
             tx.instant();
         });
     let surprise = match catalog.iter().find(|m| m.kind == "words") {

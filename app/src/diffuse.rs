@@ -61,6 +61,9 @@ struct Run {
     // The engine accepted the request: only then does the span dissolve.
     open: bool,
     done: bool,
+    failed: bool,
+    landed: bool,
+    sounded_masks: Option<usize>,
 }
 
 impl Drop for Run {
@@ -204,6 +207,7 @@ impl Run {
                 || f.get("end").is_some()
                 || f.get("cancelled").is_some()
             {
+                self.failed |= f.get("error").is_some() || (!self.done && f.get("end").is_some());
                 self.finish();
                 continue;
             }
@@ -294,6 +298,51 @@ impl Run {
         self.selected = shown[next as usize];
     }
 
+    fn masked_tokens(&self) -> Option<usize> {
+        self.first_state.then(|| {
+            self.alts
+                .iter()
+                .filter(|alt| alt.text.is_none())
+                .fold(0usize, |total, alt| {
+                    let n = alt.state.as_ref().map_or(self.tokens, |state| {
+                        state.iter().fold(0usize, |sum, seg| match seg {
+                            Seg::Masked(n) => sum.saturating_add(*n),
+                            Seg::Text(_) => sum,
+                        })
+                    });
+                    total.saturating_add(n)
+                })
+        })
+    }
+
+    fn sound_frames(&mut self, now: f64, opened: bool, sound: &mut sound::Sound) {
+        if self.landed {
+            return;
+        }
+        if self.done && (self.failed || !self.animating(now)) {
+            sound.cancel_diffusion();
+            if self.failed {
+                sound.play(Cue::Error);
+            } else if !self.alts.is_empty() {
+                sound.play(Cue::Land);
+            }
+            self.landed = true;
+        } else if opened {
+            // An open frame can arrive in the same poll as the first state.
+            sound.play(Cue::Dissolve);
+        } else if self.open
+            && let Some(masked) = self.masked_tokens()
+            && self.sounded_masks.replace(masked) != Some(masked)
+        {
+            if masked == 0 {
+                sound.cancel_diffusion();
+            } else {
+                // One grain cluster for the latest visible state, never a backlog of ticks.
+                sound.play(Cue::Grain(masked));
+            }
+        }
+    }
+
     fn animating(&self, now: f64) -> bool {
         self.alts.is_empty() && !self.done
             || self.alts.iter().any(|a| {
@@ -333,6 +382,7 @@ impl State {
             && (run.range != (a..b) || self.edit.text.get(a..b) != Some(&run.original))
         {
             self.diffuse.run = None;
+            self.sound.cancel_diffusion();
         }
         if self.diffuse.dismissed.is_some_and(|d| d != (a, b)) {
             self.diffuse.dismissed = None;
@@ -351,6 +401,7 @@ impl State {
 
     pub fn leave_diffuse(&mut self) {
         self.diffuse.run = None;
+        self.sound.cancel_diffusion();
         self.diffuse.due = None;
         self.hide_hint();
     }
@@ -445,6 +496,9 @@ impl State {
             first_final: false,
             open: false,
             done: false,
+            failed: false,
+            landed: false,
+            sounded_masks: None,
         };
         timing("start", &run);
         self.diffuse.run = Some(run);
@@ -480,6 +534,7 @@ impl State {
             if let Some(download) = missing {
                 let range = (run.range.start, run.range.end);
                 self.diffuse.run = None;
+                self.sound.cancel_diffusion();
                 if self.selected() == range && self.qualifies(range.0, range.1) {
                     self.model_action(&download.id, false, tx);
                     self.diffuse.download = Some(download);
@@ -489,7 +544,9 @@ impl State {
             }
         }
         if let Some(run) = &mut self.diffuse.run {
+            let was_open = run.open;
             dirty |= run.take_frames(now);
+            run.sound_frames(now, !was_open && run.open, &mut self.sound);
             if run.done && run.alts.is_empty() {
                 // Not available, busy or failed: show nothing, keep the selection.
                 self.diffuse.dismissed = Some((run.range.start, run.range.end));
@@ -511,6 +568,8 @@ impl State {
         let Some(text) = run.alts.get(run.selected).and_then(|a| a.text.clone()) else {
             return;
         };
+        self.sound.cancel_diffusion();
+        self.sound.play(Cue::RewriteKeep);
         let end = run.range.start + text.len();
         self.edit.undo_group(|e| {
             e.set_selection(run.range.start, run.range.end);
@@ -560,7 +619,16 @@ impl State {
         match k.key {
             Key::Up | Key::Down if plain => {
                 if let Some(run) = &mut self.diffuse.run {
-                    run.step(if k.key == Key::Down { 1 } else { -1 });
+                    let before = run.selected;
+                    let down = k.key == Key::Down;
+                    run.step(if down { 1 } else { -1 });
+                    if run.selected != before {
+                        self.sound.play(if down {
+                            Cue::RewriteDown
+                        } else {
+                            Cue::RewriteUp
+                        });
+                    }
                 }
             }
             Key::Enter if plain => {
@@ -575,6 +643,8 @@ impl State {
             }
             Key::Escape if plain => {
                 let run = self.diffuse.run.take().unwrap();
+                self.sound.cancel_diffusion();
+                self.sound.play(Cue::Restore);
                 self.diffuse.dismissed = Some((run.range.start, run.range.end));
             }
             _ => {
@@ -675,9 +745,16 @@ impl State {
                     .preserve_focus_on_press(true)
                     .on_press_tx(move |s: &mut State, tx| {
                         if let Some(run) = &mut s.diffuse.run {
+                            let before = run.selected;
                             run.selected = i;
                             if run.alts[i].ready() {
                                 s.keep_diffuse(tx);
+                            } else if i != before {
+                                s.sound.play(if i > before {
+                                    Cue::RewriteDown
+                                } else {
+                                    Cue::RewriteUp
+                                });
                             }
                             tx.instant();
                         }
@@ -736,6 +813,7 @@ impl State {
                 .on_hover_change(|s: &mut State, over, _| s.diffuse.hint_hover = over)
                 .on_press_tx(|s: &mut State, tx| {
                     if s.start_offered() {
+                        s.sound.play(Cue::RewriteMark);
                         tx.instant();
                     }
                 })

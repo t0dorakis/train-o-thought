@@ -31,6 +31,7 @@ install -m 644 "$root/design/Info.plist" "$contents/Info.plist"
     -c "Add :CFBundleVersion string $version" "$contents/Info.plist"
 install -m 644 "$root/design/AppIcon.icns" "$resources/AppIcon.icns"
 install -m 644 "$root/design/fonts/OFL.txt" "$resources/Geist-OFL.txt"
+install -m 644 "$root/app/Felucca-Engines-LICENSE" "$resources/Felucca-Engines-LICENSE"
 
 install -m 644 "$root/engine-rs/native/llama-cpp-sys-2/LLAMA-LICENSE" "$resources/llama.cpp-LICENSE"
 

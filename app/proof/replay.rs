@@ -94,6 +94,13 @@ impl Capture {
         self
     }
 
+    pub fn cues(&self) -> Vec<&str> {
+        self.log
+            .lines()
+            .filter_map(|line| line.strip_prefix("tot-cue "))
+            .collect()
+    }
+
     pub fn measured(self, expected: &[&str]) -> Self {
         let actual: Vec<_> = self
             .log

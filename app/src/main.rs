@@ -17,6 +17,7 @@ use rune::{
     App, AppSpec, Color, Cx, El, Key, KeyEvent, Latest, ScrollSpec, Span, TextEdit, TextStyle,
     Titlebar, Tx, col, el, row, text, text_input,
 };
+use sound::Cue;
 use std::{path::PathBuf, time::Duration};
 
 const CELL: f32 = 17. * 0.6; // Geist Mono: 600 units per 1000 em.
@@ -508,13 +509,15 @@ fn init() -> State {
     State::new(path.canonicalize().unwrap(), draft, fake)
 }
 fn main() {
-    if let Some(flag) = std::env::args_os().nth(1)
-        && flag == "--render-sound"
-    {
-        let args: Vec<_> = std::env::args_os().skip(2).collect();
-        let result = match args.as_slice() {
-            [script, out] => sound::render(script.as_ref(), out.as_ref()),
-            _ => Err("usage: train-o-thought --render-sound <typing.txt> <out.wav>".into()),
+    let mut args = std::env::args_os().skip(1);
+    let flag = args.next();
+    let mode = flag.as_deref().and_then(|f| f.to_str());
+    if matches!(mode, Some("--render-sound" | "--render-cues")) {
+        let args: Vec<_> = args.collect();
+        let result = match (mode, args.as_slice()) {
+            (Some("--render-sound"), [script, out]) => sound::render(script.as_ref(), out.as_ref()),
+            (Some("--render-cues"), [out, index]) => sound::render_cues(out.as_ref(), index.as_ref()),
+            _ => Err("usage: train-o-thought --render-sound <typing.txt> <out.wav>\n       train-o-thought --render-cues <out.wav> <index.txt>".into()),
         };
         if let Err(error) = result {
             eprintln!("{error}");

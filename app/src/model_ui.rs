@@ -66,7 +66,7 @@ impl State {
                     if cancel {
                         s.cancel_model(&id);
                     } else {
-                        s.model_action(&id, false, tx);
+                        s.download_model(&id, tx);
                     }
                 });
         }

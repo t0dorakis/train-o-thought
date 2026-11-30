@@ -113,13 +113,32 @@ Grammar checking marks mistakes and never rewrites. It is off by default.
 
 ## Sound
 
-Typing has a quiet, dry click with a short pitched tail, synthesized locally without samples. Letters and punctuation walk up or down a D major pentatonic scale; Space resolves to the nearest root, Return lands on the low root, and Backspace steps down more softly. Each strike varies slightly in tuning, timbre and level. Faster typing makes the voices shorter and quieter. Navigation and shortcuts stay quiet. Accepting a suggestion with Tab plays Ratchet, a quiet mechanical clack in three bright ticks. A longer insertion extends the last tick's tail, still under 200 ms. Typing through a suggestion plays only the ordinary key sounds. The first window frame triggers Motor, a one-shot cue with a low detuned buzz and softer knocks.
+Typing has a quiet, dry click with a short pitched tail, synthesized locally without samples. Letters and punctuation walk up or down a D major pentatonic scale; Space resolves to the nearest root, Return lands on the low root, and Backspace steps down more softly. Each strike varies slightly in tuning, timbre and level. Faster typing makes the voices shorter and quieter. Ordinary caret movement and editing shortcuts stay quiet. Accepting a suggestion with Tab plays Ratchet, a quiet mechanical clack in three bright ticks. A longer insertion extends the last tick's tail, still under 200 ms. Typing through a suggestion plays only the ordinary key sounds. The first window frame triggers Motor, a one-shot cue with a low detuned buzz and softer knocks.
 
-Sound defaults to on and remembers the last setting. Use the Typing sound switch in the white view to mute or restore it; muting cuts the startup cue too, and restoring sound does not replay it. There is no icon or indicator on the writing surface. The output follows the system volume. The editor never waits for audio and stays usable without an output device.
+The ▒ mark clicks on press. Once the span actually dissolves, a short rough burst gives way to grain clusters driven by the visible denoising states. The clusters thin and brighten as masked tokens disappear, then a cleaner low pulse lands when the final rows settle. No texture loops between states. Up and Down have opposite catches, Enter locks the rewrite in, and Esc releases the texture and plays a short restore knock. Leaving the mode cuts the texture without a restore cue.
 
-**Implementation decision:** CPAL opens one Core Audio stream off the UI thread, fed through a bounded single-producer/single-consumer queue so neither thread blocks. Keep the device's buffer settings. Tab (Ratchet, 11.025 kHz) and startup (Motor, 22.05 kHz) use filtered noise and detuned pulses at a reduced sample rate with a 4-bit quantized prediction residual for grit; `TAB_FAMILY` and `STARTUP_FAMILY` in `app/src/sound.rs` select them.
+Word click, menu pick and keep use different strikes. The white view uses the same rough, mechanical palette for Get/Download, Use, Remove, Yes, Keep, Cancel/Stop, switches on/off, creativity and length, text on/off, the start of a share drag (or a keyboard adjustment), Open prompt, Open text, New text, dot open/close, Back, download completion and errors. The cues are detuned latches and knocks, not chimes.
 
-**Listen file:** `train-o-thought --render-sound typing.txt out.wav` renders the startup cue, then the typing and accepts at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace. A literal Tab takes the rest of its line (or file) as the accepted text; that text and its terminating LF are not played as keystrokes.
+Sound defaults to on and remembers the last setting. Use the Typing sound switch in the white view to mute or restore it; muting cuts all sound immediately and is itself silent. Unmuting plays the on cue, but does not replay startup. There is no icon or indicator on the writing surface. The output follows the system volume. The editor never waits for audio and stays usable without an output device.
+
+**Implementation decision:** CPAL opens one Core Audio stream off the UI thread, fed through a bounded single-producer/single-consumer queue so neither thread blocks. Keep the device's buffer settings. Ratchet (11.025 kHz), Motor (22.05 kHz) and Relay (16 kHz) share filtered noise and detuned pulses at reduced sample rates with a 4-bit quantized prediction residual for grit. Interaction handlers use `Sound::play(Cue)`. Cancelling diffusion invalidates queued animation cues and releases the active grain over 3 ms.
+
+**Sound sources.** The M-VAVE FM-1 firmware scene, especially [Felucca-Engines](https://github.com/hugelton/Felucca-Engines), inspired the phase bend, short register and stepped-volume voices. See the [MIT notice](app/Felucca-Engines-LICENSE). These voices feed the same quantized output path, not a separate synth. No GPL firmware code is used.
+
+| Cue | Technique |
+| --- | --- |
+| Typing / Space / Return / Backspace | Existing pitched click and pentatonic walk |
+| Tab / startup | Unchanged Ratchet three-tick clack / Motor long detuned buzz and knocks |
+| ▒ mark / word click / word-menu pick / word keep | Detuned pulse pair: dry double catch / tap / brighter tap / falling latch |
+| Dissolve / crystallize / landing | Detuned phase-distortion pair: bend sweeps up into buzz on dissolve, down toward a sine within each grain; real mask count sets grain pitch, spacing and starting bend. Landing uses an almost unbent low pair. |
+| Rewrite Up / Down / Enter / Esc | Detuned pulse pairs: rising catch / falling catch / lock and low tail / two soft knocks |
+| Get/Download / Use / Remove / Yes / Keep / Cancel/Stop | Detuned pulse pairs: rising triple / seating latch / low scrape / triple clamp / softer release / abrupt double stop |
+| Switch on/off / download finished | Two-note rising/falling chip arpeggio / three-note rising chip arpeggio; 240 Hz stepped four-bit volume |
+| Creativity / length / text on/off / share | Detuned pulse pairs: bright double / longer low double / separate rising and falling contacts / three short teeth |
+| Open prompt / open text / new text / dot open and close | Detuned pulse pairs: low lift / lighter double / triple lift / opposite three-knock runs |
+| Back / error | Short repeating shift-register metal burst / two bursts of sine wavefolding with the same register as a metal layer |
+
+**Listen files:** `train-o-thought --render-cues cues.wav cues.txt` renders Motor and Ratchet first for comparison, then every interaction cue and a stitched diffusion example. The text index gives the start time of each cue. `train-o-thought --render-sound typing.txt out.wav` renders the startup cue, then the typing and accepts at a repeatable cadence. In the UTF-8 script, LF is Return and U+0008 is Backspace. A literal Tab takes the rest of its line (or file) as the accepted text; that text and its terminating LF are not played as keystrokes.
 
 ## Not in this design
 

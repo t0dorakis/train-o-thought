@@ -23,6 +23,7 @@ fn run(
         url: Some(&server.url),
         fake: None,
         realtime: true,
+        env: &[("TOT_PROOF_SOUND", "trace")],
         snap: Some(work().join(format!("{name}.png"))),
         video: name.ends_with("dream-action") && std::env::var_os("TOT_PROOF_VIDEO").is_some(),
         ..Run::default()
@@ -45,6 +46,7 @@ pub fn check() {
         1.25,
     );
     assert!(!contains(&cap.nodes, &format!("progress-{BASE}")));
+    assert!(cap.cues().contains(&"Cancel"));
     assert!(requests.contains(&("/models/cancel".into(), json!({"id":BASE}))));
     assert_eq!(
         requests
@@ -70,6 +72,7 @@ pub fn check() {
     );
     let (cap, requests) = run("word-action", no_auto, &install_word, 3.8);
     assert_eq!(cap.nodes["label-1"]["text"], "strolling");
+    assert_eq!(cap.cues(), ["Word", "Download", "DownloadDone"]);
     assert_eq!(
         requests
             .iter()

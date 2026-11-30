@@ -1,4 +1,4 @@
-use crate::{Outcome, State, engine, ink, markdown, storage};
+use crate::{Cue, Outcome, State, engine, ink, markdown, storage};
 use rune::{Color, El, KeyEvent, Latest, TextEdit, Tx, Waker, el};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -320,13 +320,36 @@ impl State {
         })
     }
 
-    pub fn cancel_model(&self, id: &str) {
+    pub fn set_sound(&mut self, on: bool) {
+        self.sound.enable(on);
+        self.sound.play(Cue::toggle(on)); // Turning sound off is immediately silent.
+        self.inspector.prefs.sound = on;
+        self.inspector.persist();
+    }
+
+    pub fn set_text_on(&mut self, path: &str, on: bool, tx: &mut Tx) {
+        self.sound.play(Cue::text(on));
+        self.update_setting(json!({"texts":[{"path":path,"on":on}]}), tx);
+    }
+
+    pub fn use_model(&mut self, id: &str, tx: &mut Tx) {
+        self.sound.play(Cue::Use);
+        self.update_setting(json!({"model":id}), tx);
+    }
+
+    pub fn download_model(&mut self, id: &str, tx: &mut Tx) {
+        self.sound.play(Cue::Download);
+        self.model_action(id, false, tx);
+    }
+
+    pub fn cancel_model(&mut self, id: &str) {
         if let (Some(engine), Some((out, _)), Some(wake)) = (
             self.engine.clone(),
             self.inspector.model_replies.as_ref(),
             self.inspector.waker.as_ref(),
         ) {
             let (id, out, wake) = (id.to_owned(), out.clone(), wake.clone());
+            self.sound.play(Cue::Cancel);
             thread::spawn(move || {
                 let result = engine.post::<Value>("models/cancel", json!({"id":id}));
                 let _ = out.send(if result.is_some() {
@@ -353,6 +376,7 @@ impl State {
         self.inspector.model_error = None;
         self.inspector.model_errors.remove(id);
         if delete && self.inspector.confirm_model.as_deref() != Some(id) {
+            self.sound.play(Cue::Remove);
             self.inspector.confirm_model = Some(id.into());
             tx.instant();
             return;
@@ -362,6 +386,9 @@ impl State {
             .model_transfers
             .insert(id.into(), engine::Transfer::Starting);
         let (out, wake, id) = (out.clone(), wake.clone(), id.to_owned());
+        if delete {
+            self.sound.play(Cue::Confirm);
+        }
         thread::spawn(move || {
             let result = if delete {
                 engine
@@ -383,6 +410,7 @@ impl State {
     /// The first press arms a text's delete; a second press on the same text deletes its file.
     pub fn delete_sample(&mut self, path: &str, tx: &mut Tx) {
         if self.inspector.confirm_delete.as_deref() == Some(path) {
+            self.sound.play(Cue::Confirm);
             self.inspector.confirm_delete = None;
             self.inspector
                 .prefs
@@ -391,6 +419,7 @@ impl State {
             self.inspector.persist();
             self.enqueue(Request::Delete(path.to_owned()));
         } else {
+            self.sound.play(Cue::Remove);
             self.inspector.confirm_delete = Some(path.to_owned());
         }
         tx.instant();
@@ -492,6 +521,7 @@ impl State {
                     }
                 }
                 ModelsReply::CancelFailed => {
+                    self.sound.play(Cue::Error);
                     self.inspector.model_error = Some("cannot cancel download · try again".into());
                 }
                 ModelsReply::Progress(id, status) => {
@@ -504,11 +534,13 @@ impl State {
                     }
                     match result {
                         Ok(true) => {
+                            self.sound.play(Cue::DownloadDone);
                             self.resume_word(&id, tx);
                             self.resume_diffuse(&id);
                         }
                         Ok(false) => {}
                         Err(error) => {
+                            self.sound.play(Cue::Error);
                             self.inspector.model_errors.insert(id, error.clone());
                             self.inspector.model_error = Some(error);
                         }
@@ -555,6 +587,9 @@ impl State {
                 self.inspector.settings = Some(settings);
                 self.inspector.error = None;
             } else {
+                if self.inspector.open && self.inspector.error.is_none() {
+                    self.sound.play(Cue::Error);
+                }
                 self.inspector.error = Some(format!("{failure} · reopen to retry"));
             }
             if self.inspector.open && !self.settings_pending() && self.inspector.error.is_none() {
@@ -590,6 +625,15 @@ impl State {
         if self.edit.is_composing() {
             return;
         }
+        self.sound.play(if self.inspector.open {
+            Cue::SettingsOut
+        } else {
+            Cue::SettingsIn
+        });
+        self.flip_context(tx);
+    }
+
+    fn flip_context(&mut self, tx: &mut Tx) {
         self.inspector.open = !self.inspector.open;
         self.inspector.confirm_delete = None;
         self.inspector.confirm_model = None;
@@ -641,11 +685,11 @@ impl State {
     }
 
     pub fn open_sample(&mut self, relative: &str, tx: &mut Tx) {
-        self.open_context_file(storage::sample_path(relative), false, tx);
+        self.open_context_file(storage::sample_path(relative), Cue::OpenText, tx);
     }
 
     pub fn add_sample(&mut self, tx: &mut Tx) {
-        self.open_context_file(storage::new_sample(), true, tx);
+        self.open_context_file(storage::new_sample(), Cue::NewText, tx);
     }
 
     pub fn open_prompt(&mut self, tx: &mut Tx) {
@@ -659,14 +703,14 @@ impl State {
                     "unexpected prompt path",
                 ))
             };
-            self.open_context_file(result, false, tx);
+            self.open_context_file(result, Cue::OpenPrompt, tx);
         }
     }
 
-    fn open_context_file(&mut self, path: io::Result<PathBuf>, created: bool, tx: &mut Tx) {
+    fn open_context_file(&mut self, path: io::Result<PathBuf>, cue: Cue, tx: &mut Tx) {
         match path.and_then(|p| std::fs::read_to_string(&p).map(|text| (p, text))) {
             Ok((path, text)) => {
-                if created {
+                if cue == Cue::NewText {
                     self.enqueue(Request::Rescan);
                     self.enqueue(Request::Update(json!({"texts": [{"path": path.file_name().unwrap().to_str().unwrap(), "on": true}]})));
                 }
@@ -684,11 +728,15 @@ impl State {
                     saved,
                 });
                 self.reset_editor();
+                self.sound.play(cue);
                 self.grammar.invalidate(tx.clock());
                 self.words_changed(tx.clock());
-                self.toggle_context(tx);
+                self.flip_context(tx);
             }
-            Err(e) => self.inspector.error = Some(format!("cannot open file: {e}")),
+            Err(e) => {
+                self.sound.play(Cue::Error);
+                self.inspector.error = Some(format!("cannot open file: {e}"));
+            }
         }
         tx.instant();
     }
