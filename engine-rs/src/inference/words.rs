@@ -238,12 +238,7 @@ impl Words {
                     ctx.decode(&mut batch).map_err(message)?;
                     for (row, fork) in forks.iter_mut().filter(|f| f.live).enumerate() {
                         let logits = ctx.get_logits_ith(row as i32);
-                        let Some(id) = logits
-                            .iter()
-                            .enumerate()
-                            .max_by(|(a, x), (b, y)| x.total_cmp(y).then(b.cmp(a)))
-                            .map(|(id, _)| id)
-                        else {
+                        let Some(id) = super::logits::argmax(logits) else {
                             return Err("missing word logits".into());
                         };
                         fork.live = self.continuation[id];

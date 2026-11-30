@@ -2,6 +2,7 @@
 //! no llama.cpp call (including destruction) belongs on an async executor thread.
 mod completion;
 mod dream;
+mod logits;
 pub(crate) mod rewrite;
 pub(crate) use completion::CONTEXT as COMPLETION_CONTEXT;
 pub(crate) mod words;

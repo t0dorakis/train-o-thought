@@ -18,7 +18,7 @@ use std::{
     },
 };
 
-const BATCH: usize = 256;
+const BATCH: usize = 512;
 pub(crate) const CONTEXT: u32 = 8192;
 const MAX_GENERATION: u32 = 24;
 
@@ -34,6 +34,9 @@ pub(super) struct Completion {
     session: Session,
     revision: u64,
     previous_prompt: Vec<LlamaToken>,
+    // Tiny proposal history for revisiting a caret after edits. Never reuse
+    // a probability or emit a remembered token without target verification.
+    recent: std::collections::VecDeque<(Vec<LlamaToken>, Vec<LlamaToken>)>,
 }
 
 impl Completion {
@@ -65,6 +68,7 @@ impl Completion {
             session,
             revision: 0,
             previous_prompt: Vec::new(),
+            recent: Default::default(),
         })
     }
 
@@ -82,6 +86,7 @@ impl Completion {
         }
         if self.revision != revision {
             self.previous_prompt.clear();
+            self.recent.clear();
             self.revision = revision;
         }
         self.session.with_dependent_mut(|model, ctx| {
@@ -102,8 +107,12 @@ impl Completion {
                 ctx.clear_kv_cache();
                 prefix = 0;
             }
+            let mut generated = Vec::new();
+            let key = &tokens[tokens.len().saturating_sub(8)..];
             let run = || {
                 let mut batch = LlamaBatch::new(BATCH, 1);
+                let mut guesses = &tokens[..0];
+                let mut first_row = 0;
                 for offset in (prefix..tokens.len()).step_by(BATCH) {
                     check()?;
                     batch.clear();
@@ -112,6 +121,26 @@ impl Completion {
                             .add(id, i as i32, &[0], i + 1 == tokens.len())
                             .map_err(native_error)?;
                     }
+                    if temperature == 0.
+                        && !model.is_recurrent()
+                        && !model.is_hybrid()
+                        && tokens.len() - offset < BATCH
+                    {
+                        first_row = tokens.len() - offset - 1;
+                        let budget = (limit as usize - 1).min(BATCH - first_row - 1);
+                        guesses = self
+                            .recent
+                            .iter()
+                            .rev()
+                            .find(|(k, _)| k == key)
+                            .map(|(_, v)| &v[..v.len().min(budget)])
+                            .unwrap_or_else(|| prompt_guesses(&tokens, budget));
+                        for (i, &id) in guesses.iter().enumerate() {
+                            batch
+                                .add(id, (tokens.len() + i) as i32, &[0], true)
+                                .map_err(native_error)?;
+                        }
+                    }
                     ctx.decode(&mut batch).map_err(native_error)?;
                 }
                 sample(
@@ -119,6 +148,9 @@ impl Completion {
                     &mut batch,
                     &vocab,
                     tokens.len(),
+                    guesses,
+                    first_row,
+                    &mut generated,
                     limit,
                     temperature,
                     stops,
@@ -128,6 +160,12 @@ impl Completion {
             let result = run();
             ctx.synchronize();
             if result.is_ok() {
+                if temperature == 0. && !generated.is_empty() {
+                    if self.recent.len() == 8 {
+                        self.recent.pop_front();
+                    }
+                    self.recent.push_back((key.to_vec(), generated));
+                }
                 self.previous_prompt = tokens;
             } else {
                 ctx.clear_kv_cache();
@@ -136,6 +174,21 @@ impl Completion {
             result
         })
     }
+}
+
+// Only propose continuations actually seen after a matching token suffix.
+// Causal decode verifies each proposal; a miss never becomes output.
+fn prompt_guesses<T: Eq>(tokens: &[T], limit: usize) -> &[T] {
+    const MATCH: usize = 4;
+    if limit == 0 || tokens.len() <= MATCH {
+        return &tokens[..0];
+    }
+    let suffix = &tokens[tokens.len() - MATCH..];
+    tokens[..tokens.len() - 1]
+        .windows(MATCH)
+        .rposition(|w| w == suffix)
+        .map(|i| &tokens[i + MATCH..(i + MATCH + limit).min(tokens.len())])
+        .unwrap_or(&[])
 }
 
 fn reusable_prefix<T: Eq>(previous: &[T], next: &[T]) -> usize {
@@ -155,6 +208,9 @@ fn sample(
     batch: &mut LlamaBatch<'_>,
     vocab: &LlamaVocab<'_>,
     start: usize,
+    guesses: &[LlamaToken],
+    first_row: usize,
+    generated: &mut Vec<LlamaToken>,
     limit: u32,
     temperature: f64,
     stops: &[String],
@@ -166,12 +222,18 @@ fn sample(
             LlamaSampler::dist(u32::MAX),
         ])
     });
+    let mut scratch = Vec::new();
     let mut bytes = Vec::new();
     let mut logprobs = Vec::new();
     let mut finish = "length";
+    let mut verifying = !guesses.is_empty();
     for i in 0..limit {
         check()?;
-        let logits = ctx.get_logits();
+        let logits = if verifying {
+            ctx.get_logits_ith((first_row + i as usize) as i32)
+        } else {
+            ctx.get_logits()
+        };
         let (best, second) = top_two(logits).ok_or(GenerationError::Malformed)?;
         let id = sampler
             .as_mut()
@@ -180,13 +242,10 @@ fn sample(
             finish = "stop";
             break;
         }
+        generated.push(id);
         // Like MLX, report probabilities before sampling temperature.
         let max = logits[best];
-        let norm = logits
-            .iter()
-            .map(|&x| f64::from((x - max).exp()))
-            .sum::<f64>()
-            .ln();
+        let norm = shifted_log_sum(logits, max, &mut scratch);
         let logprob = |idx: usize| f64::from(logits[idx] - max) - norm;
         logprobs.push(TokenLogprob {
             logprob: Some(logprob(id.0 as usize)),
@@ -208,6 +267,23 @@ fn sample(
             break;
         }
         if i + 1 < limit {
+            if verifying {
+                // Each guessed input row predicts the following token. Switch
+                // back to one-row decode at the first mismatch or exhaustion.
+                if guesses.get(i as usize) == Some(&id) {
+                    continue;
+                }
+                if (i as usize) < guesses.len()
+                    && !ctx
+                        .clear_kv_cache_seq(Some(0), Some((start + i as usize) as u32), None)
+                        .map_err(native_error)?
+                {
+                    return Err(GenerationError::Native(
+                        "cannot rewind speculative KV".into(),
+                    ));
+                }
+                verifying = false;
+            }
             batch.clear();
             batch
                 .add(id, (start + i as usize) as i32, &[0], true)
@@ -230,19 +306,48 @@ fn sample(
     })
 }
 
-fn top_two(logits: &[f32]) -> Option<(usize, usize)> {
-    let (mut best, mut second) = if logits.first()? >= logits.get(1)? {
-        (0, 1)
-    } else {
-        (1, 0)
-    };
-    for (i, &value) in logits.iter().enumerate().skip(2) {
-        if value > logits[best] {
-            (best, second) = (i, best);
-        } else if value > logits[second] {
-            second = i;
-        }
+#[cfg(target_os = "macos")]
+fn shifted_log_sum(logits: &[f32], max: f32, scratch: &mut Vec<f32>) -> f64 {
+    #[link(name = "Accelerate", kind = "framework")]
+    unsafe extern "C" {
+        fn vvexpf(out: *mut f32, input: *const f32, n: *const i32);
+        fn vDSP_sve(input: *const f32, stride: isize, out: *mut f32, n: usize);
     }
+    scratch.clear();
+    scratch.extend(logits.iter().map(|&x| x - max));
+    let mut sum = 0.;
+    // SAFETY: vForce supports in-place unary operations; both routines access
+    // exactly the initialized scratch slice. Vocabulary sizes fit in i32.
+    unsafe {
+        vvexpf(
+            scratch.as_mut_ptr(),
+            scratch.as_ptr(),
+            &(logits.len() as i32),
+        );
+        vDSP_sve(scratch.as_ptr(), 1, &mut sum, scratch.len());
+    }
+    f64::from(sum).ln()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn shifted_log_sum(logits: &[f32], max: f32, _: &mut Vec<f32>) -> f64 {
+    logits
+        .iter()
+        .map(|&x| f64::from((x - max).exp()))
+        .sum::<f64>()
+        .ln()
+}
+
+fn top_two(logits: &[f32]) -> Option<(usize, usize)> {
+    use super::logits::argmax;
+    let best = argmax(logits)?;
+    let left = argmax(&logits[..best]);
+    let right = argmax(&logits[best + 1..]).map(|i| i + best + 1);
+    let second = match (left, right) {
+        (Some(l), Some(r)) if logits[l] >= logits[r] => l,
+        (_, Some(r)) => r,
+        (l, _) => l?,
+    };
     (logits[best].is_finite() && !logits[second].is_nan()).then_some((best, second))
 }
 
@@ -264,6 +369,13 @@ mod tests {
         assert_eq!(reusable_prefix(&previous, &[1, 2]), 1);
         assert_eq!(reusable_prefix(&previous, &[9, 2]), 0);
         assert_eq!(reusable_prefix(&previous, &[]), 0);
+    }
+
+    #[test]
+    fn proposals_follow_last_prior_suffix_and_respect_budget() {
+        assert_eq!(prompt_guesses(&[1, 2, 3, 4, 5, 6, 1, 2, 3, 4], 1), &[5]);
+        assert!(prompt_guesses(&[1, 2, 3, 4], 8).is_empty());
+        assert!(prompt_guesses(&[1, 2, 3, 4, 5], 8).is_empty());
     }
 
     #[test]
