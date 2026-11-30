@@ -9,6 +9,7 @@ pub fn all() {
     context();
     crate::installs::check();
     crate::settings::check();
+    crate::navigation::check();
     completion();
     crate::diffusion::check();
     crate::grammar::check();
@@ -377,12 +378,13 @@ fn completion() {
         0.69,
         "A",
     );
+    // Escape dismisses the ghost without blurring the editor or turning into navigation.
     basic(
         "dismiss",
         "",
-        &[typed(0.1, "A"), key(0.5, "Escape")],
-        0.9,
-        "A",
+        &[typed(0.1, "A"), key(0.5, "Escape"), typed(0.8, "B")],
+        0.85,
+        "AB",
     );
     basic(
         "midline",
@@ -534,13 +536,14 @@ fn completion() {
     .drive("keep", sentence, &add(&down, [key(0.8, "Enter")]), 1.1)
     .check(&sentence.replace("walking", "waiting"), None, None, false);
     assert_eq!(cap.cues(), ["Word", "WordPick", "WordKeep"]);
-    basic(
+    let restored = basic(
         "restore",
         sentence,
         &add(&down, [key(0.8, "Escape")]),
         1.1,
         sentence,
     );
+    assert!(!contains(&restored.nodes, "word-list"));
     let cap = Run {
         snap: Some(work().join("surprise.png")),
         ..Run::default()

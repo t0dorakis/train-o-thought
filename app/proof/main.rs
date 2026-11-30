@@ -4,6 +4,7 @@ mod fixture;
 mod grammar;
 mod installs;
 mod journey;
+mod navigation;
 mod replay;
 mod settings;
 
@@ -18,9 +19,10 @@ fn main() {
         Some("snap") => snap(),
         Some("installs") => installs::check(),
         Some("settings") => settings::check(),
+        Some("navigation") => navigation::check(),
         Some("look") => look(args.collect()),
         Some("journey") => journey::run(args.collect()),
-        _ => panic!("usage: tot-proof check|settings|installs|snap|look|journey"),
+        _ => panic!("usage: tot-proof check|settings|navigation|installs|snap|look|journey"),
     }
 }
 

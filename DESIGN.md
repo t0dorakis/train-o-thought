@@ -4,15 +4,15 @@
 
 A black box for writing. It feels like a terminal, made for prose. Swiss design guides every choice: one typeface, a strict grid, flush-left text, and nothing that is not the writing itself.
 
-The writing window shows your text, a suggestion and one silent dot. It shows no menus in the window, no toolbar, no title, no word count, no status line and no labels.
+The main writing window shows your text, a suggestion and one dot. It shows no menus in the window, no toolbar, no title, no word count, no status line and no labels.
 
 ## Rules
 
-1. **Only the text.** On the writing surface, everything visible is writing or a suggestion, apart from the inspection dot and explicitly opened tools.
+1. **Only the text.** On the writing surface, everything visible is writing or a suggestion, apart from the inspection dot, explicitly opened tools, and the back arrow when editing a file opened from settings.
 2. **One typeface.** Geist Mono, from the Geist family by Vercel (v1.9.2, SIL Open Font License). The app ships the font in `design/fonts/`. It never falls back to a system font.
 3. **No accent colour.** Everything is black, white and grey. The caret is white.
 4. **Black for writing.** White is reserved for context inspection, not a light theme.
-5. **No ornament.** It uses no borders, shadows, gradients, blur, rounded panels or icons inside the window.
+5. **No ornament.** It uses no borders, shadows, gradients, blur, rounded panels or decorative icons inside the window.
 
 ## Colour
 
@@ -52,12 +52,14 @@ The writing window shows your text, a suggestion and one silent dot. It shows no
 
 Cmd+I or the 8 px dot opens the white settings view (see [settings sketch, variant C](design/sketches/settings.html)). The dot turns black and the inline ghost disappears. The draft, selection and undo history stay intact. Use Geist Mono 12/20 on white, in black and grey only.
 
+A small ← goes back one level: sheet → draft, graph → sheet, and a settings-opened file → the page that opened it. It stays at the top left outside the scroll area and below the window controls, in the same regular 12/20 mono as the inline settings symbols. Black on white, Ink on black; no fill, border or label. Cmd+[ and Esc do the same, with the same short back cue when sound is on. Esc first dismisses a ghost or word menu, restores a rewrite, or cancels IME composition when those are active. The dot and Cmd+I still toggle between writing and settings; in a settings-opened file they return to its source page.
+
 - **Downloads** is one box above the features. It shows the active checkpoint and a thin progress bar, then queued transfers (⋯). Stop an active transfer or cancel a queued one here. On first launch without any installed completion model, the app starts the recommended Gemma E2B once. Interrupted or cancelled downloads can be resumed; partial bytes are retained. Text never leaves the Mac.
 - **Features** come first: Tab suggestions (⇥), Word choices (w%), and Rewrite selection (▒). Each card shows its gesture and a tiny black-editor example. A missing model shows a download size and a Get action, not a dead switch. Tab suggestions lists the completion choices; ● marks the one in use, ○ an installed alternative. Use selects it explicitly. Remove asks for Yes or Keep before deleting. Word choices and Surprise share the Gemma E2B artifact when available; no second transfer or independent removal for the shared file.
-- **Your voice** lists writing samples with an on/off switch, token count, share line (5–100%), Open and Delete. Drag the line or use its arrow keys to change the share. New text, Open and Open prompt.md use the ordinary black editor. Dot or Cmd+I saves and returns to the settings scroll position; closing settings restores the original draft. The editable live preview is not an inline offer and sends neither display nor acceptance feedback.
+- **Your voice** lists writing samples with an on/off switch, token count, share line (5–100%), Open and Delete. Drag the line or use its arrow keys to change the share. New text, Open and Open prompt.md use the ordinary black editor. Returning saves the file and restores the previous settings page at its scroll position; closing settings restores the original draft. The editable live preview is not an inline offer and sends neither display nor acceptance feedback.
 - **Fine-tune** has creativity and suggestion-length choices and the persistent grammar, typing sound and surprise switches. When the word model is missing, Surprise offers Get instead of a switch. Wide windows put the cards in a row and voice and tuning side by side. Narrow windows stack them in one scrollable column.
 - **Context budget** is below voice and fine-tuning. The 3 px bar fills by total / context window (at least 2 px when any token is used). Inside the fill, the draft share is grey. A dash means count unavailable. A quiet note calls out when voice outweighs draft.
-- **Show as graph (advanced)** switches to the [original instrument](design/sketches/context-instrument.html), in the same white view. Texts wire into prompt.md, the model and its preview. Line weight follows share; off wires are dashed grey. Drag titles to place nodes; offsets and the graph preference are saved. The switch is at the top in graph mode so returning to the sheet is one step.
+- **Show as graph (advanced)** switches to the [original instrument](design/sketches/context-instrument.html), in the same white view. Texts wire into prompt.md, the model and its preview. Line weight follows share; off wires are dashed grey. Drag titles to place nodes; offsets and the graph preference are saved. The switch is at the top in graph mode and also returns to the sheet. Returning from the graph restores the sheet’s scroll position.
 
 ## App icon
 

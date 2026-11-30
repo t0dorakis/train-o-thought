@@ -249,7 +249,7 @@ impl State {
                 self.changed(tx);
                 true
             }
-            _ => false,
+            _ => self.back_key(k, tx),
         }
     }
     fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
@@ -268,7 +268,7 @@ impl State {
             changed = true;
         }
         changed |= self.poll_context(now, tx);
-        if !self.inspector.open && !self.editing_context() {
+        if self.inspector.page().is_none() && !self.editing_context() {
             changed |= self.poll_words(now, tx);
         }
         changed |= self.poll_diffuse(now, tx);
@@ -335,8 +335,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .window_drag()
         .on_hover_change(|s: &mut State, over, _| s.near_top = over);
     let status = s.bundle.as_ref().and_then(|bundle| bundle.line(left));
-    if s.inspector.open {
-        return ui::view(s, w, titlebar);
+    if let Some(page) = s.inspector.page() {
+        return ui::view(s, page, w, titlebar);
     }
     let preview = s.diffuse_preview().or_else(|| s.preview());
     let shown = preview.as_ref().unwrap_or(&s.edit);
@@ -483,7 +483,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = s.word_overlays(root, cx);
         root = s.diffuse_overlay(root, cx, left, width);
     }
-    let root = root.child(titlebar);
+    let mut root = root.child(titlebar);
+    if s.editing_context() {
+        root = root.child(ui::back(true, "Back to settings"));
+    }
     if let Some(status) = status {
         root.child(status)
     } else {

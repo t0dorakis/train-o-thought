@@ -364,7 +364,7 @@ impl State {
     fn qualifies(&self, a: usize, b: usize) -> bool {
         let span = &self.edit.text[a..b];
         self.engine.is_some()
-            && !self.inspector.open
+            && self.inspector.page().is_none()
             && !self.editing_context()
             && !self.edit.is_composing()
             && span.chars().count() <= MAX_CHARS

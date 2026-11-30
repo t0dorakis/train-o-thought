@@ -1,11 +1,13 @@
 use crate::{Cue, Outcome, State, engine, ink, markdown, storage};
-use rune::{Color, El, KeyEvent, Latest, TextEdit, Tx, Waker, el};
+use rune::{Color, El, Key, KeyEvent, Latest, TextEdit, Tx, Waker, el};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     io,
     path::PathBuf,
+    rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -87,8 +89,23 @@ struct Draft {
     saved: mpsc::Receiver<()>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingsPage {
+    Sheet,
+    Graph,
+}
+
+enum Screen {
+    Writing,
+    Settings(SettingsPage),
+    Document {
+        from: SettingsPage,
+        draft: Box<Draft>,
+    },
+}
+
 pub struct Inspector {
-    pub open: bool,
+    screen: Screen,
     pub settings: Option<engine::Settings>,
     pub snapshot: Option<Context>,
     pub catalog: Option<Vec<engine::Checkpoint>>,
@@ -108,10 +125,10 @@ pub struct Inspector {
     pub prefs: Preferences,
     pub share_drag: Option<(String, f32)>,
     pub node_drag: Option<(String, [f32; 2])>,
-    pub graph_scroll: std::rc::Rc<std::cell::Cell<f32>>,
-    pub restore_graph_scroll: bool,
+    sheet_scroll: Rc<Cell<f32>>,
+    graph_scroll: Rc<Cell<f32>>,
+    pub restore_settings_scroll: bool,
     preferences_path: Option<PathBuf>,
-    draft: Option<Draft>,
     waker: Option<Waker>,
     requests: Option<mpsc::Sender<Request>>,
     replies: Option<mpsc::Receiver<Reply>>,
@@ -137,7 +154,7 @@ impl Inspector {
         Self {
             preferences_path,
             prefs,
-            open: false,
+            screen: Screen::Writing,
             settings: None,
             snapshot: None,
             catalog: None,
@@ -154,9 +171,9 @@ impl Inspector {
             error: None,
             share_drag: None,
             node_drag: None,
+            sheet_scroll: Default::default(),
             graph_scroll: Default::default(),
-            restore_graph_scroll: false,
-            draft: None,
+            restore_settings_scroll: false,
             waker: None,
             requests: None,
             replies: None,
@@ -166,6 +183,20 @@ impl Inspector {
             trial_due: None,
             trial_answer: Latest::default(),
             trial_lane: Arc::default(),
+        }
+    }
+
+    pub fn page(&self) -> Option<SettingsPage> {
+        match self.screen {
+            Screen::Settings(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    pub fn scroll(&self, page: SettingsPage) -> &Rc<Cell<f32>> {
+        match page {
+            SettingsPage::Sheet => &self.sheet_scroll,
+            SettingsPage::Graph => &self.graph_scroll,
         }
     }
 
@@ -495,7 +526,7 @@ impl State {
     }
 
     pub fn poll_context(&mut self, now: f64, tx: &mut Tx) -> bool {
-        if let Some(draft) = &self.inspector.draft
+        if let Screen::Document { draft, .. } = &self.inspector.screen
             && draft.saved.try_iter().count() > 0
         {
             self.enqueue(Request::Rescan);
@@ -551,7 +582,7 @@ impl State {
             changed = true;
         }
         // Reflect queue changes made by another HTTP client, too.
-        if self.inspector.open
+        if self.inspector.page().is_some()
             && self
                 .inspector
                 .catalog
@@ -587,12 +618,15 @@ impl State {
                 self.inspector.settings = Some(settings);
                 self.inspector.error = None;
             } else {
-                if self.inspector.open && self.inspector.error.is_none() {
+                if self.inspector.page().is_some() && self.inspector.error.is_none() {
                     self.sound.play(Cue::Error);
                 }
                 self.inspector.error = Some(format!("{failure} · reopen to retry"));
             }
-            if self.inspector.open && !self.settings_pending() && self.inspector.error.is_none() {
+            if self.inspector.page().is_some()
+                && !self.settings_pending()
+                && self.inspector.error.is_none()
+            {
                 self.request_context();
             }
             changed = true;
@@ -604,7 +638,7 @@ impl State {
         if let Some(due) = self.inspector.trial_due {
             if now + 0.0001 >= due {
                 self.inspector.trial_due = None;
-                if self.inspector.open && !self.settings_pending() {
+                if self.inspector.page().is_some() && !self.settings_pending() {
                     self.request_trial();
                 } else {
                     self.save_seed();
@@ -625,54 +659,124 @@ impl State {
         if self.edit.is_composing() {
             return;
         }
-        self.sound.play(if self.inspector.open {
+        self.sound.play(if self.inspector.page().is_some() {
             Cue::SettingsOut
         } else {
             Cue::SettingsIn
         });
-        self.flip_context(tx);
+        match self.inspector.screen {
+            Screen::Writing => {
+                self.finish_word_press(Outcome::Deviated);
+                self.clear(Outcome::Superseded, Some(tx.clock()));
+                self.close_words();
+                self.leave_diffuse();
+                let page = if self.inspector.prefs.show_graph {
+                    SettingsPage::Graph
+                } else {
+                    SettingsPage::Sheet
+                };
+                self.inspector.sheet_scroll.set(0.);
+                self.inspector.graph_scroll.set(0.);
+                self.enter_settings(page, tx);
+            }
+            Screen::Settings(_) => self.leave_settings(Screen::Writing, tx),
+            Screen::Document { .. } => self.return_from_document(tx),
+        }
     }
 
-    fn flip_context(&mut self, tx: &mut Tx) {
-        self.inspector.open = !self.inspector.open;
+    fn clear_confirmations(&mut self) {
         self.inspector.confirm_delete = None;
         self.inspector.confirm_model = None;
-        if self.inspector.open {
-            self.finish_word_press(Outcome::Deviated);
-            self.clear(Outcome::Superseded, Some(tx.clock()));
-            self.close_words();
-            self.leave_diffuse();
-            self.inspector.restore_graph_scroll = self.editing_context();
-            if self.editing_context() {
-                self.finish_context_edit();
-                self.grammar.invalidate(tx.clock());
-                self.words_changed(tx.clock());
-            }
-            self.inspector.snapshot = None;
-            self.enqueue(Request::Read);
-            self.refresh_models();
-        } else {
-            self.inspector.context.cancel();
-            self.save_seed();
-            self.stop_trial();
-            self.needs_focus = true;
-            self.follow_caret = true;
-            self.active_at = tx.clock();
-        }
+    }
+
+    fn enter_settings(&mut self, page: SettingsPage, tx: &mut Tx) {
+        self.inspector.screen = Screen::Settings(page);
+        self.clear_confirmations();
+        self.inspector.restore_settings_scroll = true;
+        self.inspector.snapshot = None;
+        self.enqueue(Request::Read);
+        self.refresh_models();
         tx.settle();
     }
 
-    pub fn editing_context(&self) -> bool {
-        self.inspector.draft.is_some()
+    fn leave_settings(&mut self, screen: Screen, tx: &mut Tx) {
+        self.inspector.screen = screen;
+        self.clear_confirmations();
+        self.inspector.context.cancel();
+        self.save_seed();
+        self.stop_trial();
+        self.needs_focus = true;
+        self.follow_caret = true;
+        self.active_at = tx.clock();
+        tx.settle();
     }
 
-    pub fn finish_context_edit(&mut self) {
-        if let Some(draft) = self.inspector.draft.take() {
-            self.edit = draft.edit;
-            self.saver = draft.saver; // Drop flushes the last queued Markdown snapshot.
-            self.reset_editor();
-            self.enqueue(Request::Rescan);
+    pub fn switch_settings_page(&mut self, page: SettingsPage, tx: &mut Tx) {
+        if page == SettingsPage::Graph {
+            self.inspector.scroll(page).set(0.);
         }
+        self.inspector.screen = Screen::Settings(page);
+        self.clear_confirmations();
+        self.inspector.prefs.show_graph = page == SettingsPage::Graph;
+        self.inspector.persist();
+        self.inspector.restore_settings_scroll = true;
+        tx.instant();
+    }
+
+    pub fn editing_context(&self) -> bool {
+        matches!(self.inspector.screen, Screen::Document { .. })
+    }
+
+    fn return_from_document(&mut self, tx: &mut Tx) {
+        if let Some(page) = self.finish_context_edit() {
+            self.grammar.invalidate(tx.clock());
+            self.words_changed(tx.clock());
+            self.enter_settings(page, tx);
+        }
+    }
+
+    pub fn finish_context_edit(&mut self) -> Option<SettingsPage> {
+        if !self.editing_context() {
+            return None;
+        }
+        let Screen::Document { from, draft } =
+            std::mem::replace(&mut self.inspector.screen, Screen::Writing)
+        else {
+            unreachable!();
+        };
+        self.edit = draft.edit;
+        self.saver = draft.saver; // Drop flushes the last queued Markdown snapshot.
+        self.reset_editor();
+        self.enqueue(Request::Rescan);
+        Some(from)
+    }
+
+    pub fn go_back(&mut self, tx: &mut Tx) -> bool {
+        if self.edit.is_composing() {
+            return false;
+        }
+        match self.inspector.screen {
+            Screen::Writing => return false,
+            Screen::Settings(SettingsPage::Sheet) => self.leave_settings(Screen::Writing, tx),
+            Screen::Settings(SettingsPage::Graph) => {
+                self.switch_settings_page(SettingsPage::Sheet, tx)
+            }
+            Screen::Document { .. } => self.return_from_document(tx),
+        }
+        self.sound.play(Cue::Back);
+        true
+    }
+
+    pub fn back_key(&mut self, key: &KeyEvent, tx: &mut Tx) -> bool {
+        let back = !key.mods.shift
+            && !key.mods.alt
+            && !key.mods.ctrl
+            && (key.is_command('[') || (key.key == Key::Escape && !key.mods.cmd));
+        back && (if tx.key_repeat() {
+            !matches!(self.inspector.screen, Screen::Writing)
+        } else {
+            self.go_back(tx)
+        })
     }
 
     fn reset_editor(&mut self) {
@@ -708,6 +812,9 @@ impl State {
     }
 
     fn open_context_file(&mut self, path: io::Result<PathBuf>, cue: Cue, tx: &mut Tx) {
+        let Some(from) = self.inspector.page() else {
+            return;
+        };
         match path.and_then(|p| std::fs::read_to_string(&p).map(|text| (p, text))) {
             Ok((path, text)) => {
                 if cue == Cue::NewText {
@@ -716,7 +823,7 @@ impl State {
                 }
                 let w = self.inspector.waker.clone().unwrap();
                 let (send, saved) = mpsc::channel();
-                self.inspector.draft = Some(Draft {
+                let draft = Box::new(Draft {
                     edit: std::mem::replace(&mut self.edit, TextEdit::new(text)),
                     saver: std::mem::replace(
                         &mut self.saver,
@@ -731,7 +838,7 @@ impl State {
                 self.sound.play(cue);
                 self.grammar.invalidate(tx.clock());
                 self.words_changed(tx.clock());
-                self.flip_context(tx);
+                self.leave_settings(Screen::Document { from, draft }, tx);
             }
             Err(e) => {
                 self.sound.play(Cue::Error);
@@ -746,14 +853,14 @@ impl State {
             self.toggle_context(tx);
             return true;
         }
-        false
+        self.back_key(key, tx)
     }
 
     pub fn context_dot(&self, width: f32) -> El {
-        let (label, color) = if self.inspector.open {
-            ("Return to writing", Color::BLACK)
-        } else {
-            ("Open context settings", ink("#E6E6E6"))
+        let (label, color) = match self.inspector.screen {
+            Screen::Settings(_) => ("Return to writing", Color::BLACK),
+            Screen::Document { .. } => ("Return to settings", ink("#E6E6E6")),
+            Screen::Writing => ("Open context settings", ink("#E6E6E6")),
         };
         el().key("context-dot")
             .role("button")

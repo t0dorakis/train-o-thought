@@ -1,4 +1,4 @@
-//! Small, stateless views for the white surface. `settings` binds them to app state.
+//! Small, stateless controls and the settings view.
 pub(crate) mod settings;
 
 pub use settings::view;
@@ -27,6 +27,26 @@ pub fn label(value: impl Into<String>, subdued: bool) -> El {
         .font(FONT)
         .color(if subdued { quiet() } else { Color::BLACK })
 }
+/// The same top-left position in both themes, below the native traffic lights.
+pub fn back(dark: bool, destination: &'static str) -> El {
+    el().key("back")
+        .role("button")
+        .label_static(destination)
+        .focusable(true)
+        .cursor(Cursor::Pointer)
+        .size(32., 28.)
+        .absolute(8., 28.)
+        .center()
+        .child(label("←", false).key("back-glyph").color(if dark {
+            ink("#E6E6E6")
+        } else {
+            Color::BLACK
+        }))
+        .on_press_tx(|s: &mut crate::State, tx| {
+            s.go_back(tx);
+        })
+}
+
 fn heading(value: &str) -> El {
     label(value, false).font(BOLD)
 }

@@ -1,22 +1,23 @@
 use super::*;
 use crate::{
     Cue, State,
+    context::SettingsPage,
     engine::{Checkpoint, Sample, Settings, Transfer},
     graph,
 };
 use rune::{Phase, ScrollSpec, text_input};
 use serde_json::json;
 
-pub fn view(s: &State, w: f32, titlebar: El) -> El {
+pub fn view(s: &State, active: SettingsPage, w: f32, titlebar: El) -> El {
     let margin = if w >= 760. { 48. } else { 16. };
     let width = (w - 2. * margin).max(1.);
-    let mut page = col().w(width).ml(margin).pt(56.).pb(32.).gap(20.);
+    let mut page = col().w(width).ml(margin).pb(32.).gap(20.);
     if let Some(error) = &s.inspector.error {
         page = page.child(copy(error, true).key("context-status"));
     } else if s.inspector.settings.is_none() {
         page = page.child(label("…", true).key("context-status"));
     }
-    if s.inspector.prefs.show_graph {
+    if active == SettingsPage::Graph {
         page = page.child(advanced(true)).child(graph::budget(s, width));
         if let Some(settings) = &s.inspector.settings {
             page = page.child(graph::graph(s, settings, width));
@@ -25,19 +26,24 @@ pub fn view(s: &State, w: f32, titlebar: El) -> El {
     } else {
         page = page.child(sheet(s, width));
     }
-    let scroll = s.inspector.graph_scroll.clone();
+    let key = if active == SettingsPage::Graph {
+        "graph-scroll"
+    } else {
+        "sheet-scroll"
+    };
+    let scroll = s.inspector.scroll(active).clone();
+    let offset = scroll.get();
     let mut viewport = col()
-        .key("context-view")
+        .key(key)
         .w_full()
-        .h_full()
+        .grow(1.)
         .scroll(ScrollSpec::default())
         .on_scroll_offset(move |pos| scroll.set(pos.offset[1]))
         .child(page);
-    if s.inspector.restore_graph_scroll {
-        let offset = s.inspector.graph_scroll.get();
+    if s.inspector.restore_settings_scroll {
         viewport = viewport.on_layout_tx(move |s: &mut State, _, tx| {
-            s.inspector.restore_graph_scroll = false;
-            tx.scroll_to_instant("context-view", 0., offset);
+            s.inspector.restore_settings_scroll = false;
+            tx.scroll_to_instant(key, 0., offset);
         });
     }
     col()
@@ -45,9 +51,25 @@ pub fn view(s: &State, w: f32, titlebar: El) -> El {
         .w_full()
         .h_full()
         .fill(Color::WHITE)
-        .child(viewport)
+        .on_key_preview(State::back_key)
+        .child(
+            col()
+                .key("context-view")
+                .w_full()
+                .h_full()
+                .pt(56.)
+                .child(viewport),
+        )
         .child(titlebar)
         .child(s.context_dot(w))
+        .child(back(
+            false,
+            if active == SettingsPage::Graph {
+                "Back to settings"
+            } else {
+                "Back to writing"
+            },
+        ))
 }
 
 fn advanced(on: bool) -> El {
@@ -61,12 +83,14 @@ fn advanced(on: bool) -> El {
         .child(toggle("Show as graph", on).key("show-graph").on_press_tx(
             move |s: &mut State, tx| {
                 s.sound.play(Cue::toggle(!on));
-                s.inspector.prefs.show_graph = !on;
-                s.inspector.confirm_model = None;
-                s.inspector.confirm_delete = None;
-                s.inspector.persist();
-                tx.scroll_to_instant("context-view", 0., 0.);
-                tx.instant();
+                s.switch_settings_page(
+                    if on {
+                        SettingsPage::Sheet
+                    } else {
+                        SettingsPage::Graph
+                    },
+                    tx,
+                );
             },
         ))
 }
