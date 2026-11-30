@@ -6,7 +6,7 @@ This directory is the maintained source for verifying what the writer sees and h
 
 - Release binaries built at the head under test; `.agents/skills/verify/scripts/doctor 8791` shows no `FAIL`.
 - Every drive runs through `look`, which uses a temporary `TOT_HOME` and a default size of 1080x720.
-- Pick exactly one engine per drive: `--fake-suggest`, `--context-fixture`, `--diffuse-fixture`, or `TOT_ENGINE_URL` for a private engine from `smoke <port> --hold`. Never the owner's 8765.
+- Pick exactly one engine per drive: `--fake-suggest`, `--context-fixture`, `--diffuse-fixture`, or `TOT_ENGINE_URL` for a private engine from `smoke <port> --hold`. Never the installed app’s sidecar.
 
 ## Driving conventions
 
@@ -28,4 +28,4 @@ This directory is the maintained source for verifying what the writer sees and h
 - [Grammar](./grammar.md): Cmd+G, dotted marks and the fix menu.
 - [White view](./white-view.md): Cmd+I or the dot, the context graph, individual model installs and removal, and switches.
 - [Sound](./sound.md): typing and Tab sounds, the on/off switch and the listen file.
-- [Installed first launch](./first-launch.md): copy the app from the DMG, set up Python, retry, and reopen offline.
+- [Installed first launch](./first-launch.md): copy the app from the DMG, open the white view without dependencies or weights, and optionally install a model or exercise Retry.

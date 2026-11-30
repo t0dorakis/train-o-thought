@@ -1,15 +1,7 @@
 /// The separator is shared with voice assembly; shape also catches partial separators.
-pub const SEPARATOR: &str = "\n\n* * *\n\n";
+pub(crate) const SEPARATOR: &str = "\n\n* * *\n\n";
 const DOC_CHARS: usize = 6000;
-
-pub fn base_prompt(samples: &str, text: &str) -> String {
-    parts(samples, text).concat()
-}
-
-pub(crate) fn parts<'a>(samples: &'a str, text: &'a str) -> [&'a str; 3] {
-    let separator = if samples.is_empty() { "" } else { SEPARATOR };
-    [samples, separator, doc_tail(text)]
-}
+pub(crate) const MAX_SENTENCES: usize = 1;
 
 pub(crate) struct Rendered {
     pub(crate) parts: Vec<Piece>,
@@ -74,7 +66,7 @@ pub(crate) fn render<'a>(
     Rendered { parts, prompt }
 }
 
-pub fn doc_tail(text: &str) -> &str {
+fn doc_tail(text: &str) -> &str {
     let text = text.trim_end_matches([' ', '\t']);
     let mut chars = text.char_indices().rev();
     if let Some((start, _)) = chars.nth(DOC_CHARS - 1)
@@ -91,27 +83,18 @@ pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
-/// Shape raw output as in the Python engine (not a linguistic sentence parser).
-pub fn shape(raw: &str, text: &str, max_sentences: usize, hit_limit: bool) -> String {
-    let stop = if max_sentences == 1 { "\n" } else { "\n\n" };
-    let raw = if max_sentences == 1 {
-        // Skip blank lines without trimming whitespace from the first real line.
-        let mut line = raw;
-        while let Some((first, rest)) = line.split_once('\n') {
-            if !first.trim_matches(is_space).is_empty() {
-                break;
-            }
-            line = rest;
+/// Keep the first sentence on the first nonblank line, preserving a leading space.
+pub(crate) fn shape(mut raw: &str, text: &str, hit_limit: bool) -> String {
+    while let Some((first, rest)) = raw.split_once('\n') {
+        if !first.trim_matches(is_space).is_empty() {
+            break;
         }
-        line
-    } else {
-        raw
-    };
+        raw = rest;
+    }
     let (line, hit_limit) = raw
-        .split_once(stop)
+        .split_once('\n')
         .map_or((raw, hit_limit), |(line, _)| (line, false));
-    let line = line.replace('\n', " ");
-    let mut s = &line[..];
+    let mut s = line;
     for (i, _) in line.match_indices('*') {
         let mut after = line[i + 1..].chars();
         let next = after.next();
@@ -142,11 +125,65 @@ pub fn shape(raw: &str, text: &str, max_sentences: usize, hit_limit: bool) -> St
                 _ => None,
             }
         });
-    if let Some(end) = ends.nth(max_sentences.max(1) - 1) {
+    if let Some(end) = ends.nth(MAX_SENTENCES - 1) {
         s = &s[..end];
     }
     if text.ends_with([' ', '\t', '\n']) {
         s = s.trim_start_matches(is_space);
     }
     s.trim_end_matches(is_space).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Prompt {
+        samples: String,
+        document: String,
+        prompt: String,
+        no_samples: String,
+    }
+
+    #[test]
+    fn default_prompt_golden() {
+        let fixture: Prompt =
+            serde_json::from_str(include_str!("../tests/fixtures/prompt.json")).unwrap();
+        let template = "{{voice}}\n\n* * *\n\n{{draft}}";
+        assert_eq!(
+            render(
+                template,
+                &fixture.document,
+                [("sample", fixture.samples.as_str())]
+            )
+            .prompt,
+            fixture.prompt
+        );
+        assert_eq!(
+            render(template, &fixture.document, []).prompt,
+            fixture.no_samples
+        );
+    }
+
+    #[test]
+    fn document_window_counts_unicode_scalars_and_drops_partial_word() {
+        let chars = "é🍏".repeat(2998);
+        let tail = format!("ab {chars}!"); // Exactly 6,000 scalars, no dropped prefix.
+        assert_eq!(doc_tail(&tail), tail);
+        assert_eq!(doc_tail(&format!("長{tail} \t")), format!("{chars}!"));
+        assert_eq!(doc_tail(&"🍏".repeat(6001)), "🍏".repeat(6000));
+        assert_eq!(doc_tail("word \n \t"), "word \n");
+    }
+
+    #[test]
+    fn shape_golden() {
+        type Case = (String, String, bool, String);
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../tests/fixtures/shape.json")).unwrap();
+        for (raw, doc, hit_limit, expected) in cases {
+            assert_eq!(shape(&raw, &doc, hit_limit), expected, "{raw:?}");
+        }
+    }
 }

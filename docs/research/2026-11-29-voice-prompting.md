@@ -9,6 +9,8 @@ source-count: 28
 
 # Prompting a base model to continue in the owner's voice
 
+> Status 2026-11-30: the recorded prompt comparison used the previous runtime; the archived scorer is not needed for native GGUF benchmarking. The default template still places chosen voice samples before the draft.
+
 **Question.** The owner asked: "How does the model even know the initial text should be treated as my voice?" He also asked what popular writing-improvement skills can teach us. This page answers both. It ends with candidate `prompt.md` templates and a way to choose between them without leaking his texts into Git.
 
 **Method.** Web search and page fetches on 2026-11-29. I opened every linked page. Several papers were read at the abstract only; those entries say so and cite only the abstract. Code facts come from `engine-rs/src/prompt.rs`, `models.rs`, `bench.rs`, `compare.rs` and `engine/words.py` on branch `fb-voice`.

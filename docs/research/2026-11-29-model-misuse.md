@@ -9,6 +9,8 @@ source-count: 46
 
 # Using and misusing unusual models to write
 
+> Status 2026-11-30: the concept pages remain research; the shipped Dream interaction is selection rewrite, not a switch away from Tab completion.
+
 **Question.** The owner asked (translated): "Create a few artifacts on how unusual models could be used or misused to write texts. A free research topic." He also wants to switch between Tab completion and a diffusion model, and asked whether diffusion needs a different kind of creative interaction.
 
 **Method.** Web search and page fetches on 2026-11-29. Entries marked *(opened)* rest on the linked page, which I fetched and read. Entries marked *(search only)* rest on search-result text; the page refused automated fetches or I did not open it. The source count covers opened pages only. Models already covered in [Weirder models](2026-11-29-weird-models.md) (Talkie, vec2text, the diffusion models, SAEs for Gemma 4 E2B) are linked there; this page adds artists, tools and interaction ideas. I ran no model. Three concept pages (diffusion desk, loom, misuse lab) were built from canned data alongside this page and are not part of the repository.

@@ -17,12 +17,12 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tot_engine::{
     Config, DiffuseConfig, State,
     fast::{FastWorker, GenerationRequest},
-    prompt::SEPARATOR,
     router,
 };
 
-const GOOD: &str = include_str!("fixtures/mlx-success.json");
-const BLANK: &str = include_str!("fixtures/mlx-blank.json");
+const SEPARATOR: &str = "\n\n* * *\n\n";
+const GOOD: &str = include_str!("fixtures/completion-success.json");
+const BLANK: &str = include_str!("fixtures/completion-blank.json");
 
 struct Server {
     port: u16,

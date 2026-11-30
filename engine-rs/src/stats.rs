@@ -1,4 +1,4 @@
-//! Reporting over the Python-compatible event log. No inference or server needed.
+//! Reporting over the local event log. No inference or server needed.
 
 use crate::{config::event_log_path, events::unix_now};
 use serde::Deserialize;

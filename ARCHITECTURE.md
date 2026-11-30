@@ -24,9 +24,9 @@
 
 **Voice.** No training. The engine renders `prompt.md` with the enabled texts and the draft; each text contributes its chosen share. Word alternatives and surprise use a separate Gemma context and no voice texts.
 
-## Measured
+## Measuring
 
-One Python-era run (2026-11-27, M4 Max 36 GB, 20 cuts of one test text, warm cache): Gemma 4 E2B base 113 ms p50 and 55% first-word match; E4B base 180 ms and 25%; Inkling 2 Mini 2.3 s and 65%. The slow second tier that used Inkling was removed in #18. Measure the current pipeline with `tot-engine bench` ([engine-rs/README.md](engine-rs/README.md#tools)).
+Measure current completion latency and first-word match with `tot-engine bench` ([engine-rs/README.md](engine-rs/README.md#tools)). Compare rewrite measurements with the [native Dream experiments](docs/research/2026-11-30-dream-hill-climb.md).
 
 ## Decisions
 

@@ -249,7 +249,7 @@ fn handle(mut conn: TcpStream, shared: &Mutex<Data>) -> io::Result<()> {
                 "/health" => json!({"ok":true}),
                 "/v1/completions" => {
                     let mut reply: Value = serde_json::from_str(include_str!(
-                        "../../engine-rs/tests/fixtures/mlx-success.json"
+                        "../../engine-rs/tests/fixtures/completion-success.json"
                     ))
                     .unwrap();
                     if body["prompt"]

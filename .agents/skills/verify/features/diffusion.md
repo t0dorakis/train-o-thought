@@ -27,11 +27,11 @@ Preconditions: baseline. `--diffuse-fixture` streams canned states for any span 
 - **Mid-crystallize:** `.agents/skills/verify/scripts/look diffuse 'Rain fell. We were walking at the river. Then night came.' '[{"t":0.2,"type":"drag","x":293,"y":126,"dx":296,"dur":0.3},{"t":1.3,"type":"click","key":"diffuse-hint"}]' 2.35 --diffuse-fixture --video`
   Proof: `editor` reads the first rewrite inline, a `diffuse-alt-N` row still holds glyphs; look at `app/proof/work/look/diffuse.png` and the MP4.
 - **Keep row 1:** add `{"t":3.5,"type":"key","name":"Down"},{"t":3.8,"type":"key","name":"Enter"}` and use 4.0 as the time (a `{"t":1.3,"type":"key","name":"Tab"}` start works the same as the click). Proof: `draft after` holds "We were sitting by the water.".
-- **Real model:** start a private engine (`scripts/smoke 8791 --hold`; it takes the model slot), then the same `look` (with the click or Tab) with `TOT_ENGINE_URL=http://127.0.0.1:8791` instead of `--diffuse-fixture`, at 4-6 s. The first selection loads Dream (about 2.5 s, 5 GB). `look.log` has `tot-diffuse start/first-state/first-final/done ms=` lines.
+- **Real model:** take the verification model slot and start `engine/run.sh` on a free private port with a temporary `TOT_HOME`, `TOT_WORDS_MODEL=` and `TOT_FAST_MODEL=disabled-for-dream-proof`. Use a `TOT_MODELS_DIR` with Dream installed but no completion model with that id. Drive the same `look` (with the click or Tab) with `TOT_ENGINE_URL` pointing at that port instead of `--diffuse-fixture`, at 4–6 s. Stop your engine and release the lock after the drive. The first selection loads Dream (about 2.5 s, 5 GB). `look.log` has `tot-diffuse start/first-state/first-final/done ms=` lines.
 
 ## Gotchas
 
-- Dream adds about 5 GB beside the completion model; the smoke keeps words off, so the two still fit. Do not test against the owner's 8765.
-- Spans over about 16 tokens get fewer steps than tokens and read worse; short sentences are the honest demo.
+- Dream uses about 5 GB on its own. Under the shared one-model limit, do not use the completion smoke as the backend for this drive.
+- Spans over 11 tokens get fewer steps than tokens and can read worse; short sentences are the honest demo.
 - Coordinates move with `--size`; read the selection from `editor.selection` in the tree.
 - A `click` on `diffuse-hint` needs the mark in the tree at that moment (from 1.2 s here); earlier, use Tab.

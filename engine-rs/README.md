@@ -31,7 +31,7 @@ Select an installed GGUF such as `gemma-4-E2B-Q4_K_M` in the white view, or set 
 
 The white view installs pinned GGUFs with license and provenance files. `engine/models.json` records repositories, revisions, names, lengths and SHA-256 digests. Partial downloads under `$TOT_MODELS_DIR/.downloads` can resume. Completed checkpoints publish atomically and need no restart. One transfer runs at a time. No text or prompts are sent to Hugging Face.
 
-Custom completion models can be placed in `<id>/model.gguf` or configured explicitly with `TOT_FAST_MODEL_DIR` (a path to a file, despite the variable name). Symlinked model directories and files are not registered or removed. Old MLX installs (including Nano.Imp) are not read or removed.
+Custom completion models can be placed in `<id>/model.gguf` or configured explicitly with `TOT_FAST_MODEL_DIR` (a path to a file, despite the variable name). Symlinked model directories and files are not registered or removed. Old non-GGUF installs are not read or removed.
 
 The catalog's redistribution flag means redistribution is permitted **subject to the upstream terms**, not that the app redistributes anything:
 
@@ -70,7 +70,7 @@ Environment variables are read at startup. Model installations and deletions are
 |---|---|---|
 | `TOT_HOME` | `~/Documents/Train of Thought` | `prompt.md` (created if missing), `samples/`, `.train-o-thought/` |
 | `TOT_SAMPLES` | `$TOT_HOME/samples` | Texts, read recursively; symlinks are skipped |
-| `TOT_ENGINE_PORT` | `8765` | App API on IPv4 loopback |
+| `TOT_ENGINE_PORT` | `8765` (standalone), `0` (app-owned sidecar) | App API on IPv4 loopback; `0` lets the OS choose the port |
 | `TOT_MODELS_DIR` | `models/` in the main checkout | GGUF installs; in the app bundle this defaults to the support directory's `models/` |
 | `TOT_FAST_MODEL` | `gemma-4-E2B-Q4_K_M` | Default completion model id |
 | `TOT_FAST_MODEL_DIR` | unset | Explicit local GGUF path, not removable through the registry |

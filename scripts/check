@@ -1,12 +1,11 @@
 #!/bin/bash
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-usage() { echo 'usage: scripts/check [app|engine|experiments|all] [--replay]' >&2; exit 2; }
+usage() { echo 'usage: scripts/check [app|engine|all] [--replay]' >&2; exit 2; }
 case ${1:-all} in
   app) crates=(app);;
   engine) crates=(engine-rs);;
-  experiments) crates=(experiments/pmetal);;
-  all) crates=(app engine-rs experiments/pmetal);;
+  all) crates=(app engine-rs);;
   *) usage;;
 esac
 if [[ $# -gt 1 ]]; then

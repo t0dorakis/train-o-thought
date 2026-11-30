@@ -1,8 +1,8 @@
 use crate::{
     State,
     fast::{LOGPROBS, STREAM, TOP_LOGPROBS},
-    prompt::{Piece, is_space},
-    suggest::{MAX_SENTENCES, STOP, SuggestRequest},
+    prompt::{MAX_SENTENCES, Piece, is_space},
+    suggest::{STOP, SuggestRequest},
 };
 use axum::{Json, extract::State as ExtractState, http::StatusCode};
 use serde::Serialize;

@@ -6,7 +6,7 @@ use std::{
 
 pub(crate) fn body(path: &Path) -> std::io::Result<String> {
     let bytes = fs::read(path)?;
-    // Match Python's errors="ignore" and universal newlines.
+    // Ignore malformed UTF-8 and normalize newlines.
     let body: String = bytes.utf8_chunks().map(|chunk| chunk.valid()).collect();
     Ok(body
         .replace("\r\n", "\n")

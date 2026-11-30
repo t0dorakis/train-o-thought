@@ -16,11 +16,10 @@ not overlap; wait for dependencies to land on main before dispatching dependent 
 2. Update the lead checkout to match `origin/main`. Set up one untracked mission JSON file and
    run the preflight in [Herdr setup](reference/herdr.md). Dispatch Pi workers with the same
    file the watch uses. Include the other workers' ownership in each brief.
-3. Assign private loopback ports and, if needed, separate Compose projects. Workers must not
-   restart or modify lead-owned services. For Train of Thought, the lead may own engine port
-   8765 and model port 8081. Use 8790 plus the issue number for a private engine and verify the
-   port is free. Use the shared model-slot lock described in [Verify](../verify/SKILL.md)
-   before loading a model; keep the shared weights read-only.
+3. Assign private loopback ports and, if needed, separate Compose projects. The installed app
+   owns its sidecar on an ephemeral port; never stop or modify a process you did not start.
+   Use 8790 plus the issue number for a private engine and verify the port is free. Use the shared
+   model-slot lock described in [Verify](../verify/SKILL.md) and keep shared weights read-only.
 
 ## Follow the reports
 

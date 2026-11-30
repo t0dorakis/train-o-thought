@@ -25,7 +25,7 @@ Status: draft for discussion.
 
 - Mac with Apple silicon only. My machine is an M4 Max with 36 GB of memory.
 - Suggestions must feel instant. The target is under 300 ms until the first word appears.
-- The app runs on Rune. The completion model is Gemma 4 E2B base.
+- The app runs on Rune. The default completion model is Gemma 4 E2B base.
 - Plain files. My texts live as Markdown files in a folder I choose. I can leave the app at any time.
 
 **Train of Thought is not.**

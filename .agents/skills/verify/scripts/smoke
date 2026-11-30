@@ -4,12 +4,12 @@ set -eu
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 port=${1:-8791}
 hold=${2:-}
-(( port >= 8790 )) || { echo "use a port from 8790 up; 8765 belongs to the owner" >&2; exit 2; }
+(( port >= 8790 )) || { echo "use a private port from 8790 up" >&2; exit 2; }
 if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then echo "port $port is taken" >&2; exit 1; fi
 slot="$HOME/dev/_scratch/mephisto/model-slot"
 until mkdir "$slot" 2>/dev/null; do echo "waiting for $slot ($(cat "$slot/owner" 2>/dev/null))" >&2; sleep 5; done
 echo "verify-smoke $$ port $port" > "$slot/owner"
-out="$root/app/proof/work/smoke"
+out="${TOT_PROOF_DIR:-$root/app/proof/work}/smoke"
 mkdir -p "$out"
 home=$(mktemp -d)
 pid=

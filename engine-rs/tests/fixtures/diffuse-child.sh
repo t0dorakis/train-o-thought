@@ -1,5 +1,5 @@
 #!/bin/sh
-# Stands in for engine/diffuse_worker.py. The model directory argument is a log path.
+# Shell fixture for the diffusion route tests. The argument is a log path.
 log="$1"
 echo start >> "$log"
 printf '%s\n' '{"ready":true,"model":"dream-fixture"}'

@@ -7,7 +7,8 @@ target/
 app/build.log
 app/proof/work/
 /.mephisto-proof/
-/REPORT.md
+REPORT*.md
+*.orig
 .venv/
 __pycache__/
 node_modules/

@@ -1,6 +1,6 @@
 # The seam between app and engine
 
-The app talks to the engine only over HTTP on loopback: `http://127.0.0.1:8765`, or `TOT_ENGINE_URL`. The app never builds prompts and treats model ids as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
+The app talks to the engine only over HTTP on IPv4 loopback. An installed app starts its own sidecar on an ephemeral port by default. `TOT_ENGINE_URL` selects an already running engine; a source build without it defaults to `http://127.0.0.1:8765`. The app never builds prompts and treats model ids as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
 
 ## Suggestions
 
@@ -35,7 +35,7 @@ The app talks to the engine only over HTTP on loopback: `http://127.0.0.1:8765`,
 
 - `POST /diffuse` with `{"before": "<text before the span>", "span": "<selected text>", "after": "<text after it>"}` rewrites the span so it fits both sides. The span holds 1 to 300 characters; anything else returns 400. A span over 64 tokens ends the stream with the error frame. The engine keeps a window around the span (the last 3,000 characters before and the first 1,500 after, then 192 tokens before and 96 after in the worker).
 - Success is 200 with `Content-Type: application/x-ndjson`, one JSON object per line, in this order:
-  - `{"alts": 3, "tokens": 12, "steps": 12}` once: how many alternatives follow, the span length in tokens and the number of denoising steps (backend-dependent, never more than the token count or 16).
+  - `{"alts": 3, "tokens": 12, "steps": 12}` once: how many alternatives follow, the span length in tokens and the number of denoising steps (native Dream uses the smaller of the token count and 11).
   - `{"alt": 0, "step": 1, "state": [" When", 3, " fell", 2]}` per step: the alternative's current state. Strings are settled text; integers count tokens that are still noise. States cover the span without its leading and trailing whitespace. These lines are optional: a backend without intermediate states sends none, and the app reveals the final text itself.
   - `{"alt": 0, "text": "<replacement>", "keep": true}` per alternative: the exact text that replaces `span`, including its leading and trailing whitespace. `keep` is false for a repeat of an earlier alternative or of the original; the app drops it.
   - `{"done": true, "model": "dream-v0-base-7b-Q4_K_M", "ms": 980}` last. A cancelled run ends with `{"done": true, "cancelled": true}` and a failed one with `{"done": true, "error": "diffusion failed"}`.

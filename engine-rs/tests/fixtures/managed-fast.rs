@@ -91,7 +91,7 @@ fn serve(mut stream: TcpStream, root: &Path, incarnation: usize) -> std::io::Res
         _ => panic!("unexpected fixture request: {request:?}"),
     };
     let body = if status == 200 && request[0] == "POST" {
-        include_str!("mlx-success.json")
+        include_str!("completion-success.json")
     } else {
         ""
     };

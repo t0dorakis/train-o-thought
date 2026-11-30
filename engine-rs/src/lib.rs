@@ -9,7 +9,7 @@ pub mod fast;
 mod inference;
 mod model_tokenizer;
 mod models;
-pub mod prompt;
+mod prompt;
 mod registry;
 mod settings;
 pub mod stats;

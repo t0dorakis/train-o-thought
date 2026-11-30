@@ -9,6 +9,8 @@ source-count: 53
 
 # Weirder models and other strange things to play with
 
+> Status 2026-11-30: model surveys are historical; only the pinned GGUF catalog defines supported models. Dream now rewrites selections in the native engine.
+
 **Question.** The owner asked (translated): "I'd like to use even weirder models that are a bit more unrestricted. What could be on the table for more creative, more artistic output? Or other interesting research models that don't only create words but other weird things we could play with."
 
 **Method.** Web search and page fetches on 2026-11-29. I checked every linked model against the Hugging Face API (repo exists, creation date, license, parameter count, base or instruct) and searched the Hub for MLX and GGUF conversions. EQ-Bench rows use the leaderboard's own model names. The source count covers the 53 linked pages I opened, not the API lookups. "HF created" is the repo creation date, which can precede the public release. Engine facts come from the installed `mlx-lm` 0.32.2 (`sample_utils.py`, `server.py`, `models/`), `engine/words.py`, `engine-rs/src/fast.rs` and `DESIGN.md`. I downloaded no weights, ran no model and did not call the engine. Speed on this Mac is unmeasured for every new model here; "Tab-speed" below means "small enough that it might be".

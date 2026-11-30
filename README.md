@@ -8,13 +8,13 @@ Pause while writing to see a grey inline completion. Tab accepts it and Esc dism
 
 On Apple silicon with macOS 14 Sonoma or later, open the DMG, drag Train of Thought to Applications, then open it once.
 If macOS blocks the unsigned app, go to System Settings → Privacy & Security → Open Anyway and confirm.
-First launch works offline and does not install any dependencies. No model weights are included. Open the white view (Cmd+I) to download Gemma 4 E2B for Tab, and the separate words model for word choices and Cmd+P, or Dream for selection rewrites. Only model downloads need internet. Existing MLX model folders are left untouched.
+First launch works offline and does not install any dependencies. No model weights are included. Open the white view (Cmd+I) to download Gemma 4 E2B for Tab, and the separate words model for word choices and Cmd+P, or Dream for selection rewrites. Only model downloads need internet. The app does not read or remove old non-GGUF installs.
 
-Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the version in `app/Cargo.toml`). The script prints a draft-only GitHub release command; pass `--draft` to create the draft instead of just printing it. Artifacts go in `dist/`.
+Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the version in `app/Cargo.toml`). The script prints a draft-only GitHub release command; pass `--draft` to create the draft instead of just printing it. Artifacts go in `dist/`. The site’s download link points to [the latest GitHub release](https://github.com/t0dorakis/train-o-thought/releases/latest); verify that the published release includes both artifacts.
 
 ## Run from source
 
-On Apple silicon, install the pinned Rust toolchain, CMake and the Xcode command-line tools (Clang/libclang). No Python or uv is needed for normal development or checks. The launcher does not download weights; install GGUFs in the white view. Run `scripts/check all --replay` to exercise the editor and engine without models.
+On Apple silicon, install the pinned Rust toolchain, CMake and the Xcode command-line tools (Clang/libclang). No Python or uv is needed for normal development or checks. The launcher does not download weights; install GGUFs in the white view. Install `cargo-deny`, then run `scripts/check all --replay` to exercise the editor and engine without models.
 
 ```sh
 (cd engine-rs && cargo build --release --locked)
@@ -34,8 +34,6 @@ engine-rs/target/release/tot-engine voice essay.md --name essays
 
 The editor imports Markdown and plain text. For a PDF, export it as text first, or install Poppler for the optional command-line importer.
 
-The historical research harnesses under `experiments/` are unchanged. They are not part of the app, engine, or routine checks.
-
 ## Read next
 
 - [PRODUCT.md](PRODUCT.md): who it is for and what it must do.
@@ -43,6 +41,7 @@ The historical research harnesses under `experiments/` are unchanged. They are n
 - [DESIGN.md](DESIGN.md): how it looks, behaves and sounds.
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the parts fit.
 - [engine-rs/README.md](engine-rs/README.md): engine configuration, stats and benchmarking.
+- [docs/research/](docs/research/): dated evidence and archived experiments.
 
 The repo and binary use the short name `train-o-thought`.
 

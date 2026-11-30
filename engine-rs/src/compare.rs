@@ -4,7 +4,7 @@ use crate::{
     fast::{FastWorker, GenerationRequest},
     models::Models,
     prompt::shape,
-    suggest::{MAX_SENTENCES, STOP},
+    suggest::STOP,
 };
 use serde_json::{Value, json};
 use std::{
@@ -52,7 +52,6 @@ pub async fn run(text: String) -> Result<(), Box<dyn Error>> {
         let suggestion = shape(
             &result.text,
             &text,
-            MAX_SENTENCES,
             result.finish_reason == "length"
                 && result.completion_tokens >= selection.choices.tokens,
         );

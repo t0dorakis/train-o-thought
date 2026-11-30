@@ -1,5 +1,7 @@
 # Hex: what Train of Thought can simplify
 
+> Status 2026-11-30: #39–#44 landed ready-to-load artifacts, the native sidecar and the offline-first DMG. Read the top-level README for current install instructions.
+
 **Recommendation.** Copy Hex's *delivery boundary*, not its speech stack: ship a native app without model weights, and install pinned, inference-ready artifacts without converting them on the writer's Mac. We already have a registry and verified transfers; simplify those rather than replace them.
 
 - **First:** publish ready-to-load checkpoints where redistribution permits. Remove install-time conversion once every supported catalog entry has an equivalent artifact. Keep artifact verification and the existing local-model escape hatch.

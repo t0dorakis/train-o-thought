@@ -56,7 +56,7 @@ impl ManagedFast {
     }
 
     fn spawn(&self, model: &str) -> io::Result<Child> {
-        // Match MLX's SO_REUSEADDR so a previous incarnation's closed TCP
+        // Use SO_REUSEADDR so a previous incarnation's closed TCP
         // connections don't prevent a restart. A live listener still conflicts.
         let socket = tokio::net::TcpSocket::new_v6()?;
         socket.set_reuseaddr(true)?;
@@ -245,7 +245,7 @@ impl Supervisor {
         slot.child = Some(self.config.spawn(model)?);
         while slot.alive() {
             if worker.probe().await {
-                // Stock MLX may report healthy while its generation thread is
+                // A server may report healthy while its generation thread is
                 // still loading. One synthetic token proves the lane is usable.
                 worker
                     .infer(GenerationRequest {

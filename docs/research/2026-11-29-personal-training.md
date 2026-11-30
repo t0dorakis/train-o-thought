@@ -9,6 +9,8 @@ source-count: 37
 
 # Training a personal layer on the owner's writing
 
+> Status 2026-11-30: training remains research, not an app feature. Its runtime and export assumptions predate the native GGUF engine.
+
 **Question.** The owner asked: "I'd be interested in training my own model, or post-training a model that already has a good foundation, so it really has my own writing style. Something that can run for a long time on a GPU at home, or a small cloud rental for a couple of days, if that makes sense." This page answers what makes sense for one writer, which tools fit his Mac and a possible NVIDIA card, how the result gets back into the engine, and how we know it beats today's prompt-only setup.
 
 **Method.** Web search and page fetches on 2026-11-29. I opened every source cited below; abstract-only reads say so. Tool facts come from the installed mlx-lm 0.32.2 source in the main checkout's `engine/.venv` (`lora.py`, `fuse.py`, `convert.py`, `server.py`, `tuner/`), from `engine-rs/` and from the model directories under `models/`. Event counts come from a read-only count of the owner's `events.jsonl`; only totals appear here. I downloaded no weights and trained or ran no model, so every speed and hour figure below is an estimate unless a source is named.

@@ -1,5 +1,7 @@
 # Dream on Metal: where the rewrite time went
 
+> Status 2026-11-30: #43’s native Dream sampler shipped; the table records the tested variants, not current proof commands. The [engine README](../../engine-rs/README.md#diffusion) describes the shipped backend.
+
 M4 Max, 36 GB; one Dream Q4_K_M, SHA-256 `900edb50ef08928066ea10fa49df4db40ae7de0c4d2db6b26b2969f70facccc0`. Issue #42’s `cases.py` and `bench.py`, private engine on 8833, model-slot lock, unchanged input strings including both sides of the ferry selection. Median of five warm HTTP requests per case after one discarded request. Each cell is **first state / first final / end of three alternatives**, milliseconds. Same weights and release build settings throughout. Rows are different runs, not interleaved pairs: power/thermal state affects the full pass substantially. No result cache across requests.
 
 | Change and hypothesis | 2 tokens | 12 tokens | 27 tokens | Decision |

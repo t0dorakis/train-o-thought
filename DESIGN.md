@@ -50,7 +50,7 @@ The writing window shows your text, a suggestion and one silent dot. It shows no
 
 ## Context settings
 
-See [the approved instrument and superseded map sketches](design/sketches/).
+See the [approved instrument sketch](design/sketches/context-instrument.html) for the layout concept; the live controls are specified below.
 
 Cmd+I or the 8 px dot opens the white view, the only settings surface. The dot turns black. The draft and its selection stay intact; the inline ghost disappears.
 

@@ -20,7 +20,6 @@ pub(crate) struct SuggestRequest {
 }
 
 pub(crate) const MAX_TOKENS: u32 = 12;
-pub(crate) const MAX_SENTENCES: usize = 1;
 // A worker newline stop can swallow the first token of a useful completion.
 // Generate within the token budget, then find the first nonempty line locally.
 pub(crate) const STOP: &[&str] = &[];
@@ -96,7 +95,6 @@ pub(crate) async fn suggest(
         offer.suggestion = shape(
             &generated.text,
             &draft,
-            MAX_SENTENCES,
             generated.finish_reason == "length" && generated.completion_tokens >= choices.tokens,
         );
     }

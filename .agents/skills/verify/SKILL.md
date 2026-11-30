@@ -22,7 +22,6 @@ Run everything from the repo root, on the head you will push. Done means every c
 | `engine/` launcher | real-model smoke |
 | `engine/models.json` or registry transfer/preparation | + download the smallest catalog checkpoint via `/models/download` on a private port and temporary `TOT_MODELS_DIR`, then remove via `/models/delete` |
 | `docs/seam.md`, or a route on either side | the `app/` and `engine-rs/` rows + `scripts/engine-journey fake` (models stubbed, ephemeral port by default) |
-| `experiments/` | `scripts/check experiments` |
 | `deny.toml`, `scripts/` | `scripts/check all --replay` |
 | `.agents/skills/verify/scripts/` | run the changed helper once as this page shows it |
 
@@ -56,7 +55,7 @@ Read-only. It checks that both binaries are newer than their sources, that the s
 ```
 
 - Arguments: a name, the draft before the run, the events as JSON, and the moment in seconds that the tree and PNG show.
-- Engine: `--fake-suggest TEXT` stubs every model answer (and turns diffusion off); `--context-fixture` serves a loopback stub for the white view; `--diffuse-fixture` streams canned `/diffuse` states; `TOT_ENGINE_URL=http://127.0.0.1:<port>` uses a private real engine (`scripts/smoke <port> --hold`). It refuses the owner's 8765.
+- Engine: `--fake-suggest TEXT` stubs every model answer (and turns diffusion off); `--context-fixture` serves a loopback stub for the white view; `--diffuse-fixture` streams canned `/diffuse` states; `TOT_ENGINE_URL=http://127.0.0.1:<port>` uses a private real engine (`scripts/smoke <port> --hold`). The source default port is refused to prevent accidental tests against a non-private engine.
 - Events: `type` (`text`, `every`), `key` (`name`, `"cmd": true` for shortcuts), `click` and `move` (a tree `key`, or `x` and `y`), `drag` (`x`, `y`, `dx`, `dy`, `dur`), `wheel` and `mark`.
 - Handles: element keys from the tree (`editor`, `ghost`, `context-dot`, `word-list`, `label-0`). Each word is keyed by its byte range (`8:15`); click the centre of its `rect`.
 - Options: `--size 390x720` for the narrow layout, `--video` for an MP4 when the change moves.
@@ -82,7 +81,7 @@ It takes the model slot (`~/dev/_scratch/mephisto/model-slot`, waiting while ano
 
 ## Evidence
 
-By default evidence lands in the ignored `app/proof/work/`; `TOT_PROOF_DIR` overrides the Rust proof output: `look/<name>.{md,json,tree,png,log}`, `snap/*.png`, `smoke/{suggest.txt,engine.log}`, `fake/` for the journey. Proof standards:
+By default evidence lands in the ignored `app/proof/work/`; `TOT_PROOF_DIR` overrides the Rust proof output and smoke output root: `look/<name>.{md,json,tree,png,log}`, `snap/*.png`, `smoke/{suggest.txt,engine.log}`, `fake/` for the journey. Proof standards:
 
 - Drive the writer's path: keys, clicks and the real engine routes. `--fake-suggest` stands in for the model only.
 - Keep the action and the result: the events JSON, the tree after, and the draft file after (the app saves it).
@@ -91,4 +90,4 @@ By default evidence lands in the ignored `app/proof/work/`; `TOT_PROOF_DIR` over
 
 ## Cleanup
 
-App runs and `look` exit by themselves and delete their temporary home. `smoke` stops its own engine by process id and frees the slot, also on Ctrl+C. After a crash, stop only a process you started (`kill -TERM <pid>`), `rmdir ~/dev/_scratch/mephisto/model-slot` if you took it, and rerun the doctor. Never stop the engine on 8765, its workers, or any process you did not start. Cleanup never deletes `app/proof/work/`; that is the evidence.
+App runs and `look` exit by themselves and delete their temporary home. `smoke` stops its own engine by process id and frees the slot, also on Ctrl+C. After a crash, stop only a process you started (`kill -TERM <pid>`), `rmdir ~/dev/_scratch/mephisto/model-slot` if you took it, and rerun the doctor. Never stop the installed app’s sidecar or any process you did not start. Cleanup never deletes `app/proof/work/`; that is the evidence.
