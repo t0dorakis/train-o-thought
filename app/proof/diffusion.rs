@@ -37,10 +37,13 @@ fn run(
         "keep" | "text-only" => {
             assert!(cues.contains(&"RewriteDown") && cues.last() == Some(&"RewriteKeep"));
             if name == "text-only" {
-                assert!(!cues.iter().any(|c| c.starts_with("Grain(")));
+                assert!(!cues.iter().any(|c| c.starts_with("Texture(")));
             }
         }
-        "escape" => assert!(cues.ends_with(&["Restore"]) && !cues.contains(&"Land")),
+        "escape" => {
+            assert!(cues.contains(&"Dissolve") && cues.iter().any(|c| c.starts_with("Texture(")));
+            assert!(cues.ends_with(&["Restore"]) && !cues.contains(&"Land"));
+        }
         _ => {}
     }
     (cap.nodes, requests(&server))
@@ -287,7 +290,14 @@ pub fn check() {
                 assert_eq!(cues.last(), Some(&"Land"));
                 let masks: Vec<usize> = cues
                     .iter()
-                    .filter_map(|cue| cue.strip_prefix("Grain(")?.strip_suffix(')')?.parse().ok())
+                    .filter_map(|cue| {
+                        let (remaining, total) = cue
+                            .strip_prefix("Texture(")?
+                            .strip_suffix(')')?
+                            .split_once('/')?;
+                        assert_eq!(total, "18");
+                        remaining.parse().ok()
+                    })
                     .collect();
                 assert!(
                     masks.first().is_some_and(|&n| (12..18).contains(&n)),

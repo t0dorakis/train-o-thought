@@ -63,7 +63,7 @@ struct Run {
     done: bool,
     failed: bool,
     landed: bool,
-    sounded_masks: Option<usize>,
+    sounded_masks: Option<(usize, usize)>,
 }
 
 impl Drop for Run {
@@ -298,20 +298,22 @@ impl Run {
         self.selected = shown[next as usize];
     }
 
-    fn masked_tokens(&self) -> Option<usize> {
+    fn mask_counts(&self) -> Option<(usize, usize)> {
         self.first_state.then(|| {
-            self.alts
-                .iter()
-                .filter(|alt| alt.text.is_none())
-                .fold(0usize, |total, alt| {
-                    let n = alt.state.as_ref().map_or(self.tokens, |state| {
-                        state.iter().fold(0usize, |sum, seg| match seg {
-                            Seg::Masked(n) => sum.saturating_add(*n),
-                            Seg::Text(_) => sum,
-                        })
+            let remaining =
+                self.alts
+                    .iter()
+                    .filter(|alt| alt.text.is_none())
+                    .fold(0usize, |total, alt| {
+                        let n = alt.state.as_ref().map_or(self.tokens, |state| {
+                            state.iter().fold(0usize, |sum, seg| match seg {
+                                Seg::Masked(n) => sum.saturating_add(*n),
+                                Seg::Text(_) => sum,
+                            })
+                        });
+                        total.saturating_add(n)
                     });
-                    total.saturating_add(n)
-                })
+            (remaining, self.tokens.saturating_mul(self.alts.len()))
         })
     }
 
@@ -327,19 +329,20 @@ impl Run {
                 sound.play(Cue::Land);
             }
             self.landed = true;
-        } else if opened {
-            // An open frame can arrive in the same poll as the first state.
-            sound.play(Cue::Dissolve);
-        } else if self.open
-            && let Some(masked) = self.masked_tokens()
-            && self.sounded_masks.replace(masked) != Some(masked)
+            return;
+        }
+        if opened {
+            timing("open", self);
+            sound.start_diffusion();
+        }
+        // Open and the first state can arrive in one poll. Publish the newest
+        // density without restarting the dissolve or queuing a voice per step.
+        if self.open
+            && !self.done
+            && let Some((masked, total)) = self.mask_counts()
+            && self.sounded_masks.replace((masked, total)) != Some((masked, total))
         {
-            if masked == 0 {
-                sound.cancel_diffusion();
-            } else {
-                // One grain cluster for the latest visible state, never a backlog of ticks.
-                sound.play(Cue::Grain(masked));
-            }
+            sound.diffuse_masks(masked, total);
         }
     }
 

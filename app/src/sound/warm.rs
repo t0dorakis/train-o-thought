@@ -56,7 +56,6 @@ pub(super) enum Color {
     Bell,
     Bloom,
     Breath,
-    Grain,
     Thud,
 }
 impl Color {
@@ -72,7 +71,6 @@ impl Color {
             Self::Bell => (0.005, 1200., 1.1),
             Self::Bloom => (0.008, 1120., -0.72),
             Self::Breath => (0.006, 650., 2.3),
-            Self::Grain => (0.003, 950., 1.3),
             Self::Thud => (0.005, 600., 0.35),
         }
     }
@@ -173,7 +171,7 @@ impl Note {
                 fundamental * (1. + 0.55 * sin(2. * p) * strike(0.06)) + 0.20 * sin(self.twin)
             }
             Color::Bloom => 0.70 * saw(p, step) + 0.36 * sin(2. * p),
-            Color::Breath | Color::Grain => {
+            Color::Breath => {
                 self.seed ^= self.seed << 13;
                 self.seed ^= self.seed >> 17;
                 self.seed ^= self.seed << 5;
@@ -251,24 +249,6 @@ impl Phrase {
         let (color, notes): (_, &[(i8, u16, u16)]) = match cue {
             RewriteMark => (Tine, &[(2, 0, 44), (4, 16, 54)]),
             Dissolve => (Breath, &[(-5, 0, 180)]),
-            Cue::Grain(masked) => {
-                let n = masked.clamp(1, 24) as u16;
-                let degree = [12, 9, 7, 4, 2, 0][usize::from(n - 1) / 4];
-                let mut grain = Self::new(Color::Grain, rate, 0.055, &[(degree, 0, 28 + 3 * n)]);
-                grain.notes[0].sweep = f32::from(n) * 0.085;
-                if n > 3 {
-                    grain.notes[1] = Note::new(
-                        Color::Grain,
-                        pitch(degree + 12),
-                        f32::from(22 - n / 2) / 1000.,
-                        0.029,
-                        0.022,
-                        rate,
-                    );
-                    grain.notes[1].sweep = grain.notes[0].sweep;
-                }
-                return grain;
-            }
             Land => {
                 let mut phrase = Self::new(Bloom, rate, 0.064, &[(0, 0, 194)]);
                 phrase.notes[1] = Note::new(Felt, pitch(7), 0.087, 0.106, 0.043, rate);

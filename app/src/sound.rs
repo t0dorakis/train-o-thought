@@ -4,7 +4,10 @@ use rtrb::{Producer, RingBuffer};
 use rune::{Key, KeyEvent};
 use serde::{Deserialize, Serialize};
 
+mod texture;
 mod warm;
+
+use texture::TextureVoice;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,7 +39,6 @@ use std::{
 pub(crate) enum Cue {
     RewriteMark,
     Dissolve,
-    Grain(usize), // Remaining masked tokens across the visible alternatives.
     Land,
     RewriteUp,
     RewriteDown,
@@ -76,7 +78,7 @@ impl Cue {
         if on { Self::TextOn } else { Self::TextOff }
     }
     fn follows_diffusion(self) -> bool {
-        matches!(self, Self::Dissolve | Self::Grain(_) | Self::Land)
+        matches!(self, Self::Dissolve | Self::Land)
     }
 }
 
@@ -132,17 +134,25 @@ pub(crate) struct Sound {
 impl Sound {
     pub(crate) fn new() -> Self {
         let proof = std::env::var("TOT_PROOF_SOUND").ok();
-        let output = match (rune::is_headless(), proof.as_deref()) {
-            (true, Some("live")) => Output::start(Probe::Latency),
-            (true, Some("no-device")) => Output::start(Probe::NoDevice),
+        let headless = rune::is_headless();
+        let output = match (headless, proof.as_deref()) {
+            (true, Some("live")) => Output::start(Probe::Latency, None),
+            (true, Some("no-device")) => Output::start(Probe::NoDevice, None),
+            (true, Some("capture")) => {
+                let path = std::env::var_os("TOT_PROOF_SOUND_WAV").expect("capture WAV path");
+                Output::start(
+                    Probe::Off,
+                    Some(open_wav(path.as_ref()).expect("open capture WAV")),
+                )
+            }
             (true, _) => None,
-            (false, _) => Output::start(Probe::Off),
+            (false, _) => Output::start(Probe::Off, None),
         };
         Self {
             enabled: true,
             palette: Palette::default(),
             started: false,
-            trace: rune::is_headless() && proof.as_deref() == Some("trace"),
+            trace: headless && matches!(proof.as_deref(), Some("trace" | "capture")),
             output,
         }
     }
@@ -166,6 +176,7 @@ impl Sound {
         if let Some(output) = &self.output {
             if !enabled {
                 output.controls.startup.store(false, Relaxed);
+                output.controls.texture.store(0, Relaxed);
             }
             // Low bit is mute; upper bits change even if both flips occur in one buffer.
             output.controls.mute_epoch.fetch_add(1, Relaxed);
@@ -204,8 +215,30 @@ impl Sound {
             .map_or(0, |o| o.controls.diffusion.load(Relaxed));
         self.strike(Strike::Cue(cue, epoch), Instant::now());
     }
+    pub(crate) fn start_diffusion(&mut self) {
+        if self.enabled
+            && let Some(o) = &self.output
+        {
+            o.controls.texture.store(TextureVoice::FULL, Relaxed);
+        }
+        self.play(Cue::Dissolve);
+    }
+    pub(crate) fn diffuse_masks(&self, masked: usize, total: usize) {
+        if !self.enabled {
+            return;
+        }
+        if self.trace {
+            eprintln!("tot-cue Texture({masked}/{total})");
+        }
+        if let Some(o) = &self.output {
+            o.controls
+                .texture
+                .store(TextureVoice::density(masked, total), Relaxed);
+        }
+    }
     pub(crate) fn cancel_diffusion(&self) {
         if let Some(o) = &self.output {
+            o.controls.texture.store(0, Relaxed);
             o.controls.diffusion.fetch_add(1, Relaxed);
         }
     }
@@ -235,6 +268,7 @@ struct Controls {
     rough: AtomicBool,
     startup: AtomicBool,
     diffusion: AtomicUsize,
+    texture: AtomicUsize,
 }
 enum Reading {
     Startup,
@@ -243,20 +277,32 @@ enum Reading {
 struct Output {
     keys: Producer<Hit>,
     controls: Arc<Controls>,
-    _stop: mpsc::Sender<()>, // Dropping the editor disconnects the audio owner without joining it.
+    stop: mpsc::Sender<()>, // Dropping the editor disconnects the audio owner without joining it.
+    capture: Option<std::thread::JoinHandle<()>>,
+}
+impl Drop for Output {
+    fn drop(&mut self) {
+        // Wait for the WAV header to be finalized only in the headless proof run.
+        if let Some(capture) = self.capture.take() {
+            let _ = self.stop.send(());
+            capture.join().expect("sound capture");
+        }
+    }
 }
 impl Output {
-    fn start(probe: Probe) -> Option<Self> {
+    fn start(probe: Probe, capture: Option<Wav>) -> Option<Self> {
         let controls = Arc::new(Controls {
             mute_epoch: AtomicUsize::new(0),
             rough: AtomicBool::new(false),
             startup: AtomicBool::new(false),
             diffusion: AtomicUsize::new(0),
+            texture: AtomicUsize::new(0),
         });
         let (keys, mut input) = RingBuffer::<Hit>::new(QUEUE_SIZE);
         let (stop, stopped) = mpsc::channel();
         let playing = controls.clone();
-        std::thread::Builder::new()
+        let capturing = capture.is_some();
+        let thread = std::thread::Builder::new()
             .name("tot-sound".into())
             .spawn(move || {
                 let (mut report, mut readings) = if probe == Probe::Latency {
@@ -265,68 +311,80 @@ impl Output {
                 } else {
                     (None, None)
                 };
-                let device = (probe != Probe::NoDevice)
-                    .then(|| cpal::default_host().default_output_device())
-                    .flatten();
-                let Some(device) = device else {
-                    if probe != Probe::Off {
-                        eprintln!("tot-sound no output device");
-                    }
-                    return;
+                let hardware = if capture.is_none() {
+                    let device = (probe != Probe::NoDevice)
+                        .then(|| cpal::default_host().default_output_device())
+                        .flatten();
+                    let Some(device) = device else {
+                        if probe != Probe::Off {
+                            eprintln!("tot-sound no output device");
+                        }
+                        return;
+                    };
+                    let Ok(config) = device.default_output_config() else {
+                        return;
+                    };
+                    Some((device, config.config())) // Keep the device's buffer size and rate.
+                } else {
+                    None
                 };
-                let Ok(config) = device.default_output_config() else {
-                    return;
-                };
-                let config = config.config(); // Keep the device's current buffer size and rate.
-                let channels = usize::from(config.channels);
-                let rate = config.sample_rate;
+                let (channels, rate) = hardware.as_ref().map_or((1, RENDER_RATE), |(_, config)| {
+                    (usize::from(config.channels), config.sample_rate)
+                });
                 let mut mixer = Mixer::new(rate);
                 let mut last_mute = 0;
+                let mut fill = move |data: &mut [f32]| {
+                    let count = input.slots();
+                    mixer.palette = if playing.rough.load(Relaxed) { Palette::Rough } else { Palette::Warm };
+                    let mute_epoch = playing.mute_epoch.load(Relaxed);
+                    let on = mute_epoch & 1 == 0;
+                    if last_mute != mute_epoch {
+                        mixer.silence();
+                        last_mute = mute_epoch;
+                    }
+                    if playing.startup.load(Relaxed) && playing.startup.swap(false, Relaxed) && on {
+                        mixer.hit(Strike::Startup, Instant::now());
+                        if let Some(report) = &mut report {
+                            let _ = report.push(Reading::Startup);
+                        }
+                    }
+                    mixer.diffusion_epoch(playing.diffusion.load(Relaxed));
+                    mixer.texture.target(playing.texture.load(Relaxed), mixer.palette);
+                    let mut hits = [const { None }; QUEUE_SIZE];
+                    for consumed in &mut hits[..count] {
+                        if let Ok(hit) = input.pop()
+                            && on
+                            && hit.mute_epoch == mute_epoch
+                            && hit.at.elapsed() < Duration::from_millis(50)
+                        {
+                            mixer.hit(hit.strike, hit.at);
+                            *consumed = Some(hit);
+                        }
+                    }
+                    if on {
+                        for frame in data.chunks_exact_mut(channels) {
+                            frame.fill(mixer.sample());
+                        }
+                    } else {
+                        data.fill(0.);
+                    }
+                    if let Some(report) = &mut report {
+                        let filled = Instant::now();
+                        for hit in hits[..count].iter().flatten() {
+                            let _ = report.push(Reading::Hit(
+                                hit.strike, filled - hit.at, data.len() / channels, rate,
+                            ));
+                        }
+                    }
+                };
+                if let Some(wav) = capture {
+                    capture_wav(wav, stopped, fill).expect("write capture WAV");
+                    return;
+                }
+                let Some((device, config)) = hardware else { return };
                 let Ok(stream) = device.build_output_stream(
                     config,
-                    move |data: &mut [f32], _| {
-                        let count = input.slots();
-                        mixer.palette = if playing.rough.load(Relaxed) { Palette::Rough } else { Palette::Warm };
-                        let mute_epoch = playing.mute_epoch.load(Relaxed);
-                        let on = mute_epoch & 1 == 0;
-                        if last_mute != mute_epoch {
-                            mixer.silence();
-                            last_mute = mute_epoch;
-                        }
-                        if playing.startup.load(Relaxed) && playing.startup.swap(false, Relaxed) && on {
-                            mixer.hit(Strike::Startup, Instant::now());
-                            if let Some(report) = &mut report {
-                                let _ = report.push(Reading::Startup);
-                            }
-                        }
-                        mixer.diffusion_epoch(playing.diffusion.load(Relaxed));
-                        let mut hits = [const { None }; QUEUE_SIZE];
-                        for consumed in &mut hits[..count] {
-                            if let Ok(hit) = input.pop()
-                                && on
-                                && hit.mute_epoch == mute_epoch
-                                && hit.at.elapsed() < Duration::from_millis(50)
-                            {
-                                mixer.hit(hit.strike, hit.at);
-                                *consumed = Some(hit);
-                            }
-                        }
-                        if on {
-                            for frame in data.chunks_exact_mut(channels) {
-                                frame.fill(mixer.sample());
-                            }
-                        } else {
-                            data.fill(0.);
-                        }
-                        if let Some(report) = &mut report {
-                            let filled = Instant::now();
-                            for hit in hits[..count].iter().flatten() {
-                                let _ = report.push(Reading::Hit(
-                                    hit.strike, filled - hit.at, data.len() / channels, rate,
-                                ));
-                            }
-                        }
-                    },
+                    move |data: &mut [f32], _| fill(data),
                     |_| {}, // A route change or unavailable output must not affect writing.
                     Some(Duration::from_millis(500)),
                 ) else {
@@ -363,7 +421,8 @@ impl Output {
         Some(Self {
             keys,
             controls,
-            _stop: stop,
+            stop,
+            capture: capturing.then_some(thread),
         })
     }
 }
@@ -400,6 +459,7 @@ struct Mixer {
     startup: RoughCue,
     interaction: RoughCue,
     diffusion: RoughCue,
+    texture: TextureVoice,
     epoch: usize,
     attack: f32,
     click_decay: f32,
@@ -423,6 +483,7 @@ impl Mixer {
             startup: RoughCue::default(),
             interaction: RoughCue::default(),
             diffusion: RoughCue::default(),
+            texture: TextureVoice::new(rate),
             epoch: 0,
             attack: 1. / (rate * 0.0007),
             click_decay: (-1. / (rate * 0.0015)).exp(),
@@ -565,6 +626,7 @@ impl Mixer {
         self.startup = RoughCue::default();
         self.interaction = RoughCue::default();
         self.diffusion = RoughCue::default();
+        self.texture.clear();
     }
     fn diffusion_epoch(&mut self, epoch: usize) {
         if self.epoch != epoch {
@@ -597,7 +659,8 @@ impl Mixer {
             + self.tab.sample()
             + self.startup.sample()
             + self.interaction.sample()
-            + self.diffusion.sample())
+            + self.diffusion.sample()
+            + self.texture.sample())
         .clamp(-1., 1.)
     }
 }
@@ -823,28 +886,9 @@ impl RoughCue {
         use Family::{Motor, Ratchet, Relay};
         // Recipes in Hz and milliseconds: single catches, paired latches, and
         // staggered knocks. Keep the pitch low and the transients dry, not bell-like.
-        let (family, recipe) = match cue {
+        let (family, recipe): (_, [(u16, u16, u16); 3]) = match cue {
             RewriteMark => (Ratchet, [(418, 0, 29), (242, 12, 34), (0, 0, 0)]),
             Dissolve => (Ratchet, [(132, 0, 78), (173, 17, 63), (0, 0, 0)]),
-            Grain(masked) => {
-                let n = masked.clamp(1, 255) as u16;
-                let hz = 336 - (210 * n) / (n + 12);
-                // Fewer mask cells: thinner, brighter grains, then a single tick.
-                let n = n.min(24);
-                let gap = 21 - n / 2;
-                (
-                    Ratchet,
-                    [
-                        (hz, 0, 21 + n / 2),
-                        if n > 2 { (hz + 38, gap, 18) } else { (0, 0, 0) },
-                        if n > 8 {
-                            (hz - 24, 2 * gap, 20)
-                        } else {
-                            (0, 0, 0)
-                        },
-                    ],
-                )
-            }
             Land => (Motor, [(207, 0, 67), (0, 0, 0), (0, 0, 0)]),
             RewriteUp => (Relay, [(238, 0, 22), (367, 11, 24), (0, 0, 0)]),
             RewriteDown => (Relay, [(367, 0, 22), (238, 11, 24), (0, 0, 0)]),
@@ -877,10 +921,6 @@ impl RoughCue {
         };
         let source = match cue {
             Dissolve => Source::PhaseSweep { from: 0.25, to: 1. },
-            Grain(masked) => Source::PhaseSweep {
-                from: 0.22 + 0.78 * masked.min(24) as f32 / 24.,
-                to: 0.,
-            },
             Land => Source::PhaseSweep { from: 0.05, to: 0. },
             Back => Source::Metal,
             Error => Source::Snarl,
@@ -969,6 +1009,30 @@ fn open_wav(out: &Path) -> Result<Wav, hound::Error> {
     )
 }
 
+// Call the same buffer fill as Core Audio (including queue expiry, mute and epochs),
+// paced at 48 kHz without opening a device. Use with Rune --realtime.
+fn capture_wav(
+    mut wav: Wav,
+    stopped: mpsc::Receiver<()>,
+    mut fill: impl FnMut(&mut [f32]),
+) -> Result<(), hound::Error> {
+    const PERIOD: Duration = Duration::from_millis(5);
+    let mut block = [0.; (RENDER_RATE / 200) as usize];
+    let mut next = Instant::now();
+    loop {
+        fill(&mut block);
+        for sample in block {
+            wav.write_sample((sample * f32::from(i16::MAX)).round() as i16)?;
+        }
+        next += PERIOD;
+        if stopped.recv_timeout(next.saturating_duration_since(Instant::now()))
+            != Err(mpsc::RecvTimeoutError::Timeout)
+        {
+            return wav.finalize();
+        }
+    }
+}
+
 fn write_wav(wav: &mut Wav, mix: &mut Mixer, ms: u64) -> Result<(), hound::Error> {
     for _ in 0..u64::from(RENDER_RATE) * ms / 1000 {
         wav.write_sample((mix.sample() * f32::from(i16::MAX)).round() as i16)?;
@@ -1020,10 +1084,6 @@ const PALETTE: &[Cue] = &{
     [
         RewriteMark,
         Dissolve,
-        Grain(16),
-        Grain(8),
-        Grain(3),
-        Grain(1),
         Land,
         RewriteUp,
         RewriteDown,
@@ -1073,7 +1133,9 @@ pub(crate) fn render_cues(out: &Path, index: &Path) -> Result<(), Box<dyn std::e
             mix.palette.label()
         )
         .unwrap();
-        mix.hit(strike, now + Duration::from_millis(ms));
+        if let Some(strike) = strike {
+            mix.hit(strike, now + Duration::from_millis(ms));
+        }
         write_wav(&mut wav, mix, gap)?;
         ms += gap;
         Ok(())
@@ -1083,29 +1145,38 @@ pub(crate) fn render_cues(out: &Path, index: &Path) -> Result<(), Box<dyn std::e
             // Give the two halves the same starting pitch, jitter and speed history.
             let mut mix = Mixer::new(RENDER_RATE);
             mix.palette = palette;
-            hit(&mut mix, strike, &label, gap)?;
+            hit(&mut mix, Some(strike), &label, gap)?;
         }
     }
     // Also hear how each palette follows a denoising run at natural spacing.
     for palette in [Palette::Rough, Palette::Warm] {
         mix.palette = palette;
-        for (cue, gap) in [
-            (Cue::Dissolve, 100),
-            (Cue::Grain(16), 85),
-            (Cue::Grain(8), 85),
-            (Cue::Grain(3), 85),
-            (Cue::Grain(1), 85),
-            (Cue::Land, 450),
-        ] {
-            let epoch = mix.epoch + 1;
-            mix.diffusion_epoch(epoch);
+        let epoch = mix.epoch + 1;
+        mix.diffusion_epoch(epoch);
+        mix.texture.target(TextureVoice::FULL, palette);
+        hit(
+            &mut mix,
+            Some(Strike::Cue(Cue::Dissolve, epoch)),
+            "Diffusion demo: Dissolve",
+            280,
+        )?;
+        for masks in [16, 8, 3, 1] {
+            mix.texture
+                .target(TextureVoice::density(masks, 24), palette);
             hit(
                 &mut mix,
-                Strike::Cue(cue, epoch),
-                &format!("Diffusion demo: {cue:?}"),
-                gap,
+                None,
+                &format!("Diffusion demo: {masks}/24 masks"),
+                135,
             )?;
         }
+        mix.texture.target(0, palette);
+        hit(
+            &mut mix,
+            Some(Strike::Cue(Cue::Land, epoch)),
+            "Diffusion demo: Land",
+            450,
+        )?;
     }
     wav.finalize()?;
     std::fs::write(index, cues)?;
@@ -1296,12 +1367,7 @@ mod tests {
     fn interaction_cues_have_distinct_timing_and_spectra_at_quiet_levels() {
         let mut signatures = std::collections::HashSet::new();
         let rate = 48_000.;
-        for cue in PALETTE
-            .iter()
-            .copied()
-            .filter(|c| !matches!(c, Cue::Grain(_)))
-            .chain((1..=24).map(Cue::Grain))
-        {
+        for &cue in PALETTE {
             let mut voice = RoughCue::interaction(cue, rate);
             let length = voice.end;
             assert!((0.020..=0.14).contains(&length), "{cue:?}: {length}");
@@ -1324,9 +1390,6 @@ mod tests {
                 .collect();
             assert!(signatures.insert(signature), "indistinguishable: {cue:?}");
         }
-        let dense = RoughCue::interaction(Cue::Grain(16), rate);
-        let sparse = RoughCue::interaction(Cue::Grain(1), rate);
-        assert!(dense.end > sparse.end && dense.pulses[0].hz < sparse.pulses[0].hz);
     }
 
     #[test]
@@ -1338,13 +1401,72 @@ mod tests {
             mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
             assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
             mix.diffusion_epoch(1);
-            mix.hit(Strike::Cue(Cue::Grain(16), 0), now);
+            mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
             for _ in 0..150 {
                 mix.sample();
             }
             assert_eq!(mix.sample(), 0.);
             mix.hit(Strike::Cue(Cue::Restore, 1), now);
             assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
+        }
+    }
+
+    #[test]
+    fn texture_spans_sparse_frames_resolves_and_releases() {
+        let now = Instant::now();
+        for rate in [44_100, 48_000, 96_000] {
+            for palette in [Palette::Warm, Palette::Rough] {
+                let mut mix = Mixer::new(rate);
+                mix.palette = palette;
+                assert_eq!(mix.sample(), 0.);
+                mix.texture.target(TextureVoice::FULL, palette);
+                mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
+                let crossings = |mix: &mut Mixer| {
+                    let mut count = 0;
+                    for _ in 0..20 {
+                        let mut peak = 0_f32;
+                        let mut previous = mix.sample();
+                        for _ in 0..rate / 50 {
+                            let next = mix.sample();
+                            peak = peak.max(next.abs());
+                            count += usize::from((next < 0.) != (previous < 0.));
+                            previous = next;
+                        }
+                        assert!((0.002..0.12).contains(&peak), "{palette:?}: {peak}");
+                    }
+                    count
+                };
+                let dense = crossings(&mut mix);
+                // Rapid, coalesced state changes do not add voices or reset the envelope.
+                for n in (0..=200).rev() {
+                    mix.texture.target(TextureVoice::density(n, 200), palette);
+                }
+                let sparse = crossings(&mut mix);
+                assert!(sparse > dense, "{palette:?}: {dense} -> {sparse}");
+                for landed in [true, false] {
+                    mix.texture.target(0, palette);
+                    mix.diffusion_epoch(mix.epoch + 1);
+                    if landed {
+                        mix.hit(Strike::Cue(Cue::Land, mix.epoch), now);
+                    }
+                    let frames = if landed {
+                        rate / 2
+                    } else {
+                        rate * 3 / 1000 + 2
+                    };
+                    let peak = (0..frames).map(|_| mix.sample().abs()).fold(0., f32::max);
+                    assert!((0.002..0.12).contains(&peak));
+                    assert_eq!(mix.sample(), 0.);
+                    if landed {
+                        mix.texture.target(TextureVoice::FULL, palette);
+                        crossings(&mut mix);
+                    }
+                }
+                mix.texture.target(TextureVoice::FULL, palette);
+                crossings(&mut mix);
+                mix.silence();
+                assert_eq!(mix.sample(), 0.);
+            }
         }
     }
 
@@ -1357,7 +1479,7 @@ mod tests {
         mix.hit(Strike::accept("word"), now);
         mix.hit(Strike::Startup, now);
         mix.hit(Strike::Cue(Cue::Word, 0), now);
-        mix.hit(Strike::Cue(Cue::Grain(5), 0), now);
+        mix.hit(Strike::Cue(Cue::Dissolve, 0), now);
         for _ in 0..100 {
             mix.sample();
         }
