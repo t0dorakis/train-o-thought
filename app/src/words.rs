@@ -33,6 +33,95 @@ struct Menu {
     download: Option<engine::Download>,
 }
 impl Menu {
+    fn has_list(&self) -> bool {
+        !self.choices.is_empty() || self.download.is_some()
+    }
+
+    fn list(&self, anchor: f32, width: f32) -> (f32, El) {
+        let small = TextStyle::new(12., 400.).mono().lh(20.);
+        let index = TextStyle::new(9., 400.).mono().lh(10.);
+        let grey = ink("#5C5C5C");
+        let sizes: Vec<_> = self
+            .choices
+            .iter()
+            .map(|(w, p)| {
+                let p = if p.is_empty() {
+                    0.
+                } else {
+                    rune::text::advance(p, index).ceil() + 2.
+                };
+                (
+                    (rune::text::advance(choice_label(w), small).ceil() + p).min(width),
+                    p,
+                )
+            })
+            .collect();
+        let total = sizes.iter().map(|(w, _)| w + 14.).sum::<f32>() - 14.;
+        let left = anchor.clamp(0., (width - total).max(0.));
+        let mut list = col()
+            .key("word-list")
+            .absolute(left, 0.)
+            .w(width - left)
+            .preserve_focus_on_press(true);
+        let mut y = 4.;
+        if let Some(msg) = &self.message {
+            let h = rune::text::measure(msg, &[], small, Some(width - left)).1;
+            list = list.child(
+                text(msg.clone())
+                    .key("grammar-message")
+                    .font(small)
+                    .color(grey)
+                    .absolute(0., y)
+                    .w_full()
+                    .wrap(),
+            );
+            y += h;
+        }
+        let mut x = 0.;
+        for (i, ((w, p), (size, pw))) in self.choices.iter().zip(sizes).enumerate() {
+            if x > 0. && left + x + size > width {
+                x = 0.;
+                y += 20.;
+            }
+            let mut choice = el()
+                .absolute(x, y)
+                .size(size, 20.)
+                .key(format!("choice-{i}"))
+                .preserve_focus_on_press(true)
+                .on_press_tx(move |s: &mut State, tx| {
+                    if let Some(m) = &mut s.words.menu {
+                        m.selected = i;
+                        s.keep_word(Cue::WordPick, tx);
+                    }
+                })
+                .child(
+                    text(choice_label(w).to_owned())
+                        .font(small)
+                        .w((size - pw).max(1.))
+                        .truncate()
+                        .color(if i == self.selected {
+                            ink("#E6E6E6")
+                        } else {
+                            grey
+                        })
+                        .key(format!("label-{i}")),
+                );
+            if !p.is_empty() {
+                choice = choice.child(
+                    text(p.clone())
+                        .font(index)
+                        .color(grey)
+                        .key(format!("index-{i}"))
+                        .absolute(size - pw + 1., 0.),
+                );
+            }
+            list = list.child(choice);
+            x += size + 14.;
+        }
+        let height = y + 28.;
+        (height, list.h(height))
+    }
+
     fn value(&self) -> Option<&str> {
         self.choices.get(self.selected).map(|(w, _)| w.as_str())
     }
@@ -95,6 +184,9 @@ pub(crate) fn ranges(s: &str) -> Vec<Range<usize>> {
 #[derive(Default)]
 pub struct Words {
     menu: Option<Menu>,
+    reveal: choice_layout::Reveal,
+    last_gap: Option<(usize, f32)>,
+    closed_height: f32,
     hover: Option<Rect>,
     // Rune's textbox moves the caret on down, and resolves its link index on up.
     // Keep the prior line's link table stable through that click.
@@ -241,6 +333,7 @@ impl State {
         }
         self.sound.play(Cue::Word);
         self.words.menu = Some(m);
+        tx.request_poll();
         tx.instant();
     }
     fn request_word(&mut self, range: Range<usize>) {
@@ -288,6 +381,7 @@ impl State {
         self.words.hover = None;
         self.words.press_focus = None;
         if let Some(m) = &mut self.words.menu {
+            tx.request_poll();
             match k.key {
                 Key::Down | Key::Up => {
                     if !m.choices.is_empty() {
@@ -392,42 +486,58 @@ impl State {
         e.insert(m.value()?);
         Some(e)
     }
-    pub fn word_field(&self, mut field: El) -> El {
-        if self.words.menu.is_none() && !self.edit.is_composing() && !self.diffusing() {
-            // Keep link indices stable when the caret moves on pointer-down.
-            // open_word distinguishes the visible marks from the one at the caret.
-            for mark in &self.grammar.marks {
-                let r = &mark.range;
-                field = field.link(rune::Link::new(
-                    r.clone(),
-                    format!("grammar:{}:{}", r.start, r.end),
-                ));
-            }
-            for r in ranges(&self.edit.text) {
-                let id = format!("{}:{}", r.start, r.end);
-                field = field.link(rune::Link::new(r, id))
+    pub fn word_field(&self, mut field: El, map: &choice_layout::Projection) -> El {
+        if !self.edit.is_composing() && !self.diffusing() {
+            if self.words.menu.is_none() && map.gap.is_none() {
+                // Keep link indices stable when the caret moves on pointer-down.
+                // open_word distinguishes the visible marks from the one at the caret.
+                for mark in &self.grammar.marks {
+                    let r = &mark.range;
+                    field = field.link(rune::Link::new(
+                        r.clone(),
+                        format!("grammar:{}:{}", r.start, r.end),
+                    ));
+                }
+                for r in ranges(&self.edit.text) {
+                    let id = format!("{}:{}", r.start, r.end);
+                    field = field.link(rune::Link::new(r, id))
+                }
+                field =
+                    field
+                        .on_link(State::open_word)
+                        .on_link_hover(|s: &mut State, id, rect, tx| {
+                            let grammar = id.is_some_and(|id| id.starts_with("grammar:"));
+                            s.words.hover = if grammar || tx.pressing() { None } else { rect };
+                            tx.instant()
+                        });
             }
             // Per-glyph geometry keeps multiword marks exact across soft wraps.
             for mark in &self.grammar.marks {
+                if self.words.menu.as_ref().is_some_and(|m| {
+                    m.range.start < mark.range.end && mark.range.start < m.range.end
+                }) {
+                    continue;
+                }
                 for (offset, c) in self.edit.text[mark.range.clone()].char_indices() {
                     let i = mark.range.start + offset;
-                    field = field.text_highlight(
-                        rune::TextHighlight::new(i..i + c.len_utf8(), Color::TRANSPARENT)
-                            .key(format!("lint-glyph-{i}"))
-                            .pad(0.)
-                            .vpad(0.),
-                    );
+                    if let Some(r) = map.unchanged(i..i + c.len_utf8()) {
+                        field = choice_layout::marker(field, r, &format!("lint-glyph-{i}"));
+                    }
                 }
             }
-            field = field
-                .on_link(State::open_word)
-                .on_link_hover(|s: &mut State, id, rect, tx| {
-                    let grammar = id.is_some_and(|id| id.starts_with("grammar:"));
-                    s.words.hover = if grammar || tx.pressing() { None } else { rect };
-                    tx.instant()
-                });
             for w in &self.words.scores {
-                let mut mark = rune::TextHighlight::new(w.start..w.end, Color::TRANSPARENT)
+                if self
+                    .words
+                    .menu
+                    .as_ref()
+                    .is_some_and(|m| m.range.start < w.end && w.start < m.range.end)
+                {
+                    continue;
+                }
+                let Some(r) = map.unchanged(w.start..w.end) else {
+                    continue;
+                };
+                let mut mark = rune::TextHighlight::new(r, Color::TRANSPARENT)
                     .key(format!("score-{}", w.start))
                     .pad(0.)
                     .vpad(0.);
@@ -439,13 +549,13 @@ impl State {
         }
         if let Some(m) = &self.words.menu {
             // Track the clicked word through scrolling and preview-induced rewraps.
-            let end = m.range.start + m.value().unwrap_or(&self.edit.text[m.range.clone()]).len();
-            field = field.text_highlight(
-                rune::TextHighlight::new(m.range.start..end, Color::TRANSPARENT)
-                    .pad(0.)
-                    .vpad(0.)
-                    .key("word-anchor"),
-            );
+            let word = m.value().unwrap_or(&self.edit.text[m.range.clone()]);
+            if let Some(r) = map
+                .preview(m.range.start..m.range.start + word.len())
+                .filter(|r| !r.is_empty())
+            {
+                field = choice_layout::marker(field, r, "word-anchor");
+            }
         }
         field
     }
@@ -457,7 +567,7 @@ impl State {
                 .color(grey)
         };
         let m = self.words.menu.as_ref();
-        let quiet = m.is_none() && !self.diffusing();
+        let quiet = !self.diffusing();
         let baseline =
             rune::text::primary_extents(FONT).map_or(6., |(a, d)| (a - d.abs()) * 17. / 2.);
         if quiet && !self.edit.is_composing() {
@@ -497,89 +607,22 @@ impl State {
         }
         let anchor = m.map(|m| cx.window_layout("word-anchor").unwrap_or(m.rect));
         if let Some([x, y, w, h]) = m
-            .filter(|m| m.choices.is_empty())
+            .filter(|m| m.message.is_none())
             .and(anchor)
-            .or(self.words.hover.filter(|_| quiet))
+            .or(self.words.hover.filter(|_| quiet && m.is_none()))
         {
             root = root.child(
                 el().key("word-underline")
                     .absolute(x, y + h / 2. + baseline + 3.)
                     .size(w, 1.)
-                    .fill(grey),
+                    .fill(if m.is_some_and(|m| !m.choices.is_empty()) {
+                        ink("#E6E6E6")
+                    } else {
+                        grey
+                    }),
             );
         }
-        if let Some(download) = m.and_then(|m| m.download.as_ref())
-            && let Some([x, y, _, h]) = anchor
-        {
-            root = root.child(self.download_mark(
-                download,
-                "word-download",
-                x,
-                y + (h + LINE) / 2.,
-                cx,
-            ));
-        }
-        if let Some(m) = m.filter(|m| !m.choices.is_empty()) {
-            let [x, y, _, h] = anchor.unwrap_or(m.rect);
-            let small = TextStyle::new(12., 400.).mono().lh(20.);
-            let available = (cx.layout_size("ground").map_or(1080., |r| r[0]) - x).max(CELL);
-            let heading_width = m
-                .message
-                .as_ref()
-                .map_or(0., |msg| rune::text::advance(msg, small).min(available));
-            let width = m
-                .choices
-                .iter()
-                .map(|(w, p)| rune::text::advance(choice_label(w), FONT) + 6. * p.len() as f32 + 2.)
-                .fold(heading_width, f32::max);
-            let mut list = col()
-                .key("word-list")
-                .w(width)
-                .absolute(x, y + (h + LINE) / 2.)
-                .fill(Color::BLACK)
-                .preserve_focus_on_press(true);
-            if let Some(msg) = &m.message {
-                list = list.child(
-                    text(msg.clone())
-                        .key("grammar-message")
-                        .font(small)
-                        .color(grey)
-                        .wrap()
-                        .w_full(),
-                );
-            }
-            for (i, (w, p)) in m.choices.iter().enumerate() {
-                list = list.child(
-                    el().w_full()
-                        .h(LINE)
-                        .key(format!("choice-{i}"))
-                        .preserve_focus_on_press(true)
-                        .on_press_tx(move |s: &mut State, tx| {
-                            if let Some(m) = &mut s.words.menu {
-                                m.selected = i;
-                                s.keep_word(Cue::WordPick, tx)
-                            }
-                        })
-                        .child(
-                            text(choice_label(w).to_owned())
-                                .font(FONT)
-                                .color(if i == m.selected {
-                                    ink("#E6E6E6")
-                                } else {
-                                    grey
-                                })
-                                .key(format!("label-{i}")),
-                        )
-                        .child(
-                            index(p.clone())
-                                .key(format!("index-{i}"))
-                                .absolute(rune::text::advance(w, FONT), 0.),
-                        ),
-                );
-            }
-            root = root.child(list);
-        }
-        if m.is_none() {
+        if quiet {
             let label = TextStyle::new(9., 400.).mono().lh(10.);
             for w in &self.words.scores {
                 if let Some([x, y, width, h]) = cx.window_layout(&format!("score-{}", w.start)) {
@@ -622,11 +665,72 @@ impl State {
         }
         root
     }
+    pub fn word_replacement(&self) -> Option<(Range<usize>, usize)> {
+        let m = self.words.menu.as_ref()?;
+        Some((m.range.clone(), m.value()?.len()))
+    }
+
+    pub fn poll_word_gap(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let ready = self.words.menu.as_ref().filter(|m| m.has_list());
+        if let Some(m) = ready {
+            self.words.last_gap = Some((m.range.start, m.rect[0]));
+        }
+        self.words.reveal.poll(ready.is_some(), now, tx)
+    }
+
+    pub fn word_choice(
+        &self,
+        shown: &str,
+        spans: &[Span],
+        left: f32,
+        width: f32,
+        cx: &mut Cx<State>,
+    ) -> Option<(choice_layout::Gap, El)> {
+        let m = self.words.menu.as_ref().filter(|m| m.has_list());
+        let fraction = if m.is_some_and(|m| m.download.is_some()) {
+            1.
+        } else if cx.system_reduced_motion() {
+            f32::from(m.is_some())
+        } else {
+            self.words.reveal.fraction()
+        };
+        if fraction <= 0. || self.edit.is_composing() {
+            return None;
+        }
+        let (at, old_x) = self.words.last_gap?;
+        let last = m
+            .and_then(Menu::value)
+            .and_then(|v| v.char_indices().next_back())
+            .map_or(at, |(i, _)| at + i);
+        let last = shown.floor_char_boundary(last.min(shown.len()));
+        let at = choice_layout::after_line(shown, spans, last, width, cx.env().scale);
+        let x = cx.window_layout("word-anchor").map_or(old_x, |r| r[0]);
+        let (height, list) = if let Some(m) = m {
+            if let Some(download) = &m.download {
+                let (mark_w, mark) = self.download_mark(download, "word-download");
+                (
+                    28.,
+                    mark.absolute((x - left).clamp(0., (width - mark_w).max(0.)), 4.),
+                )
+            } else {
+                m.list(x - left, width)
+            }
+        } else {
+            (self.words.closed_height, col())
+        };
+        let list = list.on_layout_tx(move |s: &mut State, _, tx| {
+            s.words.closed_height = height;
+            tx.live_only();
+        });
+        (height > 0.).then(|| (choice_layout::Gap::new(shown, at, height * fraction), list))
+    }
+
     pub fn outside(&mut self, x: f32, y: f32, list: Option<Rect>, tx: &mut Tx) {
         if self.words.menu.is_some()
             && !list.is_some_and(|[a, b, w, h]| x >= a && x < a + w && y >= b && y < b + h)
         {
             self.close_words();
+            tx.request_poll();
             tx.instant()
         }
     }

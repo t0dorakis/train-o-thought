@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod bundle;
+mod choice_layout;
 mod context;
 mod diffuse;
 mod engine;
@@ -27,6 +28,7 @@ const FONT: TextStyle = TextStyle::new(17., 400.)
     .mono()
     .lh(LINE)
     .features("'liga' 0, 'calt' 0");
+const FAMILIES: (&str, &str) = ("Geist Mono", "Geist Mono");
 const FONTS: &[&[u8]] = &[
     include_bytes!("../../design/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../../design/fonts/GeistMono-Bold.ttf"),
@@ -220,6 +222,20 @@ impl State {
             );
         }
     }
+    fn editor_selection(&mut self, tx: &mut Tx) {
+        let pos = (self.edit.anchor, self.edit.focus);
+        if pos != self.selection {
+            if pos.0 != pos.1 {
+                self.finish_word_press(Outcome::Deviated);
+            }
+            self.clear(Outcome::Deviated, Some(tx.clock()));
+            self.follow_caret = !self.grammar_selection(pos.1);
+            self.selection = pos;
+            self.diffuse_selection(tx.clock(), tx);
+            self.active_at = tx.clock();
+            tx.instant();
+        }
+    }
     fn key(&mut self, k: &KeyEvent, tx: &mut Tx) -> bool {
         self.finish_word_press(Outcome::Deviated);
         if self.edit.is_composing() {
@@ -273,6 +289,7 @@ impl State {
             changed |= self.poll_words(now, tx);
         }
         changed |= self.poll_diffuse(now, tx);
+        changed |= self.poll_word_gap(now, tx);
         // IME preedit can hide the ghost without a committed text change.
         if !matches!(self.phase, Phase::Idle) && self.edit.is_composing() {
             self.clear(Outcome::Deviated, Some(now));
@@ -339,8 +356,37 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(page) = s.inspector.page() {
         return ui::view(s, page, w, titlebar);
     }
-    let preview = s.diffuse_preview().or_else(|| s.preview());
+    let mut preview = s.diffuse_preview().or_else(|| s.preview());
     let shown = preview.as_ref().unwrap_or(&s.edit);
+    let replacement = s
+        .diffuse_replacement(shown)
+        .or_else(|| s.word_replacement());
+    let mut spans = if preview.is_some() {
+        markdown::spans(&shown.text)
+    } else {
+        s.spans.clone()
+    };
+    let rail_width = (w - left - width - 24. - 32.).min(280.);
+    let wide = rail_width >= 160.;
+    let inline = if s.editing_context() {
+        None
+    } else if s.diffusing() && !wide {
+        s.diffuse_list(width).map(|(height, list)| {
+            let at = choice_layout::after_paragraph(&shown.text, shown.range().1);
+            (choice_layout::Gap::new(&shown.text, at, height), list)
+        })
+    } else if !s.diffusing() {
+        s.word_choice(&shown.text, &spans, left, width, cx)
+    } else {
+        None
+    };
+    let gap = inline.as_ref().map(|(gap, _)| *gap);
+    if let Some(gap) = gap {
+        gap.show(preview.get_or_insert_with(|| s.edit.clone()), &mut spans);
+    }
+    let shown = preview.as_ref().unwrap_or(&s.edit);
+    let projected = preview.is_some();
+    let map = choice_layout::Projection { replacement, gap };
     let available = (h - EDITOR_TOP).max(LINE);
     // Use Rune's laid-out field height (including wrapping), not the scroll extent:
     // the typewriter margin must not create overflow on its own.
@@ -352,35 +398,18 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         0.
     };
-    let field = text_input(shown, FONT)
+    let field = text_input(shown, gap.map_or(FONT, choice_layout::Gap::font))
         .key("editor")
         .w_full()
         .min_h(available)
         .color(ink("#E6E6E6"))
         .caret(Color::TRANSPARENT, ink("#2A2A2A"))
-        .spans(if preview.is_some() {
-            markdown::spans(&shown.text)
-        } else {
-            s.spans.clone()
-        })
+        .spans(spans)
         .autofocus()
         .no_focus_ring()
         .on_edit(|s: &mut State| &mut s.edit)
         .on_input_change(State::changed)
-        .on_input_selection(|s: &mut State, tx| {
-            let pos = (s.edit.anchor, s.edit.focus);
-            if pos != s.selection {
-                if pos.0 != pos.1 {
-                    s.finish_word_press(Outcome::Deviated);
-                }
-                s.clear(Outcome::Deviated, Some(tx.clock()));
-                s.follow_caret = !s.grammar_selection(pos.1);
-                s.selection = pos;
-                s.diffuse_selection(tx.clock(), tx);
-                s.active_at = tx.clock();
-                tx.instant();
-            }
-        })
+        .on_input_selection(State::editor_selection)
         .on_focus_lost(|s: &mut State, tx| {
             s.leave_diffuse();
             s.close_words();
@@ -388,7 +417,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.clear(Outcome::Superseded, Some(tx.clock()));
             tx.instant();
         })
-        .on_input_key(State::key)
+        .on_input_key(move |s: &mut State, k, tx| {
+            s.key(k, tx) || (projected && choice_layout::draft_key(s, k, width, tx))
+        })
         .on_submit(|s: &mut State, tx| {
             s.edit.insert("\n");
             s.changed(tx);
@@ -396,10 +427,32 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let field = if s.editing_context() {
         field
     } else {
-        s.diffuse_field(s.word_field(field))
+        s.diffuse_field(s.word_field(field, &map), &map)
     };
+    let field = if let Some(gap) = gap {
+        gap.mark(field)
+    } else {
+        field
+    };
+    let mut content = col().w(width).child(field);
+    if projected {
+        content = choice_layout::click_layer(content, cx, map);
+    }
+    if let Some((gap, list)) = inline {
+        content = gap.place(content, list, cx);
+    } else if wide && !s.editing_context() {
+        content = s.diffuse_rail(content, cx, width, rail_width);
+    }
     let list = cx
         .window_layout("word-list")
+        .map(|[x, y, w, h]| {
+            [
+                x,
+                y,
+                w,
+                cx.window_layout("choice-space").map_or(h, |r| h.min(r[3])),
+            ]
+        })
         .or_else(|| cx.window_layout("word-download"));
     let mut root = col()
         .on_any_press(move |s: &mut State, button, p, tx| {
@@ -425,13 +478,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .h_full()
                 .scroll(ScrollSpec::default())
-                .child(
-                    col()
-                        .pl(left)
-                        .pt(EDITOR_TOP)
-                        .pb(bottom)
-                        .child(col().w(width).child(field)),
-                ),
+                .child(col().pl(left).pt(EDITOR_TOP).pb(bottom).child(content)),
         );
     if let Some([x, y, _, height]) = cx.caret("editor")
         && s.edit.focus == s.edit.anchor
@@ -495,7 +542,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if !s.editing_context() {
         root = s.word_overlays(root, cx);
-        root = s.diffuse_overlay(root, cx, left, width);
+        root = s.diffuse_hint(root, cx);
     }
     let mut root = root.child(titlebar);
     if s.editing_context() {
@@ -545,7 +592,7 @@ fn main() {
     rune::text::set_system_fonts(false);
     let app = App::new(AppSpec {
         fonts: FONTS,
-        families: ("Geist Mono", "Geist Mono"),
+        families: FAMILIES,
         setup: Some(|s: &mut State, w| {
             s.grammar.setup(w.clone());
             s.setup_words(w.clone());

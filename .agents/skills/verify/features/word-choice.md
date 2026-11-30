@@ -1,12 +1,12 @@
 # Word choice and surprise
 
-Hovering a word underlines it; clicking it opens a column of alternatives with their probabilities. Up and Down preview a word in place, Enter keeps it and Esc restores the original. Cmd+P shows how likely the model found each word.
+Hovering a word underlines it; clicking it opens a compact row of alternatives and probabilities between visual lines. Up and Down preview a word in place, Enter keeps it and Esc restores the original. Cmd+P shows how likely the model found each word.
 
 ## Sub-features
 
 - `hover`: a 1 px underline under the word.
 - `missing`: `word-download-glyph` reads `↓ 3.4 GB`; click `word-download` to install, then the same element shows progress. On success `word-list` opens if still on that word.
-- `menu`: the click opens `word-list` with `label-N` choices and `index-N` percentages.
+- `menu`: the click opens `word-list` in `choice-space`, with `label-N` choices and `index-N` percentages. The gap grows and collapses below `word-anchor`; choices wrap at narrow widths, not over text. Grammar marks and `surprise-<byte>` indices on other words move with the text.
 - `keep`: Down then Enter replaces the word as one undo step.
 - `restore`: Down then Esc puts the original back.
 - `surprise`: Cmd+P shows `surprise-<byte>` percentages and a caption.
@@ -33,4 +33,5 @@ Preconditions: baseline; `--fake-suggest` stubs `/alternatives` and `/surprise` 
 ## Gotchas
 
 - `cd app && cargo run --release --locked --example tot-proof -- installs` verifies missing, progress, action, and leaving the word before installation finishes. Open `installs/word-*.png` under the proof directory. For real results use a private engine with a staged E2B and take the model slot.
-- Coordinates move with `--size`; read the word's `rect` from a first run.
+- For both-width replay, run `cd app && TOT_CHOICE_VIDEO=1 cargo run --release --locked --example tot-proof -- choices`. Inspect `choices-word-{1080x720,390x720}.png` and the corresponding `-video.mp4` under `TOT_PROOF_DIR`. The replay checks intermediate opening/closing heights, position after a soft wrap, click-away caret, and keyboard and mouse acceptance.
+- Coordinates move with `--size`; use the byte-range key to avoid hard-coded points.

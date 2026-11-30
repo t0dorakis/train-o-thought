@@ -1,4 +1,5 @@
 mod checks;
+mod choices;
 mod diffusion;
 mod fixture;
 mod grammar;
@@ -17,6 +18,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => checks::all(),
+        Some("choices") => choices::check(),
         Some("snap") => snap(),
         Some("installs") => installs::check(),
         Some("settings") => settings::check(),
@@ -24,7 +26,9 @@ fn main() {
         Some("scroll") => scroll::check(),
         Some("look") => look(args.collect()),
         Some("journey") => journey::run(args.collect()),
-        _ => panic!("usage: tot-proof check|settings|navigation|scroll|installs|snap|look|journey"),
+        _ => panic!(
+            "usage: tot-proof check|choices|settings|navigation|scroll|installs|snap|look|journey"
+        ),
     }
 }
 

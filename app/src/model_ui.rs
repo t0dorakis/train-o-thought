@@ -2,14 +2,7 @@ use super::*;
 use engine::{Download, Transfer};
 
 impl State {
-    pub fn download_mark(
-        &self,
-        download: &Download,
-        key: &str,
-        x: f32,
-        y: f32,
-        cx: &mut Cx<State>,
-    ) -> El {
+    pub fn download_mark(&self, download: &Download, key: &str) -> (f32, El) {
         let status = self.model_status(&download.id);
         let size = download.size as f64 / 1e9;
         let (label, help, cancel) = match status {
@@ -39,10 +32,8 @@ impl State {
         };
         let font = TextStyle::new(11., 400.).mono().lh(16.);
         let width = (rune::text::advance(&label, font) + 8.).max(24.);
-        let edge = cx.layout_size("ground").map_or(1080., |r| r[0]);
         let mut mark = el()
             .key(key)
-            .absolute(x.min(edge - width - 8.).max(0.), y)
             .size(width, 16.)
             .fill(Color::BLACK)
             .preserve_focus_on_press(true)
@@ -70,6 +61,6 @@ impl State {
                     }
                 });
         }
-        mark
+        (width, mark)
     }
 }

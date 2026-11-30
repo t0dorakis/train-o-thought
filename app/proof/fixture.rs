@@ -581,7 +581,11 @@ fn diffuse(mut conn: TcpStream, mode: Mode) -> io::Result<()> {
                 frame(json!({"alt":i,"step":step,"state":state}))?;
             }
         }
-        frame(json!({"alt":i,"text":text,"keep":true}))?;
+        let mut final_frame = json!({"alt":i,"text":text,"keep":true});
+        if matches!(mode, Mode::States) {
+            final_frame["p"] = json!([0.65, 0.25, 0.1][i]);
+        }
+        frame(final_frame)?;
     }
     frame(json!({"done":true,"model":"fixture","ms":1}))
 }

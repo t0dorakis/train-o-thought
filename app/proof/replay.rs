@@ -88,7 +88,25 @@ impl Capture {
         assert_eq!(self.nodes.get("context-view").is_some(), inspecting);
         assert_eq!(self.nodes.get("editor").is_none(), inspecting);
         if !inspecting {
-            assert_eq!(self.nodes["editor"]["text"], rendered.unwrap_or(expected));
+            let text = self.nodes["editor"]["text"].as_str().unwrap();
+            let expected = rendered.unwrap_or(expected);
+            if self.nodes.get("choice-gap").is_some() {
+                // The display field may have a transparent spacer on a forced
+                // visual line. The saved draft (checked above) never has it.
+                assert!(
+                    ["\n·\n", "·\n", "\n·"]
+                        .iter()
+                        .any(|space| text.match_indices(space).any(|(at, _)| [
+                            &text[..at],
+                            &text[at + space.len()..]
+                        ]
+                        .concat()
+                            == expected)),
+                    "projected {text:?}, expected {expected:?}"
+                );
+            } else {
+                assert_eq!(text, expected);
+            }
         }
         assert_eq!(self.nodes["ghost"]["text"].as_str(), ghost);
         self

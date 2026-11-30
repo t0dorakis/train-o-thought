@@ -34,6 +34,7 @@ struct Alt {
     text: Option<String>,
     keep: bool,
     revealed_at: Option<f64>,
+    probability: Option<f32>,
 }
 
 impl Alt {
@@ -228,6 +229,13 @@ impl Run {
             else {
                 continue;
             };
+            if let Some(p) = f
+                .get("p")
+                .and_then(Value::as_f64)
+                .filter(|p| (0. ..=1.).contains(p))
+            {
+                alt.probability = Some(p as f32);
+            }
             if let Some(segs) = f.get("state").and_then(Value::as_array) {
                 alt.state = Some(
                     segs.iter()
@@ -674,7 +682,7 @@ impl State {
         Some(e)
     }
 
-    pub fn diffuse_field(&self, mut field: El) -> El {
+    pub fn diffuse_field(&self, mut field: El, map: &choice_layout::Projection) -> El {
         // Per-glyph geometry finds the end of the selection's first visual line.
         if let Some((a, b)) = self.offered()
             && let Some(span) = self.edit.text.get(a..b)
@@ -706,65 +714,144 @@ impl State {
                     .vpad(0.),
             );
         }
-        if let Some((i, c)) = shown.char_indices().next_back() {
-            field = field.text_highlight(
-                rune::TextHighlight::new(start + i..start + i + c.len_utf8(), Color::TRANSPARENT)
-                    .key("diffuse-end")
-                    .pad(0.)
-                    .vpad(0.),
-            );
+        if let Some((i, c)) = shown.trim_end().char_indices().next_back()
+            && let Some(r) = map.preview(start + i..start + i + c.len_utf8())
+        {
+            field = choice_layout::marker(field, r, "diffuse-end");
         }
+
         field
     }
 
-    /// The alternatives, quiet and small, directly below the span's last line.
-    pub fn diffuse_overlay(&self, root: El, cx: &mut Cx<State>, left: f32, width: f32) -> El {
-        let Some(run) = self.diffuse.run.as_ref().filter(|r| r.open) else {
-            return self.diffuse_hint(root, cx);
-        };
-        let Some([_, y, _, h]) = cx.window_layout("diffuse-end") else {
-            return root;
-        };
+    pub fn diffuse_replacement(&self, shown: &TextEdit) -> Option<(Range<usize>, usize)> {
+        let run = self.diffuse.run.as_ref().filter(|r| r.open)?;
+        Some((run.range.clone(), shown.range().1 - run.range.start))
+    }
+
+    pub fn diffuse_list(&self, width: f32) -> Option<(f32, El)> {
+        let run = self
+            .diffuse
+            .run
+            .as_ref()
+            .filter(|r| r.open && !r.alts.is_empty())?;
+        let visible = run.visible();
+        if visible.is_empty() {
+            return None;
+        }
         let small = TextStyle::new(12., 400.).mono().lh(20.);
         let mut list = col()
             .key("diffuse-list")
             .w(width)
-            .absolute(left, y + (h + LINE) / 2. + 4.)
-            .fill(Color::BLACK)
+            .gap(6.)
+            .py(4.)
             .preserve_focus_on_press(true);
-        for i in run.visible() {
+        let mut height = 8.;
+        for i in visible {
             let (shown, _) = run.display(i, self.diffuse.now);
+            let shown = shown.trim();
+            height += rune::text::measure_with(
+                shown,
+                &[],
+                small,
+                Some(width),
+                rune::text::RichLayoutOptions::new().wrap_anywhere(),
+            )
+            .1 + 6.;
+            let mut item = col().preserve_focus_on_press(true);
+            if let Some(p) = run.alts[i].probability {
+                height += 3.;
+                item = item.child(
+                    el().key(format!("diffuse-score-{i}"))
+                        .size(32., 3.)
+                        .child(el().absolute(0., 0.).size(32., 1.).fill(ink("#2A2A2A")))
+                        .child(el().absolute(0., 0.).size(32. * p, 1.).fill(ink(
+                            if i == run.selected {
+                                "#E6E6E6"
+                            } else {
+                                "#5C5C5C"
+                            },
+                        ))),
+                );
+            }
             list = list.child(
-                text(shown.trim().to_owned())
-                    .key(format!("diffuse-alt-{i}"))
-                    .font(small)
-                    .color(if i == run.selected {
-                        ink("#E6E6E6")
-                    } else {
-                        ink("#5C5C5C")
-                    })
-                    .wrap()
-                    .w_full()
-                    .preserve_focus_on_press(true)
-                    .on_press_tx(move |s: &mut State, tx| {
-                        if let Some(run) = &mut s.diffuse.run {
-                            let before = run.selected;
-                            run.selected = i;
-                            if run.alts[i].ready() {
-                                s.keep_diffuse(tx);
-                            } else if i != before {
-                                s.sound.play(if i > before {
-                                    Cue::RewriteDown
-                                } else {
-                                    Cue::RewriteUp
-                                });
+                item.child(
+                    text(shown.to_owned())
+                        .key(format!("diffuse-alt-{i}"))
+                        .font(small)
+                        .color(if i == run.selected {
+                            ink("#E6E6E6")
+                        } else {
+                            ink("#5C5C5C")
+                        })
+                        .wrap_anywhere()
+                        .w_full()
+                        .preserve_focus_on_press(true)
+                        .on_press_tx(move |s: &mut State, tx| {
+                            if let Some(run) = &mut s.diffuse.run
+                                && run.alts.get(i).is_some_and(|a| !a.hidden())
+                            {
+                                let before = run.selected;
+                                run.selected = i;
+                                if run.alts[i].ready() {
+                                    s.keep_diffuse(tx);
+                                } else if i != before {
+                                    s.sound.play(if i > before {
+                                        Cue::RewriteDown
+                                    } else {
+                                        Cue::RewriteUp
+                                    });
+                                }
+                                tx.instant();
                             }
-                            tx.instant();
-                        }
-                    }),
+                        }),
+                ),
             );
         }
-        root.child(list)
+        Some((height - 6., list))
+    }
+
+    pub fn diffuse_rail(&self, content: El, cx: &mut Cx<State>, width: f32, rail_width: f32) -> El {
+        let Some((height, list)) = self.diffuse_list(rail_width) else {
+            return content;
+        };
+        let Some([x, y, w, h]) = cx.window_layout("diffuse-end") else {
+            return content;
+        };
+        let Some([ex, ey, _, _]) = cx.window_layout("editor") else {
+            return content;
+        };
+        let end = (x + w - ex).clamp(0., width);
+        let top = y - ey;
+        let elbow = width + 10.;
+        let rail = width + 24.;
+        let baseline = top + 14.;
+        // Leave the span at its lower edge, then cross below the other words
+        // on that line, not through them. The last leg sits outside the measure.
+        let gutter = top + h - 2.;
+        content
+            .min_h(top + height)
+            .child(
+                el().key("diffuse-connector")
+                    .absolute(end, gutter)
+                    .size(elbow - end, 1.)
+                    .fill(ink("#2A2A2A")),
+            )
+            .child(
+                el().absolute(end, gutter - 4.)
+                    .size(1., 4.)
+                    .fill(ink("#2A2A2A")),
+            )
+            .child(
+                el().absolute(elbow, baseline)
+                    .size(1., (gutter - baseline).max(1.))
+                    .fill(ink("#2A2A2A")),
+            )
+            .child(
+                el().absolute(elbow, baseline)
+                    .size(rail - elbow - 6., 1.)
+                    .fill(ink("#2A2A2A")),
+            )
+            .child(list.absolute(rail, top).h(height))
     }
 }
 
@@ -772,7 +859,7 @@ impl State {
     /// One dithered block at the top right of the selection's first visual line
     /// (its end, for a one-line selection), in the band the surprise indices use,
     /// so it never sits on the selection ground. Grey, Ink on hover; a click starts.
-    fn diffuse_hint(&self, root: El, cx: &mut Cx<State>) -> El {
+    pub fn diffuse_hint(&self, root: El, cx: &mut Cx<State>) -> El {
         let Some(((a, b), at)) = self.diffuse.hint else {
             return root;
         };
@@ -793,12 +880,11 @@ impl State {
             return root;
         };
         if let Some(download) = &self.diffuse.download {
-            return root.child(self.download_mark(
-                download,
-                "diffuse-download",
-                x + w - 3.,
+            let (width, mark) = self.download_mark(download, "diffuse-download");
+            let edge = cx.layout_size("ground").map_or(1080., |r| r[0]);
+            return root.child(mark.absolute(
+                (x + w - 3.).min(edge - width - 8.).max(0.),
                 y + h / 2. - 21.,
-                cx,
             ));
         }
         let fade = ((self.diffuse.now - at) / HINT_FADE).clamp(0., 1.) as f32;

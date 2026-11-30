@@ -5,8 +5,8 @@ Grammar checking is off by default. Cmd+G turns it on; Harper marks mistakes wit
 ## Sub-features
 
 - `switch`: Cmd+G or the `grammar` row in the white view.
-- `marks`: `grammar-mark-<start>-<end>-0` keys, none on the caret's line.
-- `fix`: click a mark, `grammar-message`, Down then Enter applies a suggestion.
+- `marks`: `grammar-mark-<start>-<end>-0` keys, except spans touching the caret. Marks on unaffected words follow text displaced by a choice list.
+- `fix`: click a mark; `grammar-message` heads the interlinear `word-list`. Down then Enter applies a suggestion.
 
 ## How to get to it (user POV)
 
@@ -26,5 +26,5 @@ Preconditions: baseline; `--fake-suggest ''` keeps the ghost out of the way. A `
 
 ## Gotchas
 
-- With the caret on the faulty line nothing is marked; that is the design, not a failure.
+- With the caret in or on the edge of the faulty span, that mark hides; it reappears when the caret leaves.
 - Mostly German paragraphs get no marks.

@@ -8,6 +8,7 @@ Selecting three or more words and pausing 0.7 s shows one small grey `▒` mark 
 - `mark`: after the pause `diffuse-hint` (glyph `diffuse-hint-glyph`, `▒`, `#5c5c5cff`; Ink on hover) sits at the top right of the selection's first visual line: the last `diffuse-hint-at-<byte>` glyph on the top row (the selection's end when it fits on one line). No `/diffuse` request until a click or Tab, which also works during the pause.
 - `mark-leaves`: Shift+arrows, a caret move, typing, Backspace, Esc and the white view remove it; Cmd+C keeps it. After Esc, Tab does not start that selection.
 - `dissolve`: `editor` text shows `░▒▓█` in place of the span; `diffuse-list` with `diffuse-alt-N` rows appears.
+- `placement`: on wide windows `diffuse-connector` links `diffuse-end` to `diffuse-list` outside the text measure. On narrow windows `choice-space` reserves room below the entire paragraph, including any trailing unselected text. `diffuse-score-N` is present only when the engine supplies a probability (the fixture does).
 - `crystallize`: settled words replace glyphs step by step; the first rewrite previews inline. A [continuous texture](sound.md) tracks the remaining mask fraction across all three alternatives, then lands once the animation settles. `TOT_PROOF_SOUND=trace` traces the cues without playing them.
 - `pick` / `keep`: Down previews row 1 inline (Ink), Enter writes it as one undo step.
 - `escape` / `leave`: Esc restores and does not restart; typing, Shift+arrows or a click leave the mode.
@@ -30,6 +31,8 @@ Preconditions: baseline. `--diffuse-fixture` streams canned states for any span 
 - **Keep row 1:** add `{"t":3.5,"type":"key","name":"Down"},{"t":3.8,"type":"key","name":"Enter"}` and use 4.0 as the time (a `{"t":1.3,"type":"key","name":"Tab"}` start works the same as the click). Proof: `draft after` holds "We were sitting by the water.".
 - **Download journey:** `cd app && TOT_PROOF_VIDEO=1 cargo run --release --locked --example tot-proof -- installs`; inspect `installs/dream-{queued,queue-cancel,progress,action}.png` and `installs/dream-action.mp4` under the proof directory.
 - **Real model:** take the verification model slot and start `engine/run.sh` on a free private port with a temporary `TOT_HOME`, `TOT_WORDS_MODEL=` and `TOT_FAST_MODEL=disabled-for-dream-proof`. Use a `TOT_MODELS_DIR` with Dream installed but no completion model with that id. Drive the same `look` (with the click or Tab) with `TOT_ENGINE_URL` pointing at that port instead of `--diffuse-fixture`, at 4–6 s. Stop your engine and release the lock after the drive. The first selection loads Dream (about 2.5 s, 5 GB). `look.log` has `tot-diffuse start/first-state/first-final/done ms=` lines.
+
+For both-width replay, run `cd app && TOT_CHOICE_VIDEO=1 cargo run --release --locked --example tot-proof -- choices`. Inspect `choices-rewrite-{1080x720,390x720}.png` and the corresponding `-video.mp4` under `TOT_PROOF_DIR`. The replay keeps text above and below the offered sentence and checks margin placement, paragraph fallback, Esc, and keyboard and mouse acceptance.
 
 ## Gotchas
 

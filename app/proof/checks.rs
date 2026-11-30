@@ -14,6 +14,7 @@ pub fn all() {
     crate::scroll::check();
     crate::diffusion::check();
     crate::grammar::check();
+    crate::choices::check();
 }
 
 fn basic(name: &str, initial: &str, events: &[Value], at: f64, expected: &str) -> Capture {
