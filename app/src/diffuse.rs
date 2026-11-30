@@ -77,6 +77,7 @@ pub struct Diffuse {
     hint_hover: bool,
     dismissed: Option<(usize, usize)>,
     run: Option<Run>,
+    download: Option<engine::Download>,
     now: f64,
     waker: Option<rune::Waker>,
 }
@@ -362,6 +363,7 @@ impl State {
 
     fn hide_hint(&mut self) {
         self.diffuse.hint = None;
+        self.diffuse.download = None;
         self.diffuse.hint_hover = false;
     }
 
@@ -381,6 +383,20 @@ impl State {
         }
         self.start_diffuse(range);
         true
+    }
+
+    pub fn resume_diffuse(&mut self, id: &str) {
+        if self
+            .diffuse
+            .download
+            .as_ref()
+            .is_some_and(|download| download.id == id)
+            && let Some((range, _)) = self.diffuse.hint
+            && self.selected() == range
+            && self.qualifies(range.0, range.1)
+        {
+            self.start_diffuse(range);
+        }
     }
 
     fn start_diffuse(&mut self, range: (usize, usize)) {
@@ -454,6 +470,24 @@ impl State {
             tx.wake_after(Duration::from_secs_f64(1. / 30.));
             dirty = true;
         }
+        if let Some(run) = &self.diffuse.run {
+            let missing = run
+                .inbox
+                .lock()
+                .unwrap()
+                .iter()
+                .find_map(engine::Engine::missing);
+            if let Some(download) = missing {
+                let range = (run.range.start, run.range.end);
+                self.diffuse.run = None;
+                if self.selected() == range && self.qualifies(range.0, range.1) {
+                    self.model_action(&download.id, false, tx);
+                    self.diffuse.download = Some(download);
+                    self.diffuse.hint = Some((range, now));
+                }
+                return true;
+            }
+        }
         if let Some(run) = &mut self.diffuse.run {
             dirty |= run.take_frames(now);
             if run.done && run.alts.is_empty() {
@@ -502,7 +536,10 @@ impl State {
                 return false;
             }
             // Tab has no other meaning with a selection (no ghost shows then).
-            if k.key == Key::Tab && plain && self.start_offered() {
+            if k.key == Key::Tab
+                && plain
+                && (self.diffuse.download.is_some() || self.start_offered())
+            {
                 tx.instant();
                 return true;
             }
@@ -675,6 +712,15 @@ impl State {
         let Some([x, y, w, h]) = first else {
             return root;
         };
+        if let Some(download) = &self.diffuse.download {
+            return root.child(self.download_mark(
+                download,
+                "diffuse-download",
+                x + w - 3.,
+                y + h / 2. - 21.,
+                cx,
+            ));
+        }
         let fade = ((self.diffuse.now - at) / HINT_FADE).clamp(0., 1.) as f32;
         let color = if self.diffuse.hint_hover {
             ink("#E6E6E6")

@@ -5,6 +5,7 @@ Hovering a word underlines it; clicking it opens a column of alternatives with t
 ## Sub-features
 
 - `hover`: a 1 px underline under the word.
+- `missing`: `word-download-glyph` reads `↓ 3.4 GB`; click `word-download` to install, then the same element shows progress. On success `word-list` opens if still on that word.
 - `menu`: the click opens `word-list` with `label-N` choices and `index-N` percentages.
 - `keep`: Down then Enter replaces the word as one undo step.
 - `restore`: Down then Esc puts the original back.
@@ -31,5 +32,5 @@ Preconditions: baseline; `--fake-suggest` stubs `/alternatives` and `/surprise` 
 
 ## Gotchas
 
-- The stub's choices and percentages are fixed; real ones need a private engine with the words worker, which is a second model and needs the owner's window.
+- `cd app && cargo run --release --locked --example tot-proof -- installs` verifies missing, progress, action, and leaving the word before installation finishes. Open `installs/word-*.png` under the proof directory. For real results use a private engine with a staged E2B and take the model slot.
 - Coordinates move with `--size`; read the word's `rect` from a first run.

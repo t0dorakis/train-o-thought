@@ -136,9 +136,10 @@ pub(crate) async fn alternatives(
             {
                 return Ok(Some(reply));
             }
-            let path = registry
-                .words(model)
-                .ok_or_else(|| registry::not_installed(model).into_response())?;
+            let path = registry.words(model).ok_or_else(|| {
+                registry::missing_model(registry, model, axum::http::StatusCode::CONFLICT)
+                    .into_response()
+            })?;
             Ok(worker
                 .run(path, workers, move |words, cancel| {
                     words
@@ -310,9 +311,10 @@ pub(crate) async fn surprise(
             if let Some(reply) = fixture("surprise", serde_json::json!({"text":part})).await {
                 return Ok(Some(reply));
             }
-            let path = registry
-                .words(model)
-                .ok_or_else(|| registry::not_installed(model).into_response())?;
+            let path = registry.words(model).ok_or_else(|| {
+                registry::missing_model(registry, model, axum::http::StatusCode::CONFLICT)
+                    .into_response()
+            })?;
             Ok(worker
                 .run(path, workers, move |words, cancel| {
                     words.score(&part, cancel).map(|tokens| Tokens { tokens })

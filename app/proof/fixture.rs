@@ -30,6 +30,7 @@ pub struct Server {
 pub enum Mode {
     Context,
     Models,
+    Installs,
     Late,
     Journey,
     States,
@@ -44,16 +45,22 @@ struct Data {
     catalog: Vec<Value>,
     requests: Vec<(String, Value)>,
     failed_words: bool,
+    transfers: Vec<(String, bool)>,
+    transfer_time: u64,
 }
 
 pub const BASE: &str = "gemma-4-E2B-Q4_K_M";
 pub const OTHER: &str = "gemma-4-E4B-Q4_K_M";
 pub const LFM: &str = "lfm2.5-2.6b-base-Q4_K_M";
 pub const WORDS: &str = "words-gemma-4-E2B-Q4_K_M";
+pub const DREAM: &str = "dream-v0-base-7b-Q4_K_M";
+const BASE_SIZE: u64 = 3_426_654_596;
+const DREAM_SIZE: u64 = 4_683_088_903;
 
 impl Server {
     pub fn new(home: &Path, mode: Mode, port: u16) -> Self {
-        let models = matches!(mode, Mode::Models);
+        let installs = matches!(mode, Mode::Installs);
+        let models = installs || matches!(mode, Mode::Models);
         let mut data = Data {
             mode,
             home: home.into(),
@@ -61,6 +68,8 @@ impl Server {
             catalog: vec![],
             requests: vec![],
             failed_words: false,
+            transfers: vec![],
+            transfer_time: if installs { 2400 } else { 700 },
         };
         if models || matches!(mode, Mode::Context) {
             fs::create_dir_all(home.join("samples")).unwrap();
@@ -80,14 +89,26 @@ impl Server {
             if !models {
                 data.state["models"] = json!([{"id":BASE,"trial":false},{"id":LFM,"trial":true},{"id":OTHER,"trial":false}]);
             }
+            if installs {
+                data.state["models"] = json!([]);
+            }
             for (id, kind, installed, trial) in [
                 (BASE, "completion", true, false),
                 (OTHER, "completion", false, false),
                 (LFM, "completion", false, true),
                 (WORDS, "words", false, false),
-                ("dream-v0-base-7b-Q4_K_M", "diffusion", false, false),
+                (DREAM, "diffusion", false, false),
             ] {
-                data.catalog.push(json!({"id":id,"kind":kind,"size":1000,"license":"Apache-2.0","installed":installed,"removable":installed,"trial":trial,"downloading":null}));
+                let installed = installed && !installs;
+                let download_id = if installs && id == WORDS { BASE } else { id };
+                let size = if !installs {
+                    1000
+                } else if id == DREAM {
+                    DREAM_SIZE
+                } else {
+                    BASE_SIZE
+                };
+                data.catalog.push(json!({"id":id,"kind":kind,"size":size,"license":"Apache-2.0","installed":installed,"removable":installed,"trial":trial,"downloading":null,"download_id":download_id,"recommended": installs && id == BASE}));
             }
             data.scan();
         }
@@ -147,6 +168,10 @@ impl Server {
             );
             thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    pub fn omit_auto_install(&self) {
+        self.data.lock().unwrap().catalog[0]["recommended"] = json!(false);
     }
 
     pub fn clear(&self) {
@@ -333,10 +358,58 @@ fn handle(mut conn: TcpStream, shared: &Mutex<Data>) -> io::Result<()> {
         }
         _ => {}
     }
-    let models = matches!(d.mode, Mode::Models);
+    let installs = matches!(d.mode, Mode::Installs);
+    let models = installs || matches!(d.mode, Mode::Models);
     let value = match (method.as_str(), path.as_str()) {
         ("GET", "/settings") => d.state.clone(),
-        ("GET", "/models") if models => json!(d.catalog),
+        ("GET", "/models") if models => json!(
+            d.catalog
+                .iter()
+                .map(|entry| {
+                    let mut entry = entry.clone();
+                    let pos = d
+                        .transfers
+                        .iter()
+                        .position(|(id, _)| entry["download_id"] == *id);
+                    entry["queued"] = json!(pos.is_some_and(|p| p > 0));
+                    if pos == Some(0) {
+                        entry["downloading"] = json!(entry["size"].as_u64().unwrap() * 4 / 10);
+                    }
+                    entry
+                })
+                .collect::<Vec<_>>()
+        ),
+        ("POST", "/models/cancel") if models => {
+            if let Some((_, cancel)) = d.transfers.iter_mut().find(|(id, _)| body["id"] == *id) {
+                *cancel = true;
+            }
+            json!({"id":body["id"]})
+        }
+        ("POST", "/alternatives") if installs => {
+            if d.catalog[0]["installed"] == false {
+                return reply(
+                    conn,
+                    409,
+                    json!({"error":"not installed","download":{"id":BASE,"size":BASE_SIZE}}),
+                );
+            }
+            json!({"p_original":0.02,"alternatives":[{"word":"strolling","p":0.14}]})
+        }
+        ("POST", "/diffuse") if installs => {
+            if !d
+                .catalog
+                .iter()
+                .any(|row| row["id"] == DREAM && row["installed"] == true)
+            {
+                return reply(
+                    conn,
+                    503,
+                    json!({"available":false,"error":"not installed","download":{"id":DREAM,"size":DREAM_SIZE}}),
+                );
+            }
+            drop(d);
+            return diffuse(conn, Mode::Text);
+        }
         ("POST", "/settings") => {
             for (key, val) in body.as_object().unwrap() {
                 if key == "texts" {
@@ -373,10 +446,44 @@ fn handle(mut conn: TcpStream, shared: &Mutex<Data>) -> io::Result<()> {
             json!({"id":body["id"],"installed":false})
         }
         ("POST", "/models/download") if models => {
+            let id = body["id"].as_str().unwrap().to_owned();
+            let queued = !d.transfers.is_empty();
+            let total = d.catalog.iter().find(|row| row["id"] == id).unwrap()["size"]
+                .as_u64()
+                .unwrap();
+            let duration = d.transfer_time;
+            d.transfers.push((id.clone(), false));
             drop(d);
             stream(&mut conn)?;
-            writeln!(conn, "{}", json!({"bytes":400,"total":1000}))?;
-            thread::sleep(Duration::from_millis(700));
+            if queued {
+                writeln!(conn, "{}", json!({"queued":true,"total":total}))?;
+            }
+            let mut started: Option<std::time::Instant> = None;
+            loop {
+                let mut d = shared.lock().unwrap();
+                let pos = d.transfers.iter().position(|(key, _)| *key == id).unwrap();
+                if d.transfers[pos].1 {
+                    d.transfers.remove(pos);
+                    return writeln!(conn, "{}", json!({"done":true,"cancelled":true}));
+                }
+                if pos == 0 {
+                    if let Some(at) = started {
+                        if at.elapsed() >= Duration::from_millis(duration) {
+                            d.transfers.remove(pos);
+                            break;
+                        }
+                    } else {
+                        writeln!(
+                            conn,
+                            "{}",
+                            json!({"bytes":total * 4 / 10 + 1,"total":total})
+                        )?;
+                        started = Some(std::time::Instant::now());
+                    }
+                }
+                drop(d);
+                thread::sleep(Duration::from_millis(15));
+            }
             let mut d = shared.lock().unwrap();
             let i = d
                 .catalog
@@ -398,7 +505,11 @@ fn handle(mut conn: TcpStream, shared: &Mutex<Data>) -> io::Result<()> {
                 let row = json!({"id":entry["id"],"trial":entry["trial"]});
                 d.state["models"].as_array_mut().unwrap().push(row);
             }
-            return writeln!(conn, "{}", json!({"done":true,"bytes":1000,"total":1000}));
+            if installs && id == BASE {
+                d.catalog.iter_mut().find(|row| row["id"] == WORDS).unwrap()["installed"] =
+                    json!(true);
+            }
+            return writeln!(conn, "{}", json!({"done":true,"bytes":total,"total":total}));
         }
         ("POST", "/rescan") => {
             d.scan();
@@ -415,7 +526,7 @@ fn handle(mut conn: TcpStream, shared: &Mutex<Data>) -> io::Result<()> {
             json!({"tokens":parts.iter().map(|p|p["tokens"].as_u64().unwrap()).sum::<u64>(),"parts":parts,"context_window":131072})
         }
         ("POST", "/suggest") => {
-            json!({"id":format!("offer-{}",d.requests.len()),"suggestion":" stayed just above the water.","model":d.state["model"],"ms":2})
+            json!({"id":format!("offer-{}",d.requests.len()),"suggestion": if installs { "" } else { " stayed just above the water." },"model":d.state["model"],"ms":2})
         }
         ("POST", "/surprise") => json!({"words":[{"start":5,"end":10,"p":0.5}]}),
         ("POST", "/displayed" | "/feedback") => return reply(conn, 204, Value::Null),

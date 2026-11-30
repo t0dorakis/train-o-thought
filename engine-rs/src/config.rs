@@ -20,10 +20,12 @@ pub struct Config {
     pub samples_dir: PathBuf,
 }
 
+pub(crate) const DEFAULT_MODEL: &str = "gemma-4-E2B-Q4_K_M";
+
 impl Config {
     pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
         let port = var("TOT_ENGINE_PORT", "8765")?.parse()?;
-        let fast_model = var("TOT_FAST_MODEL", "gemma-4-E2B-Q4_K_M")?;
+        let fast_model = var("TOT_FAST_MODEL", DEFAULT_MODEL)?;
         let models_dir = env::var_os("TOT_MODELS_DIR").map_or_else(shared_models, PathBuf::from);
         let dir = env::var_os("TOT_FAST_MODEL_DIR").map(PathBuf::from);
         let fast_model_dir = if let Some(dir) = dir.filter(|dir| !dir.as_os_str().is_empty()) {

@@ -30,6 +30,7 @@ struct Menu {
     choices: Vec<(String, String)>,
     selected: usize,
     message: Option<String>,
+    download: Option<engine::Download>,
 }
 impl Menu {
     fn value(&self) -> Option<&str> {
@@ -98,7 +99,7 @@ pub struct Words {
     // Rune's textbox moves the caret on down, and resolves its link index on up.
     // Keep the prior line's link table stable through that click.
     press_focus: Option<usize>,
-    alts: Latest<Option<Alternatives>>,
+    alts: Latest<Option<Result<Alternatives, engine::Download>>>,
     surprise: bool,
     due: Option<f64>,
     scores: Vec<Score>,
@@ -209,6 +210,7 @@ impl State {
             choices: vec![],
             selected: 0,
             message: None,
+            download: None,
         };
         if grammar {
             let Some(mark) = self.grammar.marks.iter().find(|m| m.range == (a..b)) else {
@@ -230,16 +232,37 @@ impl State {
                         .collect(),
                 },
             );
-        } else if let Some(e) = self.engine.clone() {
-            let body = json!({"before":&t[..a],"word":word,"after":&t[b..]});
-            self.words
-                .alts
-                .request(body, move |b| e.post("alternatives", b));
+        } else if self.engine.is_some() {
+            self.request_word(a..b);
         } else {
             return;
         }
         self.words.menu = Some(m);
         tx.instant();
+    }
+    fn request_word(&mut self, range: Range<usize>) {
+        if let Some(engine) = self.engine.clone() {
+            let t = &self.edit.text;
+            let body = json!({"before":&t[..range.start],"word":&t[range.clone()],"after":&t[range.end..]});
+            self.words
+                .alts
+                .request(body, move |b| engine.alternatives(b));
+        }
+    }
+    pub fn resume_word(&mut self, id: &str, tx: &mut Tx) {
+        if let Some(menu) = &mut self.words.menu
+            && menu
+                .download
+                .as_ref()
+                .is_some_and(|download| download.id == id)
+        {
+            menu.download = None;
+            let range = menu.range.clone();
+            self.request_word(range);
+            if self.words.surprise {
+                self.words.due = Some(tx.clock());
+            }
+        }
     }
     fn keep_word(&mut self, tx: &mut Tx) {
         if let Some(m) = self.words.menu.take()
@@ -301,11 +324,13 @@ impl State {
         if let Some(m) = &mut self.words.menu
             && let Some(reply) = self.words.alts.take()
         {
-            if let Some(a) = reply {
-                m.install(&self.edit.text[m.range.clone()], a);
-            } else {
-                self.close_words();
-                return true;
+            match reply {
+                Some(Ok(a)) => m.install(&self.edit.text[m.range.clone()], a),
+                Some(Err(download)) => m.download = Some(download),
+                None => {
+                    self.close_words();
+                    return true;
+                }
             }
             dirty = true;
         }
@@ -473,6 +498,17 @@ impl State {
                     .size(w, 1.)
                     .fill(grey),
             );
+        }
+        if let Some(download) = m.and_then(|m| m.download.as_ref())
+            && let Some([x, y, _, h]) = anchor
+        {
+            root = root.child(self.download_mark(
+                download,
+                "word-download",
+                x,
+                y + (h + LINE) / 2.,
+                cx,
+            ));
         }
         if let Some(m) = m.filter(|m| !m.choices.is_empty()) {
             let [x, y, _, h] = anchor.unwrap_or(m.rect);

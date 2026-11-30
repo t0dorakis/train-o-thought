@@ -63,16 +63,133 @@ fn fixture_config(dir: &Path) -> Config {
 }
 
 static GGUF: std::sync::LazyLock<Vec<Model>> = std::sync::LazyLock::new(|| {
-    serde_json::from_value(json!([{
-        "id":"gemma-fixture-Q4_K_M", "kind":"completion", "format":"gguf", "size":20,
+    serde_json::from_value(json!([fixture_model("gemma-fixture-Q4_K_M")])).unwrap()
+});
+
+fn fixture_model(id: &str) -> Value {
+    json!({
+        "id":id, "kind":"completion", "format":"gguf", "size":20,
         "license":"fixture", "license_url":"https://example.test/license", "redistributable":true,
         "notice":"GGUF fixture attribution.",
         "sources":[{"repo":"test/gguf","revision":"fixture","files":[
             {"name":"LICENSE","size":14,"sha256":"4ce99dd032b384a65ef7848719dac1c12563e640aa3e4f0656a4771ffb8ef2df"},
             {"name":"model.gguf","size":6,"sha256":"0786b7d4d03e3d17c982465d360cea951a5ac0c0f24a0ecd37cb4e7b4a5bf283"}
         ]}]
-    }])).unwrap()
-});
+    })
+}
+
+#[test]
+fn word_artifact_uses_the_pinned_completion_file_and_not_the_borrowed_endpoint() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut config = fixture_config(temp.path());
+    config.fast_url = Some("http://127.0.0.1:1".parse().unwrap());
+    let registry = Registry::new(&config).unwrap();
+    let base = &config.fast_model;
+    let words = super::super::WORDS;
+    assert!(registry.completion(base).is_some());
+    assert!(registry.words(words).is_none());
+    let model = registry.download_model(registry.model(words).unwrap());
+    assert_eq!(model.id, *base);
+    let dir = registry.directory(base).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let gguf = model.gguf_file().unwrap();
+    std::fs::File::create(dir.join(&gguf.name))
+        .unwrap()
+        .set_len(gguf.size)
+        .unwrap();
+    assert_eq!(registry.words(words), registry.gguf_path(base));
+    let row = registry
+        .entries()
+        .into_iter()
+        .find(|entry| entry.id == words)
+        .unwrap();
+    assert!(row.installed && !row.removable);
+    assert_eq!(row.download_id, *base);
+}
+
+#[tokio::test]
+async fn transfers_survive_disconnect_queue_and_cancel_explicitly() {
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let (hub, server) = serve(
+        Router::new()
+            .route(
+                "/test/gguf/resolve/fixture/LICENSE",
+                get({
+                    let (started, release) = (started.clone(), release.clone());
+                    move || {
+                        let (started, release) = (started.clone(), release.clone());
+                        async move {
+                            started.notify_one();
+                            release.notified().await;
+                            "fixture notice"
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/test/gguf/resolve/fixture/model.gguf",
+                get(|| async { "GGUFab" }),
+            ),
+    )
+    .await;
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = State::new(fixture_config(temp.path())).unwrap();
+    let registry = Arc::get_mut(&mut state.0).unwrap().models.registry_mut();
+    let rows: Vec<Model> = ["one", "two", "three"]
+        .into_iter()
+        .map(|id| serde_json::from_value(fixture_model(id)).unwrap())
+        .collect();
+    registry.catalog = Box::leak(rows.into_boxed_slice());
+    registry.transfers.hub = hub;
+    let registry = state.0.models.registry();
+    let (url, engine) = serve(router(state.clone())).await;
+    let client = Client::new();
+    let post = |route: &str, id: &str| {
+        client
+            .post(url.join(route).unwrap())
+            .json(&json!({"id":id}))
+            .timeout(Duration::from_secs(5))
+    };
+    let first = post("models/download", "one").send().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+    drop(first);
+    let two = post("models/download", "two").send().await.unwrap();
+    let mut three = post("models/download", "three").send().await.unwrap();
+    assert_eq!(
+        three.chunk().await.unwrap().unwrap().as_ref(),
+        b"{\"queued\":true,\"total\":20}\n"
+    );
+    assert_eq!(registry.transfers.status("two"), (true, None));
+    assert_eq!(registry.transfers.status("three"), (true, None));
+    post("models/cancel", "two")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(two.text().await.unwrap().contains("\"cancelled\":true"));
+    assert!(!registry.root.join("two").exists());
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+    assert!(registry.gguf_path("one").is_some());
+    assert_eq!(registry.transfers.status("three"), (false, Some(0)));
+    post("models/cancel", "three")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert!(three.text().await.unwrap().contains("\"cancelled\":true"));
+    assert!(!registry.root.join("three").exists());
+    assert_eq!(registry.transfers.status("three"), (false, None));
+    engine.abort();
+    server.abort();
+}
 
 #[tokio::test]
 async fn gguf_http_download_resume_verify_remove_and_reinstall() {

@@ -7,7 +7,7 @@ Cmd+I or the 8 px dot opens the white settings view: token budget, a graph of te
 - `open`: `context-view` replaces `editor`; `context-mark` turns black.
 - `budget`: `budget-total`, `budget-voice`, `budget-draft`, and `budget-note` when the voice outweighs the draft.
 - `texts`: `node-text:<path>` with `text-on-N`, `text-share-N`, `open-text-N`, `delete-text-N`, and `add-text`.
-- `model`: `model-N`, `model-progress-N`, `model-delete-N`, `model-error`, `temperature-N`, `tokens-N`.
+- `model`: `model-N`, `model-progress-N`, `model-cancel-N`, `model-delete-N`, `model-error`, `temperature-N`, `tokens-N`.
 - `switches`: `grammar-0/1`, `sound-0/1`, `surprise-0/1`.
 
 ## How to get to it (user POV)
@@ -23,7 +23,7 @@ Preconditions: baseline; the view needs `/settings` and `/context`, so use `--co
   Proof: `budget-total` reads `18 tokens`, `node-text:ferry.md` and `model-0` present; look at `app/proof/work/look/white.png`.
 - **Full journey:** `scripts/check app --replay` drives settings, text edits and restore at both widths; `scripts/snap` renders `white-1080.png` and `white-390.png`.
 
-- **Model install/remove:** `cd app && cargo run --release --locked --example tot-proof -- check` (after a locked release build). The fake registry drives missing → progress → installed, explicit selection, two-press deletion, and failure/retry of a words download. Inspect `app/proof/work/models-{1080x720,390x720}-*.png` and the associated `.tree` and `.json` files.
+- **Model install/remove:** `cd app && cargo run --release --locked --example tot-proof -- check` (after a locked release build). The fake registry drives missing → progress → installed, explicit selection, two-press deletion, and failure/retry of a download. The `installs` proof additionally shows automatic E2B progress, `···` for queued Dream, cancellation via `model-cancel-N`, and the inline action after installation. Inspect `app/proof/work/models-{1080x720,390x720}-*.png` and the associated `.tree` and `.json` files.
 
 ## Gotchas
 

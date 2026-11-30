@@ -41,7 +41,7 @@
     "kind": "completion",
     "size": 5335289308,
     "license": "Apache-2.0",
-    "license_url": "https://huggingface.co/Xylolabs/gemma-4-E2B-GGUF/blob/cd2cb8dfded7f36df362ace08049f4c595d5d50d/LICENSE",
+    "license_url": "https://huggingface.co/google/gemma-4-E4B/blob/11b8250ef59eb3ebc5dae7b21144d7b84f2c06dd/README.md",
     "redistributable": true,
     "notice": "Google gemma-4-E4B. GGUF conversion and Q4_K_M quantization by mradermacher. See LICENSE and README.md.",
     "sources": [
@@ -114,9 +114,9 @@
   {
     "id": "dream-v0-base-7b-Q4_K_M",
     "kind": "diffusion",
-    "size": 4683088904,
+    "size": 4683088903,
     "license": "Apache-2.0",
-    "license_url": "https://huggingface.co/Xylolabs/gemma-4-E2B-GGUF/blob/cd2cb8dfded7f36df362ace08049f4c595d5d50d/LICENSE",
+    "license_url": "https://github.com/DreamLM/Dream/blob/31f94a60d187e3fd481fee3bbc2c732eb94a879c/LICENSE",
     "redistributable": true,
     "notice": "Dream-org Dream-v0-Base-7B. GGUF conversion and Q4_K_M quantization by mradermacher. See LICENSE and README.md.",
     "sources": [
@@ -137,13 +137,14 @@
         ]
       },
       {
-        "repo": "Xylolabs/gemma-4-E2B-GGUF",
-        "revision": "cd2cb8dfded7f36df362ace08049f4c595d5d50d",
+        "repo": "DreamLM/Dream",
+        "host": "github",
+        "revision": "31f94a60d187e3fd481fee3bbc2c732eb94a879c",
         "files": [
           {
             "name": "LICENSE",
-            "size": 11358,
-            "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+            "size": 11357,
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
           }
         ]
       }

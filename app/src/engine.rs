@@ -30,6 +30,25 @@ pub struct Checkpoint {
     pub installed: bool,
     pub removable: bool,
     pub downloading: Option<u64>,
+    #[serde(default)]
+    pub queued: bool,
+    #[serde(default)]
+    pub recommended: bool,
+    #[serde(default)]
+    pub download_id: Option<String>,
+}
+
+#[derive(Clone, serde::Deserialize)]
+pub struct Download {
+    pub id: String,
+    pub size: u64,
+}
+
+#[derive(Clone, Copy)]
+pub enum Transfer {
+    Starting,
+    Queued,
+    Running(u64),
 }
 
 #[derive(serde::Deserialize)]
@@ -90,6 +109,35 @@ impl Engine {
             .read_json()
             .ok()
     }
+    pub fn alternatives<T: serde::de::DeserializeOwned>(
+        &self,
+        body: Value,
+    ) -> Option<Result<T, Download>> {
+        let mut res = self
+            .agent
+            .post(format!("{}/alternatives", self.base))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send_json(body)
+            .ok()?;
+        let status = res.status().as_u16();
+        let body = res.body_mut().with_config().limit(64 * 1024);
+        match status {
+            200 => body.read_json().ok().map(Ok),
+            409 => body
+                .read_json::<Value>()
+                .ok()
+                .and_then(|v| Self::missing(&v))
+                .map(Err),
+            _ => None,
+        }
+    }
+
+    pub fn missing(frame: &Value) -> Option<Download> {
+        serde_json::from_value(frame["download"].clone()).ok()
+    }
+
     pub fn suggest(&self, text: String) -> Option<Offer> {
         let mut res = self
             .agent
@@ -114,10 +162,11 @@ impl Engine {
     /// stream ends. Dropping the response closes the connection, which cancels the run.
     pub fn diffuse(&self, body: Value, mut each: impl FnMut(Value) -> bool) {
         use std::io::BufRead;
-        let Ok(res) = self
+        let Ok(mut res) = self
             .agent
             .post(format!("{}/diffuse", self.base))
             .config()
+            .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(120)))
             .build()
             .send_json(body)
@@ -125,6 +174,16 @@ impl Engine {
             each(json!({"available": false}));
             return;
         };
+        if !res.status().is_success() {
+            each(
+                res.body_mut()
+                    .with_config()
+                    .limit(64 * 1024)
+                    .read_json()
+                    .unwrap_or_else(|_| json!({"available":false})),
+            );
+            return;
+        }
         if !each(json!({"open": true})) {
             return;
         }
@@ -154,7 +213,7 @@ impl Engine {
             .ok()
     }
 
-    pub fn download_model(&self, id: &str, mut each: impl FnMut(u64)) -> Result<(), String> {
+    pub fn download_model(&self, id: &str, mut each: impl FnMut(Transfer)) -> Result<bool, String> {
         use std::io::BufRead;
         let response = self
             .agent
@@ -179,10 +238,12 @@ impl Engine {
             if frame["done"].as_bool() == Some(true) {
                 return frame["error"]
                     .as_str()
-                    .map_or(Ok(()), |err| Err(err.to_owned()));
+                    .map_or_else(|| Ok(frame["cancelled"] != true), |err| Err(err.to_owned()));
             }
-            if let Some(bytes) = frame["bytes"].as_u64() {
-                each(bytes);
+            if frame["queued"] == true {
+                each(Transfer::Queued);
+            } else if let Some(bytes) = frame["bytes"].as_u64() {
+                each(Transfer::Running(bytes));
             }
         }
         Err("download interrupted · click to resume".into())

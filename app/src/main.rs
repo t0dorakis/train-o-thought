@@ -6,6 +6,7 @@ mod engine;
 mod grammar;
 mod graph;
 mod markdown;
+mod model_ui;
 mod sound;
 mod storage;
 mod words;
@@ -368,7 +369,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         })
         .on_focus_lost(|s: &mut State, tx| {
             s.leave_diffuse();
-            s.close_grammar_menu();
+            s.close_words();
             s.finish_word_press(Outcome::Deviated);
             s.clear(Outcome::Superseded, Some(tx.clock()));
             tx.instant();
@@ -383,7 +384,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         s.diffuse_field(s.word_field(field))
     };
-    let list = cx.window_layout("word-list");
+    let list = cx
+        .window_layout("word-list")
+        .or_else(|| cx.window_layout("word-download"));
     let mut root = col()
         .on_any_press(move |s: &mut State, button, p, tx| {
             s.finish_word_press(Outcome::Deviated);

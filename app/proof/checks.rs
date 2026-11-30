@@ -7,6 +7,7 @@ use std::fs;
 
 pub fn all() {
     context();
+    crate::installs::check();
     completion();
     crate::diffusion::check();
     crate::grammar::check();
@@ -125,7 +126,7 @@ fn context() {
         assert_eq!(n["text-tokens-1"]["text"], "8 tokens");
         let [x, y, _, _] = rect(&n["node-text:ferry.md"]);
         let req = server.requests();
-        assert_eq!(req.len(), 4, "{req:?}");
+        assert!((4..=5).contains(&req.len()), "{req:?}");
         for (path, body) in [
             ("/settings", Value::Null),
             ("/models", Value::Null),
@@ -650,7 +651,7 @@ fn completion() {
         server
             .requests()
             .into_iter()
-            .filter(|(p, _)| p != "/surprise")
+            .filter(|(p, _)| !matches!(p.as_str(), "/surprise" | "/models"))
             .collect::<Vec<_>>(),
         [("/suggest".into(), json!({"text":"AB","tier":"fast"}))]
     );

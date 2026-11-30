@@ -21,14 +21,20 @@ use std::{
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
-    sync::mpsc,
+    sync::{Notify, watch},
 };
 
 pub(super) struct Transfers {
     client: Client,
-    // Serialize model transfers.
-    active: Arc<Mutex<Option<(String, u64)>>>,
+    queue: Arc<Mutex<Vec<Arc<Transfer>>>>,
     hub: Url,
+}
+
+struct Transfer {
+    id: String,
+    ready: Notify,
+    cancel: watch::Sender<bool>,
+    frames: watch::Sender<Value>,
 }
 
 impl Transfers {
@@ -41,50 +47,81 @@ impl Transfers {
                 .read_timeout(Duration::from_secs(45))
                 .build()
                 .map_err(io::Error::other)?,
-            active: Arc::default(),
+            queue: Arc::default(),
             hub: Url::parse("https://huggingface.co/").unwrap(),
         })
     }
 
-    pub(super) fn progress(&self, id: &str) -> Option<u64> {
-        self.active
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|(key, _)| key == id)
-            .map(|(_, bytes)| *bytes)
+    pub(super) fn status(&self, id: &str) -> (bool, Option<u64>) {
+        let queue = self.queue.lock().unwrap();
+        match queue.iter().position(|entry| entry.id == id) {
+            Some(0) => (
+                false,
+                Some(queue[0].frames.borrow()["bytes"].as_u64().unwrap_or(0)),
+            ),
+            Some(_) => (true, None),
+            None => (false, None),
+        }
     }
 
-    fn reserve(&self, id: &str) -> Option<Job> {
-        let mut active = self.active.lock().unwrap();
-        if active.is_some() {
-            return None;
+    fn insert(&self, queue: &mut Vec<Arc<Transfer>>, id: &str, total: u64) -> Job {
+        let first = if queue.is_empty() {
+            json!({"bytes":0,"total":total})
+        } else {
+            json!({"queued":true,"total":total})
+        };
+        let entry = Arc::new(Transfer {
+            id: id.into(),
+            ready: Notify::new(),
+            cancel: watch::channel(false).0,
+            frames: watch::channel(first).0,
+        });
+        if queue.is_empty() {
+            entry.ready.notify_one();
         }
-        *active = Some((id.into(), 0));
-        Some(Job(self.active.clone()))
+        queue.push(entry.clone());
+        Job {
+            queue: self.queue.clone(),
+            entry,
+        }
+    }
+
+    fn reserve_delete(&self) -> Option<Job> {
+        let mut queue = self.queue.lock().unwrap();
+        queue.is_empty().then(|| self.insert(&mut queue, "", 0))
     }
 }
 
-struct Job(Arc<Mutex<Option<(String, u64)>>>);
+struct Job {
+    queue: Arc<Mutex<Vec<Arc<Transfer>>>>,
+    entry: Arc<Transfer>,
+}
 impl Drop for Job {
     fn drop(&mut self) {
-        *self.0.lock().unwrap() = None;
+        let mut queue = self.queue.lock().unwrap();
+        let head = queue
+            .first()
+            .is_some_and(|entry| Arc::ptr_eq(entry, &self.entry));
+        queue.retain(|entry| !Arc::ptr_eq(entry, &self.entry));
+        if head && let Some(next) = queue.first() {
+            next.ready.notify_one();
+        }
     }
 }
 
-struct Progress {
-    job: Job,
-    out: mpsc::Sender<Value>,
+struct Progress<'a> {
+    entry: &'a Transfer,
     total: u64,
     last: u64,
 }
-impl Progress {
+impl Progress<'_> {
     fn report(&mut self, bytes: u64) {
-        self.job.0.lock().unwrap().as_mut().unwrap().1 = bytes;
-        // At most ~200 progress frames per transfer, regardless of chunk size.
+        // At most ~200 progress updates per transfer, regardless of chunk size.
         if bytes.saturating_sub(self.last) >= self.total.div_ceil(200) {
             self.last = bytes;
-            let _ = self.out.try_send(json!({"bytes":bytes,"total":self.total}));
+            self.entry
+                .frames
+                .send_replace(json!({"bytes":bytes,"total":self.total}));
         }
     }
 }
@@ -103,6 +140,17 @@ pub(crate) fn not_installed(id: &str) -> Failure {
     failure(StatusCode::CONFLICT, format!("{id} not installed"))
 }
 
+pub(crate) fn missing_model(registry: &Registry, id: &str, status: StatusCode) -> Failure {
+    let download = registry.model(id).map(|model| {
+        let model = registry.download_model(model);
+        json!({"id":model.id,"size":model.size})
+    });
+    (
+        status,
+        Json(json!({"available":false,"error":format!("{id} not installed"),"download":download})),
+    )
+}
+
 pub(crate) async fn list(ExtractState(state): ExtractState<State>) -> Response {
     Json(state.0.models.registry().entries()).into_response()
 }
@@ -111,59 +159,87 @@ pub(crate) async fn download(
     ExtractState(state): ExtractState<State>,
     Json(Id { id }): Json<Id>,
 ) -> Result<Response, Failure> {
-    let model = state
-        .0
-        .models
-        .registry()
+    let registry = state.0.models.registry();
+    let model = registry
         .model(&id)
         .ok_or_else(|| failure(StatusCode::NOT_FOUND, "unknown model"))?;
-    start(state, model)
-}
-
-fn start(state: State, model: &'static Model) -> Result<Response, Failure> {
-    let job = state
-        .0
-        .models
-        .registry()
-        .transfers
-        .reserve(&model.id)
-        .ok_or_else(|| failure(StatusCode::CONFLICT, "a model transfer is already running"))?;
-    let (out, rx) = mpsc::channel(16);
-    tokio::spawn(async move {
-        let registry = state.0.models.registry();
-        let mut progress = Progress {
-            job,
-            total: model.size,
-            last: 0,
-            out: out.clone(),
+    let model = registry.download_model(model);
+    let (first, rx) = {
+        let mut queue = registry.transfers.queue.lock().unwrap();
+        let job = (!queue.iter().any(|entry| entry.id == model.id))
+            .then(|| registry.transfers.insert(&mut queue, &model.id, model.size));
+        let entry = queue.iter().find(|entry| entry.id == model.id).unwrap();
+        let mut rx = entry.frames.subscribe();
+        let first = rx.borrow_and_update().clone();
+        if let Some(job) = job {
+            tokio::spawn(run(state.clone(), model, job));
+        }
+        (first, rx)
+    };
+    let stream = futures_util::stream::unfold((Some(first), rx), |(first, mut rx)| async move {
+        let value = if let Some(first) = first {
+            first
+        } else {
+            rx.changed().await.ok()?;
+            rx.borrow_and_update().clone()
         };
-        let _ = out.send(json!({"bytes":0,"total":model.size})).await;
-        let mut stopping = registry.stopping.subscribe();
-        let result = tokio::select! {
-            biased;
-            _ = stopping.wait_for(|stopped| *stopped) => return,
-            () = out.closed() => return,
-            result = install(registry, model, &mut progress) => result,
-        };
-        drop(progress);
-        let frame = match result {
-            Ok(()) => json!({"done":true,"bytes":model.size,"total":model.size}),
-            Err(error) => {
-                eprintln!("model transfer {}: {error}", model.id);
-                json!({"done":true,"error":error.to_string()})
-            }
-        };
-        let _ = out.send(frame).await;
-    });
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
-        let value = rx.recv().await?;
-        Some((Ok::<_, Infallible>(format!("{value}\n")), rx))
+        Some((Ok::<_, Infallible>(format!("{value}\n")), (None, rx)))
     });
     Ok((
         [(header::CONTENT_TYPE, "application/x-ndjson")],
         Body::from_stream(stream),
     )
         .into_response())
+}
+
+async fn run(state: State, model: &'static Model, job: Job) {
+    let registry = state.0.models.registry();
+    let mut stopping = registry.stopping.subscribe();
+    let mut cancel = job.entry.cancel.subscribe();
+    let transfer = async {
+        job.entry.ready.notified().await;
+        job.entry
+            .frames
+            .send_replace(json!({"bytes":0,"total":model.size}));
+        let mut progress = Progress {
+            entry: &job.entry,
+            total: model.size,
+            last: 0,
+        };
+        install(registry, model, &mut progress).await
+    };
+    let frame = tokio::select! {
+        biased;
+        _ = stopping.wait_for(|stopped| *stopped) => return,
+        _ = cancel.wait_for(|cancelled| *cancelled) => json!({"done":true,"cancelled":true}),
+        result = transfer => match result {
+            Ok(()) => json!({"done":true,"bytes":model.size,"total":model.size}),
+            Err(error) => {
+                eprintln!("model transfer {}: {error}", model.id);
+                json!({"done":true,"error":error.to_string()})
+            }
+        }
+    };
+    // Release the queue before notifying clients so an immediate retry is a new job.
+    let entry = job.entry.clone();
+    drop(job);
+    entry.frames.send_replace(frame);
+}
+
+pub(crate) async fn cancel(
+    ExtractState(state): ExtractState<State>,
+    Json(Id { id }): Json<Id>,
+) -> Result<Json<Value>, Failure> {
+    let registry = state.0.models.registry();
+    let model = registry
+        .model(&id)
+        .ok_or_else(|| failure(StatusCode::NOT_FOUND, "unknown model"))?;
+    let id = &registry.download_model(model).id;
+    let queue = registry.transfers.queue.lock().unwrap();
+    if let Some(entry) = queue.iter().find(|entry| &entry.id == id) {
+        entry.cancel.send_replace(true);
+    }
+    Ok(Json(json!({"id":id})))
 }
 
 pub(crate) async fn delete(
@@ -179,7 +255,7 @@ pub(crate) async fn delete(
     }
     let _job = registry
         .transfers
-        .reserve(&id)
+        .reserve_delete()
         .ok_or_else(|| failure(StatusCode::CONFLICT, "a model transfer is already running"))?;
     let _workers = registry
         .workers
@@ -214,10 +290,18 @@ pub(crate) async fn delete(
         )
     })?;
     state.0.models.clear_tokenizer();
-    Ok(Json(json!({"id":id,"installed":false})))
+    let installed = registry
+        .model(&id)
+        .is_some_and(|m| m.kind == super::Kind::Words)
+        && registry.words(&id).is_some();
+    Ok(Json(json!({"id":id,"installed":installed})))
 }
 
-async fn install(registry: &Registry, model: &Model, progress: &mut Progress) -> io::Result<()> {
+async fn install(
+    registry: &Registry,
+    model: &Model,
+    progress: &mut Progress<'_>,
+) -> io::Result<()> {
     let dest = registry.directory(&model.id).unwrap();
     if registry.gguf_path(&model.id).is_some() {
         return Ok(());
@@ -235,14 +319,17 @@ async fn install(registry: &Registry, model: &Model, progress: &mut Progress) ->
     let mut received = 0;
     for source in &model.sources {
         for file in &source.files {
-            let url = registry
-                .transfers
-                .hub
-                .join(&format!(
+            let url = match source.host {
+                super::Host::Huggingface => registry.transfers.hub.join(&format!(
                     "{}/resolve/{}/{}?download=true",
                     source.repo, source.revision, file.name
-                ))
-                .map_err(io::Error::other)?;
+                )),
+                super::Host::Github => Url::parse(&format!(
+                    "https://raw.githubusercontent.com/{}/{}/{}",
+                    source.repo, source.revision, file.name
+                )),
+            }
+            .map_err(io::Error::other)?;
             fetch(
                 &registry.transfers.client,
                 url,

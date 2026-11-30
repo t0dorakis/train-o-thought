@@ -373,10 +373,8 @@ pub(crate) async fn diffuse(
         "after": selection.after,
     }));
     let Backend::Fixture { argument, .. } = &worker.config.backend else {
-        return unavailable(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &format!("{DREAM} not installed"),
-        );
+        return crate::registry::missing_model(registry, DREAM, StatusCode::SERVICE_UNAVAILABLE)
+            .into_response();
     };
     let (tx, rx) = mpsc::channel(64);
     tokio::spawn(DiffuseWorker::relay(

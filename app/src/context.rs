@@ -39,6 +39,7 @@ pub struct Preferences {
     pub grammar: bool,
     pub sound: bool,
     pub surprise: bool,
+    pub checked_recommended: bool,
     pub positions: BTreeMap<String, [f32; 2]>,
     pub trial: String,
 }
@@ -49,6 +50,7 @@ impl Default for Preferences {
             grammar: false,
             sound: true,
             surprise: false,
+            checked_recommended: false,
             positions: BTreeMap::new(),
             trial: TRIAL_SEED.into(),
         }
@@ -67,8 +69,14 @@ type Reply = (bool, &'static str, Option<engine::Settings>);
 
 enum ModelsReply {
     Catalog(Option<Vec<engine::Checkpoint>>),
-    Progress(u64),
-    Finished(Result<(), String>, Option<Vec<engine::Checkpoint>>),
+    Progress(String, engine::Transfer),
+    Finished(
+        String,
+        Result<bool, String>,
+        Option<Vec<engine::Checkpoint>>,
+    ),
+    CancelFailed,
+    Cancelled(Option<Vec<engine::Checkpoint>>),
 }
 
 struct Draft {
@@ -82,7 +90,10 @@ pub struct Inspector {
     pub settings: Option<engine::Settings>,
     pub snapshot: Option<Context>,
     pub catalog: Option<Vec<engine::Checkpoint>>,
-    pub model_transfer: Option<(String, u64)>,
+    pub model_transfers: BTreeMap<String, engine::Transfer>,
+    pub model_errors: BTreeMap<String, String>,
+    catalog_pending: bool,
+    catalog_poll_at: f64,
     pub model_error: Option<String>,
     pub confirm_model: Option<String>,
     model_replies: Option<(mpsc::Sender<ModelsReply>, mpsc::Receiver<ModelsReply>)>,
@@ -128,7 +139,10 @@ impl Inspector {
             settings: None,
             snapshot: None,
             catalog: None,
-            model_transfer: None,
+            model_transfers: BTreeMap::new(),
+            model_errors: BTreeMap::new(),
+            catalog_pending: false,
+            catalog_poll_at: 0.,
             model_error: None,
             confirm_model: None,
             model_replies: None,
@@ -224,6 +238,7 @@ impl State {
                 }
             }));
         }
+        self.refresh_models();
         if self.grammar.enabled && self.engine.is_some() {
             self.enqueue(Request::Read);
         }
@@ -253,8 +268,8 @@ impl State {
         tx.instant();
     }
 
-    fn refresh_models(&self) {
-        if self.inspector.model_transfer.is_some() {
+    fn refresh_models(&mut self) {
+        if self.inspector.catalog_pending {
             return;
         }
         if let (Some(engine), Some((out, _)), Some(wake)) = (
@@ -262,9 +277,61 @@ impl State {
             &self.inspector.model_replies,
             &self.inspector.waker,
         ) {
+            self.inspector.catalog_pending = true;
             let (out, wake) = (out.clone(), wake.clone());
             thread::spawn(move || {
                 let _ = out.send(ModelsReply::Catalog(engine.models()));
+                wake();
+            });
+        }
+    }
+
+    fn recommended(&mut self, tx: &mut Tx) {
+        let i = &mut self.inspector;
+        if i.prefs.checked_recommended {
+            return;
+        }
+        let Some(models) = &i.catalog else { return };
+        let Some(id) = models.iter().find(|m| m.recommended).map(|m| m.id.clone()) else {
+            return;
+        };
+        let missing = !models.iter().any(|m| m.kind == "completion" && m.installed);
+        i.prefs.checked_recommended = true;
+        i.persist();
+        if missing {
+            self.model_action(&id, false, tx);
+        }
+    }
+
+    pub fn model_status(&self, id: &str) -> Option<engine::Transfer> {
+        self.inspector.model_transfers.get(id).copied().or_else(|| {
+            let model = self
+                .inspector
+                .catalog
+                .as_ref()?
+                .iter()
+                .find(|m| m.id == id)?;
+            model
+                .downloading
+                .map(engine::Transfer::Running)
+                .or(model.queued.then_some(engine::Transfer::Queued))
+        })
+    }
+
+    pub fn cancel_model(&self, id: &str) {
+        if let (Some(engine), Some((out, _)), Some(wake)) = (
+            self.engine.clone(),
+            self.inspector.model_replies.as_ref(),
+            self.inspector.waker.as_ref(),
+        ) {
+            let (id, out, wake) = (id.to_owned(), out.clone(), wake.clone());
+            thread::spawn(move || {
+                let result = engine.post::<Value>("models/cancel", json!({"id":id}));
+                let _ = out.send(if result.is_some() {
+                    ModelsReply::Cancelled(engine.models())
+                } else {
+                    ModelsReply::CancelFailed
+                });
                 wake();
             });
         }
@@ -278,31 +345,34 @@ impl State {
         ) else {
             return;
         };
-        if self.inspector.model_transfer.is_some() {
+        if self.inspector.model_transfers.contains_key(id) {
             return;
         }
         self.inspector.model_error = None;
+        self.inspector.model_errors.remove(id);
         if delete && self.inspector.confirm_model.as_deref() != Some(id) {
             self.inspector.confirm_model = Some(id.into());
             tx.instant();
             return;
         }
         self.inspector.confirm_model = None;
-        self.inspector.model_transfer = Some((id.into(), 0));
+        self.inspector
+            .model_transfers
+            .insert(id.into(), engine::Transfer::Starting);
         let (out, wake, id) = (out.clone(), wake.clone(), id.to_owned());
         thread::spawn(move || {
             let result = if delete {
                 engine
                     .post::<Value>("models/delete", json!({"id": id}))
-                    .map(|_| ())
+                    .map(|_| false)
                     .ok_or_else(|| "cannot remove model · try again".into())
             } else {
-                engine.download_model(&id, |bytes| {
-                    let _ = out.send(ModelsReply::Progress(bytes));
+                engine.download_model(&id, |status| {
+                    let _ = out.send(ModelsReply::Progress(id.clone(), status));
                     wake();
                 })
             };
-            let _ = out.send(ModelsReply::Finished(result, engine.models()));
+            let _ = out.send(ModelsReply::Finished(id, result, engine.models()));
             wake();
         });
         tx.instant();
@@ -407,23 +477,60 @@ impl State {
             .and_then(|(_, r)| r.try_recv().ok())
         {
             match reply {
-                ModelsReply::Catalog(catalog) if self.inspector.model_transfer.is_none() => {
-                    self.inspector.catalog = catalog
-                }
-                ModelsReply::Catalog(_) => {}
-                ModelsReply::Progress(bytes) => {
-                    if let Some((_, progress)) = &mut self.inspector.model_transfer {
-                        *progress = bytes;
+                ModelsReply::Catalog(catalog) => {
+                    self.inspector.catalog_pending = false;
+                    if catalog.is_some() {
+                        self.inspector.catalog = catalog;
+                        self.recommended(tx);
                     }
                 }
-                ModelsReply::Finished(result, catalog) => {
-                    self.inspector.model_transfer = None;
-                    self.inspector.model_error = result.err();
-                    self.inspector.catalog = catalog;
+                ModelsReply::Cancelled(catalog) => {
+                    if catalog.is_some() {
+                        self.inspector.catalog = catalog;
+                    }
+                }
+                ModelsReply::CancelFailed => {
+                    self.inspector.model_error = Some("cannot cancel download · try again".into());
+                }
+                ModelsReply::Progress(id, status) => {
+                    self.inspector.model_transfers.insert(id, status);
+                }
+                ModelsReply::Finished(id, result, catalog) => {
+                    self.inspector.model_transfers.remove(&id);
+                    if catalog.is_some() {
+                        self.inspector.catalog = catalog;
+                    }
+                    match result {
+                        Ok(true) => {
+                            self.resume_word(&id, tx);
+                            self.resume_diffuse(&id);
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.inspector.model_errors.insert(id, error.clone());
+                            self.inspector.model_error = Some(error);
+                        }
+                    }
                     self.enqueue(Request::Read);
                 }
             }
             changed = true;
+        }
+        // Reflect queue changes made by another HTTP client, too.
+        if self.inspector.open
+            && self
+                .inspector
+                .catalog
+                .as_ref()
+                .is_some_and(|models| models.iter().any(|m| m.queued || m.downloading.is_some()))
+        {
+            if now >= self.inspector.catalog_poll_at {
+                self.inspector.catalog_poll_at = now + 0.5;
+                self.refresh_models();
+            }
+            tx.wake_after(Duration::from_secs_f64(
+                (self.inspector.catalog_poll_at - now).max(0.001),
+            ));
         }
         while let Some((rescanned, failure, reply)) = self
             .inspector

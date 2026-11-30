@@ -601,21 +601,24 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
     let id = &model.id;
     let completion = model.kind == "completion";
     let selected = completion && id == selected;
-    let transfer = s
-        .inspector
-        .model_transfer
-        .as_ref()
-        .filter(|(key, _)| key == id);
-    let progress = transfer.map(|(_, bytes)| *bytes).or(model.downloading);
-    let state = if progress.is_some() && !model.installed {
-        "downloading"
-    } else if model.installed {
+    let download_id = model.download_id.as_deref().unwrap_or(id);
+    let transfer = s.model_status(download_id);
+    let progress = match transfer {
+        Some(engine::Transfer::Running(bytes)) => Some(bytes),
+        _ => None,
+    };
+    let state = if model.installed {
         "installed"
+    } else if matches!(transfer, Some(engine::Transfer::Queued)) {
+        "queued"
+    } else if transfer.is_some() {
+        "downloading"
     } else {
         "not installed · click to download"
     };
     let symbol = match (state, selected) {
         ("downloading", _) => "…",
+        ("queued", _) => "···",
         ("installed", true) => "●",
         ("installed", false) => "○",
         _ => "↓",
@@ -637,16 +640,15 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
         "{symbol} {title}{}",
         if model.trial { " · new" } else { "" }
     );
-    let idle = progress.is_none();
-    let clickable = (model.installed && completion && !selected)
-        || (!model.installed && idle && s.inspector.model_transfer.is_none());
+    let clickable =
+        (model.installed && completion && !selected) || (!model.installed && transfer.is_none());
     let mut name = label(title, !selected)
         .key(format!("model-{i}"))
         .w((width - 24.).max(1.))
         .truncate()
         .help(&help);
     if clickable {
-        let id = id.clone();
+        let id = download_id.to_owned();
         let installed = model.installed;
         name = name
             .role("button")
@@ -678,7 +680,24 @@ fn model_row(s: &State, model: &engine::Checkpoint, selected: &str, i: usize, wi
                 ),
         );
     }
-    if model.removable && s.inspector.model_transfer.is_none() {
+    if download_id == id
+        && !model.installed
+        && matches!(
+            transfer,
+            Some(engine::Transfer::Queued | engine::Transfer::Running(_))
+        )
+    {
+        let id = download_id.to_owned();
+        line = line.child(
+            button("×", true)
+                .w(24.)
+                .key(format!("model-cancel-{i}"))
+                .label("Cancel download")
+                .help("Cancel download")
+                .on_press_tx(move |s: &mut State, _| s.cancel_model(&id)),
+        );
+    }
+    if model.removable && s.inspector.model_transfers.is_empty() {
         let confirm = s.inspector.confirm_model.as_deref() == Some(id);
         let help = format!(
             "{} {id}",

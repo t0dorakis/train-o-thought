@@ -29,7 +29,7 @@ Select an installed GGUF such as `gemma-4-E2B-Q4_K_M` in the white view, or set 
 
 ## Model registry
 
-The white view installs pinned GGUFs with license and provenance files. `engine/models.json` records repositories, revisions, names, lengths and SHA-256 digests. Partial downloads under `$TOT_MODELS_DIR/.downloads` can resume. Completed checkpoints publish atomically and need no restart. One transfer runs at a time. No text or prompts are sent to Hugging Face.
+The white view installs pinned GGUFs with license and provenance files. `engine/models.json` records repositories, revisions, names, lengths and SHA-256 digests. Partial downloads under `$TOT_MODELS_DIR/.downloads` can resume. Completed checkpoints publish atomically and need no restart. One transfer runs at a time; other requests queue FIFO and duplicates join the same job. Disconnecting the progress client does not stop a transfer; use `/models/cancel`. No text or prompts are sent to artifact hosts.
 
 Custom completion models can be placed in `<id>/model.gguf` or configured explicitly with `TOT_FAST_MODEL_DIR` (a path to a file, despite the variable name). Symlinked model directories and files are not registered or removed. Old non-GGUF installs are not read or removed.
 
@@ -38,7 +38,7 @@ The catalog's redistribution flag means redistribution is permitted **subject to
 | Model | License and conditions |
 |---|---|
 | Gemma E2B / E4B, including words | [Apache-2.0](https://ai.google.dev/gemma/docs/gemma_4_license): include license and applicable notices and identify changes. |
-| Dream | [Apache-2.0](https://huggingface.co/Dream-org/Dream-v0-Base-7B): same conditions; retain upstream and GGUF provenance. |
+| Dream | [Apache-2.0](https://github.com/DreamLM/Dream/blob/31f94a60d187e3fd481fee3bbc2c732eb94a879c/LICENSE): same conditions; retain upstream and GGUF provenance. |
 | LFM Base trial | [LFM Open License v1.0](https://huggingface.co/LiquidAI/LFM2.5-2.6B-Base/blob/c57bdaed1ef166fe3095dda07f4a5e789ad5321e/LICENSE): keep attribution, license and change notices; commercial use at $10M+ annual revenue requires a separate license. |
 
 ## Tools
@@ -84,7 +84,7 @@ Add routes through `router(state)`. Snapshot model and text choices before infer
 
 ## Word tools
 
-Install the words GGUF in the white view or via `POST /models/download`. It loads on demand in a separate context, with independent admission and KV. Set `TOT_WORDS_MODEL=gemma-4-E2B-Q4_K_M` to share the installed weights file (not the live context).
+Word tools reuse the pinned Gemma E2B completion GGUF by default, with no separate download. A legacy words install can still be used if the completion file is absent. Word tools load on demand in a separate context, with independent admission and KV. The native causal lanes can also reuse the loaded model when both resolve to the same file.
 
 One request uses the words lane at a time; an overlapping request returns an empty list, as does every request when word tools are disabled. `/alternatives` uses the word and English/German language hints, not the sentence. `/surprise` scores only the last 6,000 scalars, omits the document's first word and any clipped word, and reports byte ranges into the original document.
 

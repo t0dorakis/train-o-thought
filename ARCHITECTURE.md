@@ -30,7 +30,7 @@ Measure current completion latency and first-word match with `tot-engine bench` 
 
 ## Decisions
 
-- **Models are separate downloads.** The engine embeds the pinned catalog in `engine/models.json`, not the weights. The registry verifies each pinned file and publishes the ready-to-use GGUF directory atomically.
+- **Models are downloaded once per artifact.** The engine embeds the pinned catalog in `engine/models.json`, not the weights. The registry verifies each pinned file and publishes the ready-to-use GGUF directory atomically. The words preset reuses its matching completion file; separate contexts preserve independent completion and word-tool state.
 - **Native completion.** [Recon #36](docs/research/2026-11-29-no-python.md) qualified llama.cpp/Metal for E2B Tab; incremental token-prefix reuse was essential.
 - **Engine as a sidecar.** Models change weekly; the app should not. The sidecar also lets the bench use the exact production prompt.
 

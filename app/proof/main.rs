@@ -2,6 +2,7 @@ mod checks;
 mod diffusion;
 mod fixture;
 mod grammar;
+mod installs;
 mod journey;
 mod replay;
 
@@ -14,6 +15,7 @@ fn main() {
     match args.next().as_deref() {
         Some("check") => checks::all(),
         Some("snap") => snap(),
+        Some("installs") => installs::check(),
         Some("look") => look(args.collect()),
         Some("journey") => journey::run(args.collect()),
         _ => panic!("usage: tot-proof check|snap|look|journey"),

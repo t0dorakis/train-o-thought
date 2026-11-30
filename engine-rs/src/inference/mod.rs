@@ -1,5 +1,6 @@
-//! In-process inference. Each lane owns one mapped model and one mutable context;
-//! no llama.cpp call (including destruction) belongs on an async executor thread.
+//! In-process inference. Each lane owns one mutable context; matching causal
+//! lanes can share a read-only model.
+//! No llama.cpp call (including destruction) belongs on an async executor thread.
 mod completion;
 mod dream;
 mod logits;
@@ -9,7 +10,14 @@ pub(crate) mod words;
 
 use crate::fast::{GenerationError, GenerationRequest, GenerationResult};
 use completion::Completion;
-use llama_cpp_2::{LogOptions, llama_backend::LlamaBackend, send_logs_to_tracing};
+use llama_cpp_2::{
+    LogOptions,
+    llama_backend::LlamaBackend,
+    model::{LlamaModel, params::LlamaModelParams},
+    send_logs_to_tracing,
+};
+use std::collections::HashMap;
+use std::sync::Weak;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -28,6 +36,41 @@ pub(crate) static BACKEND: LazyLock<Result<LlamaBackend, String>> = LazyLock::ne
     send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
     LlamaBackend::init().map_err(|e| e.to_string())
 });
+
+// Weak entries never keep a deleted or idle checkpoint resident. The lanes
+// hold a registry read lease during load; deletion unloads both before unlinking.
+static CAUSAL_MODELS: LazyLock<Mutex<HashMap<PathBuf, Weak<LlamaModel>>>> =
+    LazyLock::new(Mutex::default);
+
+fn causal_model(
+    backend: &LlamaBackend,
+    path: &Path,
+    cancelled: Arc<AtomicBool>,
+) -> Result<Arc<LlamaModel>, String> {
+    let get =
+        |models: &HashMap<PathBuf, Weak<LlamaModel>>| models.get(path).and_then(Weak::upgrade);
+    if let Some(model) = get(&CAUSAL_MODELS.lock().unwrap()) {
+        return Ok(model);
+    }
+    // Don't block a warm lookup (or an unrelated checkpoint) on a cold load.
+    let loaded = Arc::new(
+        LlamaModel::load_from_file(
+            backend,
+            path,
+            &LlamaModelParams::default()
+                .with_n_gpu_layers(u32::MAX)
+                .with_progress_callback(move |_| !cancelled.load(Ordering::Relaxed)),
+        )
+        .map_err(|e| e.to_string())?,
+    );
+    let mut models = CAUSAL_MODELS.lock().unwrap();
+    if let Some(model) = get(&models) {
+        return Ok(model);
+    }
+    models.retain(|_, model| model.strong_count() > 0);
+    models.insert(path.to_owned(), Arc::downgrade(&loaded));
+    Ok(loaded)
+}
 
 #[derive(Default)]
 pub(crate) struct NativeLane {

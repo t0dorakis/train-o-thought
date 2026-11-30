@@ -96,6 +96,7 @@ pub fn router(state: State) -> Router {
         .route("/settings", get(settings::get).post(settings::post))
         .route("/models", get(registry::list))
         .route("/models/download", post(registry::download))
+        .route("/models/cancel", post(registry::cancel))
         .route("/models/delete", post(registry::delete))
         .route("/rescan", post(settings::rescan))
         .route("/texts/delete", post(settings::delete))

@@ -37,15 +37,25 @@ struct Model {
 }
 
 impl Model {
+    fn gguf_artifact(&self) -> Option<(Host, &str, &str, &str)> {
+        let (source, file) = self.gguf_source()?;
+        Some((source.host, &source.repo, &source.revision, &file.sha256))
+    }
+
+    fn gguf_source(&self) -> Option<(&Source, &File)> {
+        self.sources.iter().find_map(|source| {
+            let file = source.files.iter().find(|f| f.name.ends_with(".gguf"))?;
+            Some((source, file))
+        })
+    }
+
+    #[cfg(test)]
     fn gguf_file(&self) -> Option<&File> {
-        self.sources
-            .iter()
-            .flat_map(|source| &source.files)
-            .find(|file| file.name.ends_with(".gguf"))
+        self.gguf_source().map(|(_, file)| file)
     }
 
     fn gguf_checkpoint(&self, dir: &Path) -> Option<PathBuf> {
-        let file = self.gguf_file()?;
+        let (_, file) = self.gguf_source()?;
         let path = dir.join(&file.name);
         let meta = fs::symlink_metadata(&path).ok()?;
         (meta.is_file() && meta.len() == file.size).then_some(path)
@@ -55,8 +65,18 @@ impl Model {
 #[derive(Deserialize)]
 struct Source {
     repo: String,
+    #[serde(default)]
+    host: Host,
     revision: String,
     files: Vec<File>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Host {
+    #[default]
+    Huggingface,
+    Github,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +117,9 @@ struct Entry {
     installed: bool,
     removable: bool,
     downloading: Option<u64>,
+    queued: bool,
+    recommended: bool,
+    download_id: String,
 }
 
 impl Registry {
@@ -136,6 +159,20 @@ impl Registry {
         let root = self.root.canonicalize().ok()?;
         let resolved = path.canonicalize().ok()?;
         (resolved == root.join(path.strip_prefix(&self.root).ok()?)).then_some(resolved)
+    }
+
+    /// A words preset can share a completion artifact, not just a model name.
+    fn download_model(&self, model: &'static Model) -> &'static Model {
+        if model.kind == Kind::Words
+            && let Some(artifact) = model.gguf_artifact()
+        {
+            return self
+                .catalog
+                .iter()
+                .find(|m| m.kind == Kind::Completion && m.gguf_artifact() == Some(artifact))
+                .unwrap_or(model);
+        }
+        model
     }
 
     /// The installed GGUF file, not its enclosing installation directory.
@@ -188,7 +225,10 @@ impl Registry {
         if self.model(id).is_some_and(|m| m.kind == Kind::Diffusion) {
             return None;
         }
-        self.checkpoint(id)
+        let shared = self.model(id).map(|m| self.download_model(m));
+        shared
+            .and_then(|m| self.gguf_path(&m.id))
+            .or_else(|| self.checkpoint(id))
     }
 
     pub(crate) fn completions(&self) -> Vec<crate::settings::Model> {
@@ -225,9 +265,13 @@ impl Registry {
                 let kind = m.map_or(Kind::Completion, |m| m.kind);
                 let installed = if kind == Kind::Completion {
                     self.completion(id).is_some()
+                } else if kind == Kind::Words {
+                    self.words(id).is_some()
                 } else {
                     self.gguf_path(id).is_some()
                 };
+                let transfer_id = m.map_or(id, |m| self.download_model(m).id.as_str());
+                let (queued, downloading) = self.transfers.status(transfer_id);
                 Entry {
                     id: id.into(),
                     kind,
@@ -238,7 +282,10 @@ impl Registry {
                     license: m.map(|m| m.license.as_str()),
                     license_url: m.map(|m| m.license_url.as_str()),
                     redistributable: m.map(|m| m.redistributable),
-                    downloading: self.transfers.progress(id),
+                    downloading,
+                    queued,
+                    recommended: id == crate::config::DEFAULT_MODEL && m.is_some(),
+                    download_id: transfer_id.into(),
                 }
             })
             .collect();
@@ -255,4 +302,4 @@ impl Registry {
     }
 }
 
-pub(crate) use transfer::{delete, download, list, not_installed};
+pub(crate) use transfer::{cancel, delete, download, list, missing_model, not_installed};

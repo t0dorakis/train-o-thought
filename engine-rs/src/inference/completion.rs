@@ -3,7 +3,7 @@ use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
-    model::{LlamaModel, params::LlamaModelParams},
+    model::LlamaModel,
     sampling::LlamaSampler,
     token::LlamaToken,
     vocab::LlamaVocab,
@@ -12,10 +12,7 @@ use self_cell::self_cell;
 use std::{
     num::NonZeroU32,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, atomic::AtomicBool},
 };
 
 const BATCH: usize = 512;
@@ -24,7 +21,7 @@ const MAX_GENERATION: u32 = 24;
 
 self_cell! {
     struct Session {
-        owner: LlamaModel,
+        owner: Arc<LlamaModel>,
         #[covariant]
         dependent: LlamaContext,
     }
@@ -45,14 +42,7 @@ impl Completion {
         path: &Path,
         cancelled: Arc<AtomicBool>,
     ) -> Result<Self, String> {
-        let model = LlamaModel::load_from_file(
-            backend,
-            path,
-            &LlamaModelParams::default()
-                .with_n_gpu_layers(u32::MAX)
-                .with_progress_callback(move |_| !cancelled.load(Ordering::Relaxed)),
-        )
-        .map_err(|e| e.to_string())?;
+        let model = super::causal_model(backend, path, cancelled)?;
         let params = LlamaContextParams::default()
             .with_n_ctx(NonZeroU32::new(CONTEXT.min(model.n_ctx_train())))
             .with_n_batch(BATCH as u32)

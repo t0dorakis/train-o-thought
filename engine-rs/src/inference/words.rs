@@ -6,7 +6,7 @@ use super::{BACKEND, CancelOnDrop};
 use llama_cpp_2::{
     context::{LlamaContext, params::LlamaContextParams},
     llama_batch::LlamaBatch,
-    model::{LlamaModel, params::LlamaModelParams},
+    model::LlamaModel,
     token::LlamaToken,
     token_type::LlamaTokenAttr,
 };
@@ -103,7 +103,7 @@ impl WordsLane {
 
 self_cell! {
     struct Session {
-        owner: LlamaModel,
+        owner: Arc<LlamaModel>,
         #[covariant]
         dependent: LlamaContext,
     }
@@ -120,14 +120,7 @@ pub(crate) struct Words {
 impl Words {
     fn load(path: &Path, cancelled: Arc<AtomicBool>) -> Result<Self> {
         let backend = BACKEND.as_ref().map_err(Clone::clone)?;
-        let model = LlamaModel::load_from_file(
-            backend,
-            path,
-            &LlamaModelParams::default()
-                .with_n_gpu_layers(u32::MAX)
-                .with_progress_callback(move |_| !cancelled.load(Ordering::Relaxed)),
-        )
-        .map_err(message)?;
+        let model = super::causal_model(backend, path, cancelled)?;
         let softcap = model
             .meta_val_str("gemma4.final_logit_softcapping")
             .ok()
