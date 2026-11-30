@@ -22,6 +22,7 @@ use std::{path::PathBuf, time::Duration};
 
 const CELL: f32 = 17. * 0.6; // Geist Mono: 600 units per 1000 em.
 const LINE: f32 = 28.;
+const EDITOR_TOP: f32 = 112.;
 const FONT: TextStyle = TextStyle::new(17., 400.)
     .mono()
     .lh(LINE)
@@ -340,10 +341,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let preview = s.diffuse_preview().or_else(|| s.preview());
     let shown = preview.as_ref().unwrap_or(&s.edit);
+    let available = (h - EDITOR_TOP).max(LINE);
+    // Use Rune's laid-out field height (including wrapping), not the scroll extent:
+    // the typewriter margin must not create overflow on its own.
+    let bottom = if cx
+        .layout_size("editor")
+        .is_some_and(|[_, height]| height > available)
+    {
+        (h * 2. / 3. - LINE).max(0.)
+    } else {
+        0.
+    };
     let field = text_input(shown, FONT)
         .key("editor")
         .w_full()
-        .min_h((h - 112.).max(LINE))
+        .min_h(available)
         .color(ink("#E6E6E6"))
         .caret(Color::TRANSPARENT, ink("#2A2A2A"))
         .spans(if preview.is_some() {
@@ -416,8 +428,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(
                     col()
                         .pl(left)
-                        .pt(112.)
-                        .pb((h * 2. / 3. - LINE).max(0.))
+                        .pt(EDITOR_TOP)
+                        .pb(bottom)
                         .child(col().w(width).child(field)),
                 ),
         );
@@ -427,8 +439,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         let top = y + (height - LINE) * 0.5;
         // The field is 112 pt from the content origin. Its window rect
         // includes the current scroll; together these give a content-space caret.
-        let field_y = cx.window_layout("editor").map_or(112., |rect| rect[1]);
-        let target = (112. - field_y + top - (h / 3. - LINE)).max(0.);
+        let field_y = cx
+            .window_layout("editor")
+            .map_or(EDITOR_TOP, |rect| rect[1]);
+        let target = (EDITOR_TOP - field_y + top - (h / 3. - LINE)).max(0.);
         if let Phase::Showing(o) = &s.phase
             && !s.edit.is_composing()
         {

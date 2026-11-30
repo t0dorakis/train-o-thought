@@ -11,6 +11,7 @@ pub fn all() {
     crate::settings::check();
     crate::navigation::check();
     completion();
+    crate::scroll::check();
     crate::diffusion::check();
     crate::grammar::check();
 }

@@ -6,6 +6,7 @@ mod installs;
 mod journey;
 mod navigation;
 mod replay;
+mod scroll;
 mod settings;
 
 use fixture::{Mode, Server};
@@ -20,9 +21,10 @@ fn main() {
         Some("installs") => installs::check(),
         Some("settings") => settings::check(),
         Some("navigation") => navigation::check(),
+        Some("scroll") => scroll::check(),
         Some("look") => look(args.collect()),
         Some("journey") => journey::run(args.collect()),
-        _ => panic!("usage: tot-proof check|settings|navigation|installs|snap|look|journey"),
+        _ => panic!("usage: tot-proof check|settings|navigation|scroll|installs|snap|look|journey"),
     }
 }
 
