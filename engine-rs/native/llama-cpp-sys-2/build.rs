@@ -7,6 +7,7 @@ use std::str::FromStr as _;
 use cmake::Config;
 use glob::glob;
 
+mod source;
 
 enum WindowsVariant {
     Msvc,
@@ -473,15 +474,9 @@ fn main() {
 
     let target_dir = get_cargo_target_dir().unwrap();
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("Failed to get CARGO_MANIFEST_DIR");
-    // Work only inside this build's OUT_DIR. Never patch the Cargo registry.
-    let source = out_dir.join("source");
-    std::fs::create_dir_all(&source).unwrap();
-    for input in ["upstream.crate", "dream.patch"] {
-        println!("cargo:rerun-if-changed={input}");
-    }
-    assert!(Command::new("tar").args(["-xzf", "upstream.crate", "--strip-components=1", "-C"]).arg(&source).status().unwrap().success());
+    let patch = Path::new(&manifest_dir).join("dream.patch");
+    let source = source::prepare(&out_dir, &patch);
     let llama_src = source.join("llama.cpp");
-    assert!(Command::new("patch").current_dir(&llama_src).args(["-s", "-p1", "-i"]).arg(Path::new(&manifest_dir).join("dream.patch")).status().unwrap().success());
     // Use the manifest wrappers, with includes resolved in the extracted tree.
     let source_include = format!("-I{}", source.display());
     let build_shared_libs = cfg!(feature = "dynamic-link");

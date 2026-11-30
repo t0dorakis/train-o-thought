@@ -24,20 +24,9 @@ include = [
     "wrapper_mtmd.h",
     "build.rs",
     "/src",
-    "/llama.cpp/ggml",
-    "/llama.cpp/include",
-    "/llama.cpp/common",
-    "/llama.cpp/src",
-    "/llama.cpp/tools/mtmd/**/*.h",
-    "/llama.cpp/tools/mtmd/**/*.cpp",
-    "/llama.cpp/tools/mtmd/**/CMakeLists.txt",
-    "/llama.cpp/vendor",
-    "/llama.cpp/convert_hf_to_gguf.py",
-    "/llama.cpp/pocs",
-    "/llama.cpp/CMakeLists.txt",
-    "/llama.cpp/cmake",
-    "/llama.cpp/tools/CMakeLists.txt",
-    "/llama.cpp/LICENSE",
+    "source.rs",
+    "dream.patch",
+    "LLAMA-LICENSE",
 ]
 autolib = false
 autobins = false
@@ -92,5 +81,8 @@ version = "0.2.0"
 [build-dependencies.glob]
 version = "0.3.3"
 
-[build-dependencies.walkdir]
-version = "2"
+[build-dependencies.sha2]
+version = "0.11.0"
+
+[build-dependencies.tempfile]
+version = "3.27.0"
