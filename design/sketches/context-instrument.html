@@ -1,0 +1,202 @@
+<title>Context Instrument</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700&display=swap">
+<style>
+/* Layout: one white sheet. Text cards left feed prompt.md, prompt feeds the model, the trial card sits under the model. Under 700px the cards stack in one column. The black editor opens over it. */
+:root{
+ --paper:#FFFFFF; --ink:#0A0A0A; --mid:#8C8C8C; --hair:#D6D6D6; --faint:#F2F2F2;
+ --ground:#000000; --type:#E6E6E6; --ghost:#777777;
+ --mono:"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+ color-scheme:light;
+}
+[hidden]{display:none!important}
+html,body{background:var(--paper);color:var(--ink);margin:0}
+body{font:13px/1.55 var(--mono);font-feature-settings:"liga" 0,"calt" 0}
+.wrap{padding-block:20px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:22px;max-width:1240px;margin:0 auto;position:relative;box-sizing:border-box}
+.top{display:flex;justify-content:flex-end}
+.budget{display:grid;gap:8px;min-width:0}
+.bar{display:flex;height:3px;background:var(--faint)}
+.bar span{height:100%}
+.legend{display:flex;justify-content:space-between;gap:6px 24px;flex-wrap:wrap;color:var(--mid);font-size:12px;font-variant-numeric:tabular-nums}
+.legend b{color:var(--ink);font-weight:400}
+.legend .l1 b{margin-left:1.2ch}
+.legend .l2 span+span{margin-left:1.5ch}
+.hint{color:var(--mid);font-size:12px;min-height:1.55em}
+.dotbtn{all:unset;cursor:pointer;width:12px;height:12px;border-radius:50%;background:var(--ink);flex:none}
+.dotbtn:focus-visible{outline:1px dotted var(--ink);outline-offset:4px}
+.scroller{overflow-x:auto}
+.stage{position:relative;width:1180px;height:560px}
+.stage.narrow{width:100%}
+svg.wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.node{position:absolute;box-sizing:border-box;background:var(--paper);border:1px solid var(--ink);padding:9px 11px;width:230px;user-select:none;touch-action:none}
+.stage.narrow .node{width:auto}
+.node.off{border-color:#BDBDBD;color:var(--mid)}
+.node.add{border-style:dashed;border-color:var(--mid);color:var(--mid);cursor:pointer}
+.node .h{display:flex;justify-content:space-between;gap:10px;cursor:grab;font-size:12px;align-items:center}
+.stage.narrow .node .h{cursor:default}
+.node .k{font-size:12px;color:var(--mid);font-variant-numeric:tabular-nums;margin-top:4px;display:flex;justify-content:space-between;gap:8px}
+.acts{display:flex;gap:1.5ch}
+.sw{all:unset;cursor:pointer;width:8px;height:8px;border-radius:50%;border:1px solid currentColor;flex:none}
+.sw[aria-pressed="true"]{background:var(--ink);border-color:var(--ink)}
+.open,.del{all:unset;cursor:pointer;font-size:12px;color:var(--mid)}
+.open:hover,.del:hover{color:var(--ink)}
+.del.armed{color:var(--ink)}
+button:focus-visible,input:focus-visible{outline:1px dotted var(--ink);outline-offset:3px}
+.w{position:relative;height:10px;margin-top:6px;cursor:ew-resize;touch-action:none}
+.w::before{content:"";position:absolute;left:0;right:0;top:4px;height:1px;background:var(--hair)}
+.w i{position:absolute;top:3px;height:2px;background:var(--ink);left:0}
+.node.off .w i{background:var(--mid)}
+.row{display:flex;flex-wrap:wrap;gap:2px 1.2ch;margin-top:3px;font-size:12px;align-items:baseline}
+.row .lb{color:var(--mid);margin-right:.4ch}
+.opt{all:unset;cursor:pointer;color:var(--mid);font-size:12px}
+.opt[aria-pressed="true"]{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.mlist{display:grid;gap:3px;margin:4px 0 4px}
+.mopt{all:unset;cursor:pointer;color:var(--mid);font-size:12px;display:flex;align-items:center;gap:1ch}
+.mopt::before{content:"";width:6px;height:6px;border-radius:50%;border:1px solid currentColor;flex:none}
+.mopt[aria-pressed="true"]{color:var(--ink)}
+.mopt[aria-pressed="true"]::before{background:var(--ink)}
+.node.model{width:280px}
+.node.out{width:280px;cursor:default}
+.out .seed{all:unset;box-sizing:border-box;display:block;width:100%;margin-top:4px;padding-bottom:3px;border-bottom:1px solid var(--hair);font:12px/1.55 var(--mono);color:var(--mid);user-select:text;cursor:text}
+.out .seed:focus{color:var(--ink)}
+.out .cont{margin-top:7px;font-size:12px;line-height:1.55;color:var(--ink);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;min-height:4.65em}
+.rail{display:grid;gap:6px;font-size:12px}
+.rail .g{display:flex;gap:10px;align-items:center}
+.rail .l{color:var(--mid);width:70px}
+.rail button{all:unset;cursor:pointer;color:var(--mid)}
+.rail button[aria-pressed="true"]{color:var(--ink);text-decoration:underline;text-underline-offset:4px}
+.note{color:var(--mid);font-size:11px;max-width:80ch;margin:0}
+.editor{position:fixed;inset:0;background:var(--ground);color:var(--type);z-index:20;display:grid;grid-template-columns:minmax(0,1fr);overflow:auto}
+.editor textarea{all:unset;box-sizing:border-box;display:block;width:min(64ch + 2px,calc(100% - max(16px,100vw/6) - 16px));margin:0 0 0 max(16px,calc(100vw/6));padding-block:112px 80px;padding-right:16px;font:17px/28px var(--mono);color:var(--type);caret-color:var(--type);white-space:pre-wrap;min-height:100%;font-feature-settings:"liga" 0,"calt" 0}
+.editor .sp{box-sizing:border-box;width:min(64ch + 2px,calc(100% - max(16px,100vw/6) - 16px));margin:0 0 0 max(16px,calc(100vw/6));padding:100px 0 160px 0;font:17px/52px var(--mono);color:var(--type);outline:none}
+.sp .wd{position:relative;display:inline}
+.sp .wd i{position:absolute;left:50%;transform:translateX(-50%);top:-10px;font:9px/1 var(--mono);font-style:normal;color:var(--ghost);white-space:nowrap;pointer-events:none}
+.sp .wd.hi{color:var(--ghost)}
+.editor .cap{position:fixed;left:max(16px,calc(100vw/6));right:16px;bottom:calc(24px + env(safe-area-inset-bottom,0px));margin:0;font:11px/1.5 var(--mono);color:var(--ghost)}
+.editor .dotbtn{position:fixed;top:calc(18px + env(safe-area-inset-top,0px));right:max(18px,env(safe-area-inset-right,0px));background:var(--type)}
+</style>
+
+<div class="wrap">
+ <div class="top"><button class="dotbtn" aria-label="back to writing" title="back to writing"></button></div>
+ <div class="budget"><div class="legend" id="legend"></div><div class="bar" id="bar"></div><div class="hint" id="hint"></div></div>
+ <div class="scroller" id="scroller"><div class="stage" id="stage"><svg class="wires" id="wires" aria-hidden="true"></svg></div></div>
+ <div class="rail" aria-label="Switches">
+  <div class="g"><span class="l">grammar</span><button data-s="grammar" data-v="off" aria-pressed="true">off</button><button data-s="grammar" data-v="on" aria-pressed="false">on</button></div>
+  <div class="g"><span class="l">sound</span><button data-s="sound" data-v="off" aria-pressed="false">off</button><button data-s="sound" data-v="on" aria-pressed="true">on</button></div>
+  <div class="g"><span class="l">surprise</span><button data-s="surprise" data-v="off" aria-pressed="true">off</button><button data-s="surprise" data-v="on" aria-pressed="false">on</button></div>
+ </div>
+ <p class="note">Design sketch. Switch texts in or out, set how much of each the model reads, and type a sentence in the trial card to see what the model might write next. The trial uses fictional text and canned continuations, not a live model.</p>
+</div>
+
+<div class="editor" id="editor" hidden><textarea id="ed" aria-label="file text" spellcheck="false"></textarea><div class="sp" id="sp" hidden></div><p class="cap" id="cap" hidden>% = how likely the model thought each word was, given the words before it. grey: over 20%</p><button class="dotbtn" id="back" aria-label="back to the context view"></button></div>
+
+<script>
+const D={"harbor":"At dusk the harbour lamps came on one at a time. A deckhand went down the quay to check the mooring lines. On the far side of the water a cyclist waited at a crossing, one foot resting on the kerb. When the ferry came back, the deckhand lifted the gate and the cyclist rolled aboard.","weather":"The rain stopped before breakfast. Water still ran from the station roof, and a sparrow used the gutter as a bath. A cleaner unlocked the waiting room and set a yellow sign by the door.","notes":"# notes\n\nThis is where an English text of yours goes: a blog post, a letter, notes from a walk. Drop any .md here and it becomes a node.\n","prompt":"<!-- prompt.md: what the Tab model reads, top to bottom -->\n\n{{voice}}\n\n* * *\n\n{{draft}}\n"};
+
+const W=(a,b,c,d,e,f)=>({cold:[a,b],warm:[c,d],hot:[e,f]});
+const OUT={
+ "gemma-4-E2B-Q4_K_M":W("A gull landed beside it and folded its wings.","The tide washed a strip of seaweed onto the ramp.","A rope slapped against the wall below the ticket office.","The harbour lights drew long yellow lines across the water.","The wind pushed it uphill, rattling it like a small drum.","It tipped for a moment, then stood still as if listening."),
+ "gemma-4-E4B-Q4_K_M":W("The next ferry was due at seven the following morning.","I turned towards the station and checked the time.","The ticket office remained lit, but the shutters were down.","A bicycle bell sounded twice on the road behind me.","The empty slipway held the last of the daylight.","The windows across the harbour blinked on like signal lamps."),
+ "lfm2.5-2.6b-base-Q4_K_M":W("I picked it up and dropped it in the bin.","It rolled into a gap between two paving stones.","A man with a torch came out to close the gate.","The gate clicked shut and the footsteps moved away.","It turned over, showing a bright ring of blue around the rim.","There was no one left to blame for the noise.")};
+const ANY=["Nobody else in the room seemed to notice, so I kept going and pretended I had planned it that way.","I said it once out loud and the words sounded smaller than they had felt in my head all week.","That was the part I could not explain to anyone, not even later, when it mattered more than before.","Then the light changed, the way it does in late autumn, and the whole thing felt less urgent.","I wrote it down so I would not forget, and then I forgot where I had put the paper.","After that the afternoon went quiet, and the only sound was the radiator ticking under the window.","It still bothers me, though I could not tell you exactly why, even if you asked me twice.","And the river kept going, as it always does, without asking anyone for permission.","My sister laughed when I told her, but she stopped when she saw I was not joking.","For a while that seemed like enough, and I let the rest of the day decide itself."];
+const SURPRISE=[["Am",null],["Morgen",6],["lag",16],["dichter",.4],["Nebel",7],["über",.3],["dem",4],["Fluss",23],["und",.5],["die",14],["Fähre",9],["wartete",62],["still",.6],["am",31],["Steg,",6],["als",16],["hätte",.2],["sie",7],["den",.4],["Weg",4],["vergessen.",23]];
+const DOC="The last ferry had already left. At the foot of the ramp, a paper cup rocked in the wind.";
+let nextId=4;
+const S={texts:[
+  {id:"t1",name:"harbor",file:"samples/harbor.md",body:D.harbor,ch:D.harbor.length,on:true,w:1},
+  {id:"t2",name:"weather",file:"samples/weather.md",body:D.weather,ch:D.weather.length,on:false,w:1},
+  {id:"t3",name:"notes",file:"samples/notes.md",body:D.notes,ch:D.notes.length,on:false,w:1}],
+ prompt:D.prompt, model:"gemma-4-E2B-Q4_K_M", temp:0, len:12, seed:DOC, armed:null};
+const MODELS=[["gemma-4-E2B-Q4_K_M",""],["gemma-4-E4B-Q4_K_M",""],["lfm2.5-2.6b-base-Q4_K_M","new"]];
+const TEMPS=[0,.2,.4,.6,.8,1,1.2], LENS=[4,8,12,24], CTX=8192;
+const tok=c=>Math.round(c/3.6), DOC_TOK=tok(DOC.length);
+const pos={prompt:[450,90],model:[900,30],out:[900,300]};
+function restack(){S.texts.forEach((t,i)=>pos[t.id]=[0,30+i*86]);pos.add=[0,30+S.texts.length*86]}
+restack();
+const stage=document.getElementById("stage"), scroller=document.getElementById("scroller");
+const vTok=()=>S.texts.filter(t=>t.on).reduce((a,t)=>a+tok(t.ch*t.w),0);
+const f=n=>n.toLocaleString("en-US");
+const onKey=()=>S.texts.filter(t=>t.on).map(t=>t.id+":"+t.w.toFixed(2)).join(",");
+const hash=str=>{let h=2166136261;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0};
+let narrow=false;
+function el(id,cls,html){let n=document.getElementById(id);if(!n){n=document.createElement("div");n.id=id;stage.appendChild(n);drag(n)}n.className="node "+cls;n.innerHTML=html;return n}
+// trial card: built once so the seed input keeps focus
+const out=document.createElement("div");out.id="out";out.className="node out";
+out.innerHTML='<div class="h"><span>trial</span></div><input class="seed" id="seed" aria-label="trial sentence" spellcheck="false"><div class="cont" id="cont" aria-live="polite"></div>';
+stage.appendChild(out);drag(out);
+const seedIn=out.querySelector("#seed"), cont=out.querySelector("#cont");seedIn.value=S.seed;
+function continuation(){
+ const seed=S.seed.trim();if(!seed)return "";
+ const n=Math.max(2,Math.round(S.len*.75)),cut=x=>{const w=x.split(" ");return w.length>n?w.slice(0,n).join(" ").replace(/[,;]$/,""):x};
+ const last=cont.dataset.last||"";
+ let cands;
+ const band=S.temp<=.4?"cold":S.temp<=.8?"warm":"hot";
+ let txt;
+ if(seed===DOC){const arr=OUT[S.model][band];const exact=(S.temp===0&&band==="cold")||(S.temp===.8&&band==="warm");const i=onKey()==="t1:1.00"&&(exact||!S.model.startsWith("gemma"))?0:hash(onKey()+S.temp)%2;cands=[arr[i],arr[1-i],...Object.values(OUT[S.model]).flat()]}
+ else{const i=hash(seed+"|"+S.model+"|"+S.temp+"|"+S.len+"|"+onKey())%ANY.length;cands=ANY.map((_,k)=>ANY[(i+k)%ANY.length])}
+ // a changed setting should show a changed line, so skip a candidate that matches what is on screen
+ txt=cands.map(cut).find(x=>x!==last)||cut(cands[0]);
+ cont.dataset.last=txt;return txt;
+}
+let genKey=null,genTimer=null;
+const wantKey=()=>[S.model,S.temp,S.len,onKey(),S.seed].join("|");
+function regen(delay){clearTimeout(genTimer);const run=()=>{cont.textContent="…";genTimer=setTimeout(()=>{cont.textContent=continuation();genTimer=null},300)};if(delay)genTimer=setTimeout(run,delay);else run()}
+seedIn.addEventListener("input",()=>{S.seed=seedIn.value;genKey=wantKey();if(S.armed){S.armed=null;render()}regen(400)});
+function render(){
+ S.texts.forEach(t=>el(t.id,t.on?"":"off",'<div class="h"><span>'+t.name+'</span><button class="sw" aria-label="use '+t.name+'" aria-pressed="'+t.on+'" data-t="'+t.id+'"></button></div><div class="k"><span>'+f(tok(t.ch*t.w))+' tokens</span><span class="acts"><button class="open" data-open="'+t.id+'">open</button><button class="del'+(S.armed===t.id?' armed':'')+'" data-del="'+t.id+'" aria-label="'+(S.armed===t.id?'confirm delete '+t.name:'delete '+t.name)+'">'+(S.armed===t.id?'sure?':'delete')+'</button></span></div><div class="w" data-w="'+t.id+'"><i style="width:'+(t.w*100)+'%"></i></div>'));
+ el("add","add",'<div class="h"><span>+ text</span></div>');
+ const v=vTok(),tot=v+3+DOC_TOK;
+ el("prompt","",'<div class="h"><span>prompt.md</span></div><div class="k"><span><button class="open" data-open="prompt">open</button></span></div>');
+ el("model","model",'<div class="h"><span>model</span></div><div class="mlist">'+MODELS.map(([m,tag])=>'<button class="mopt" data-m="'+m+'" aria-pressed="'+(S.model===m)+'">'+m+(tag?' · '+tag:'')+'</button>').join("")+'</div><div class="row"><span class="lb">temperature</span>'+TEMPS.map(t=>'<button class="opt" data-temp="'+t+'" aria-pressed="'+(S.temp===t)+'">'+(t===0?"0":String(t).replace(/^0/,""))+'</button>').join("")+'</div><div class="row"><span class="lb">tokens</span>'+LENS.map(l=>'<button class="opt" data-len="'+l+'" aria-pressed="'+(S.len===l)+'">'+l+'</button>').join("")+'</div>');
+ document.getElementById("bar").innerHTML='<span style="flex-grow:'+v+';background:var(--ink);margin-right:'+(v?2:0)+'px"></span><span style="flex-grow:'+DOC_TOK+';background:var(--mid)"></span><span style="flex-grow:3;background:var(--faint)"></span>';
+ document.getElementById("legend").innerHTML='<span class="l1">context window<b>'+f(tot)+' / '+f(CTX)+' tokens</b></span><span class="l2"><span>voice '+f(v)+'</span><span>draft '+f(DOC_TOK)+'</span></span>';
+ document.getElementById("hint").textContent=v>DOC_TOK?"hint: voice outweighs draft":"";
+ layout();
+ if(wantKey()!==genKey){genKey=wantKey();regen(0)}
+ requestAnimationFrame(()=>{layout();wires()});
+}
+function place(id,x,y){const n=document.getElementById(id);n.style.left=x+"px";n.style.top=y+"px"}
+function layout(){
+ narrow=scroller.clientWidth<700;stage.classList.toggle("narrow",narrow);
+ const ids=[...S.texts.map(t=>t.id),"add","prompt","model","out"];
+ if(narrow){const Wd=scroller.clientWidth;let y=6;ids.forEach(id=>{const n=document.getElementById(id);n.style.left="22px";n.style.right="0px";n.style.top=y+"px";y+=n.offsetHeight+(id==="add"?28:id==="prompt"||id==="model"?28:10)});stage.style.height=y+"px";return}
+ let maxB=0;ids.forEach(id=>{const n=document.getElementById(id);n.style.right="";if(id==="out"){const m=document.getElementById("model");pos.out=[pos.out[0],Math.max(pos.out[1],0)];if(!out.dataset.moved)pos.out=[pos.model[0],pos.model[1]+m.offsetHeight+40]}place(id,pos[id][0],pos[id][1]);maxB=Math.max(maxB,pos[id][1]+n.offsetHeight+30)});
+ stage.style.height=maxB+"px";
+}
+function c(id,s){const n=document.getElementById(id);const x=n.offsetLeft,y=n.offsetTop,w=n.offsetWidth,h=n.offsetHeight;return s==="r"?[x+w,y+h/2]:s==="l"?[x,y+h/2]:s==="b"?[x+w/2,y+h]:[x+w/2,y]}
+function p(a,b){const k=Math.max(40,Math.abs(b[0]-a[0])/2);return "M"+a[0]+","+a[1]+" C"+(a[0]+k)+","+a[1]+" "+(b[0]-k)+","+b[1]+" "+b[0]+","+b[1]}
+const line=(a,b)=>"M"+a[0]+","+a[1]+" L"+b[0]+","+b[1];
+function wires(){let s="";const st=t=>'fill="none" stroke="'+(t.on?"#5A5A5A":"#BDBDBD")+'" stroke-width="'+(t.on?0.8+t.w*2.2:1)+'"'+(t.on?"":' stroke-dasharray="3 4"');
+ const off=S.texts.filter(t=>!t.on),on=S.texts.filter(t=>t.on);
+ [...off,...on].forEach(t=>{if(narrow){const a=c(t.id,"l"),b=c("prompt","l");s+='<path d="M'+a[0]+','+a[1]+' H10 V'+b[1]+' H'+b[0]+'" '+st(t)+'/>'}else s+='<path d="'+p(c(t.id,"r"),c("prompt","l"))+'" '+st(t)+'/>'});
+ if(narrow){s+='<path d="'+line(c("prompt","b"),c("model","t"))+'" fill="none" stroke="#5A5A5A" stroke-width="1"/>'}
+ else s+='<path d="'+p(c("prompt","r"),c("model","l"))+'" fill="none" stroke="#5A5A5A" stroke-width="1"/>';
+ s+='<path d="'+line(c("model","b"),c("out","t"))+'" fill="none" stroke="#5A5A5A" stroke-width="1"/>';
+ document.getElementById("wires").innerHTML=s}
+function drag(n){n.addEventListener("pointerdown",e=>{if(narrow||!e.target.closest(".h")||e.target.closest("button"))return;const id=n.id,sx=e.clientX,sy=e.clientY,[ox,oy]=pos[id];n.setPointerCapture(e.pointerId);
+ n.onpointermove=m=>{if(id==="out")out.dataset.moved="1";pos[id]=[Math.max(0,Math.min(stage.offsetWidth-n.offsetWidth,ox+m.clientX-sx)),Math.max(0,oy+m.clientY-sy)];place(id,pos[id][0],pos[id][1]);wires()};
+ n.onpointerup=()=>{n.onpointermove=null;layout();wires()}})}
+let editing=null;
+const surpriseOn=()=>document.querySelector('[data-s="surprise"][aria-pressed="true"]').dataset.v==="on";
+function openEd(id,plain){editing=id;const ed=document.getElementById("ed"),sp=document.getElementById("sp"),cap=document.getElementById("cap");
+ const sv=!plain&&surpriseOn()&&id!=="prompt";ed.hidden=sv;sp.hidden=!sv;cap.hidden=!sv;
+ if(sv){editing=null;sp.innerHTML=SURPRISE.map(([w,pc])=>'<span class="wd'+(pc>20?' hi':'')+'">'+(pc==null?'':'<i>'+(pc<1?'&lt;1%':Math.round(pc)+'%')+'</i>')+w+'</span>').join(" ");document.getElementById("editor").hidden=false;document.getElementById("back").focus();return}
+ ed.value=id==="prompt"?S.prompt:S.texts.find(t=>t.id===id).body;document.getElementById("editor").hidden=false;ed.focus();ed.setSelectionRange(ed.value.length,ed.value.length)}
+document.getElementById("back").addEventListener("click",()=>{const v=document.getElementById("ed").value;if(editing==="prompt")S.prompt=v;else if(editing){const t=S.texts.find(x=>x.id===editing);if(t){t.body=v;t.ch=Math.max(v.length,t.ch>v.length+4000?v.length:t.ch)}}editing=null;document.getElementById("editor").hidden=true;render()});
+stage.addEventListener("click",e=>{
+ e.inStage=true;const wasArmed=S.armed;S.armed=null;
+ const d=e.target.closest("[data-del]");if(d){const id=d.dataset.del;if(wasArmed===id){S.texts=S.texts.filter(t=>t.id!==id);document.getElementById(id).remove();delete pos[id];restack()}else S.armed=id;render();return}
+ const o=e.target.closest("[data-open]");if(o){render();openEd(o.dataset.open);return}
+ const sw=e.target.closest(".sw");if(sw){const t=S.texts.find(x=>x.id===sw.dataset.t);t.on=!t.on;render();return}
+ const b=e.target.closest(".opt,.mopt");if(b){if(b.dataset.m)S.model=b.dataset.m;if(b.dataset.temp)S.temp=+b.dataset.temp;if(b.dataset.len)S.len=+b.dataset.len;render();return}
+ if(e.target.closest("#add")){const id="t"+nextId,name="text-"+(nextId++-3);S.texts.push({id,name,file:"samples/"+name+".md",body:"# "+name+"\n\n",ch:20,on:true,w:1});restack();render();openEd(id,true);return}
+ if(wasArmed)render();
+});
+document.addEventListener("click",e=>{if(S.armed&&!e.inStage){S.armed=null;render()}});
+stage.addEventListener("pointerdown",e=>{const w=e.target.closest(".w");if(!w)return;const t=S.texts.find(x=>x.id===w.dataset.w);S.armed=null;w.setPointerCapture(e.pointerId);
+ const set=m=>{const r=w.getBoundingClientRect();t.w=Math.max(.05,Math.min(1,(m.clientX-r.left)/r.width));t.on=true;render()};set(e);w.onpointermove=set;w.onpointerup=()=>{w.onpointermove=null}});
+document.querySelector(".rail").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;document.querySelectorAll('[data-s="'+b.dataset.s+'"]').forEach(x=>x.setAttribute("aria-pressed",x===b));render()});
+addEventListener("resize",()=>{layout();wires()});
+document.fonts&&document.fonts.ready.then(()=>{layout();wires()});
+render();
+</script>
