@@ -1,0 +1,257 @@
+<title>Choice Menu Alternatives</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design review of five interaction ideas for a quiet writing app
+   IDEA each alternative is the editor itself, live, at its real type size
+   PICTURE five working black editor frames, one per idea
+   COLOUR page #0b0b0b, editor ground #000, ink #E6E6E6, ghost #5C5C5C, quiet #2A2A2A
+   TYPE Geist Mono only, as in the app
+   LAYOUT one column of labelled frames; rail sits right of the text on wide frames, below it on narrow */
+:root{color-scheme:dark;--page:#0b0b0b;--ground:#000;--ink:#E6E6E6;--ghost:#5C5C5C;--quiet:#2A2A2A;--dim:#2c2c2c;--faint:#1f1f1f;--note:#8a8a8a;--seg:#383838;--track:#1e1e1e;--hover:#9a9a9a;--rule:#222;--wire:#3a3a3a;--fs:16px;--lh:28px}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.6 "Geist Mono",ui-monospace,Menlo,monospace;overflow-x:clip;padding-block:40px 64px;padding-left:max(16px,5vw,env(safe-area-inset-left,0px));padding-right:max(16px,5vw,env(safe-area-inset-right,0px))}
+.wrap{max-width:1160px;margin:0 auto}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.1;letter-spacing:-.02em;font-weight:400;margin:0 0 12px}
+.lede{color:var(--note);max-width:70ch;margin:0 0 8px}
+.keys{color:var(--note);margin:0 0 40px}
+.keys b{color:var(--ink);font-weight:400}
+section{margin:0 0 48px}
+.head{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:6px}
+.head h2{font-size:18px;font-weight:700;margin:0}
+.head .tag{color:var(--note)}
+.desc{color:var(--note);margin:0 0 12px;max-width:80ch}
+.pc{display:flex;flex-wrap:wrap;gap:4px 24px;color:var(--note);font-size:13px;margin-top:10px}
+.frame{position:relative;background:var(--ground);min-height:360px;display:flex;flex-direction:column;outline:none;font-size:var(--fs);line-height:var(--lh);font-feature-settings:"liga" 0,"calt" 0;-webkit-user-select:none;user-select:none;overflow:hidden}
+.frame:focus-visible{box-shadow:inset 0 0 0 1px var(--quiet)}
+.page{position:relative;padding:56px 24px 28px 48px}
+.txt{position:relative;white-space:pre}
+.ln{height:var(--lh)}
+.ch{display:inline-block;width:1ch;text-align:center}
+.w{text-decoration:underline;text-decoration-color:var(--faint);text-underline-offset:5px;cursor:pointer}
+.w:hover{text-decoration-color:var(--ghost)}
+.frame[data-v=A] .hot{text-decoration:none}
+.hot{text-decoration:underline;text-decoration-color:var(--ink);text-underline-offset:5px}
+.q{background:var(--quiet)}
+.blk{color:var(--ghost)}
+.dim{color:var(--dim);transition:color .25s}
+.hid{color:transparent;text-decoration:none}
+.ov{position:absolute;inset:0;pointer-events:none}
+.ov *{pointer-events:auto}
+.mark{position:absolute;font-size:11px;line-height:12px;color:var(--ghost);cursor:pointer;padding:2px 3px;margin:-2px -3px}
+.mark:hover{color:var(--ink)}
+.idx{position:absolute;font-size:9px;line-height:10px;color:var(--ghost);white-space:nowrap;cursor:pointer}
+sup.p{font-size:9px;line-height:0;vertical-align:8px;color:var(--ghost);margin-left:1px}
+.opt{cursor:pointer;color:var(--ghost);white-space:nowrap}
+.opt.on{color:var(--ink)}
+.opt:hover{color:var(--hover)}
+.opt.on:hover{color:var(--ink)}
+/* A inline */
+.segs{position:absolute;display:flex;gap:2px;height:9px;align-items:flex-end;cursor:pointer}
+.seg{height:1px;background:var(--seg)}
+.seg.on{background:var(--ink)}
+.idx .keep{font-size:10px;cursor:pointer;padding:4px 4px 4px 6px;margin:-4px 0}
+.keep:hover{color:var(--ink)}
+/* B rail */
+.rail{position:absolute;font-size:14px;line-height:24px}
+.rail .opt{display:flex;align-items:center;gap:10px}
+.bar{display:inline-block;width:32px;height:1px;background:var(--track);position:relative;flex:none}
+.bar i{position:absolute;left:0;top:0;height:1px;background:var(--ghost)}
+.opt.on .bar i{background:var(--ink)}
+.rail .rw{white-space:normal;font-size:12px;line-height:20px;display:block;margin-bottom:8px}
+.conn{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.foot{position:relative;font-size:13px;line-height:22px;padding:0 24px 24px 48px}
+.foot .opt{display:flex;align-items:center;gap:10px;width:max-content}
+.foot .rw{display:block;white-space:normal;margin:0 0 6px}
+/* C interlinear */
+.inter{font-size:12px;line-height:20px;white-space:normal;overflow:hidden}
+.inter.enter{animation:grow .16s ease-out}
+@keyframes grow{from{max-height:0;opacity:0}to{max-height:80px;opacity:1}}
+.inter .opt{display:inline-block;margin-right:14px}
+.inter.rws{padding:2px 0 6px}
+.inter.rws .opt{display:block;white-space:normal;margin:0}
+/* D strip */
+.strip{margin-top:auto;padding:12px 24px 16px 48px;font-size:13px;line-height:22px;min-height:84px;display:flex;gap:16px;align-items:flex-start}
+.strip .g{color:var(--ghost);flex:none;width:1.5ch}
+.strip .list{flex:1;overflow-x:auto;white-space:nowrap;scrollbar-width:none}
+.strip .list::-webkit-scrollbar{display:none}
+.strip .list .opt{display:inline-block;margin-right:18px}
+.strip .rows{flex:1}
+.strip .rows .opt{display:block;white-space:normal}
+.strip .hint{color:var(--ghost);font-size:11px;flex:none}
+/* E drum */
+.drum{position:absolute;transition:transform .14s ease-out}
+.drum .opt{display:block;width:max-content;height:var(--lh);padding:0 1ch;margin-left:-1ch;background:var(--ground);position:relative}
+.drum sup.p{position:absolute;left:100%;top:1px;margin-left:-4px;line-height:1;vertical-align:0}
+.drum .opt:not(.on) sup.p{display:none}
+.under{position:absolute;font-size:12px;line-height:20px;background:var(--ground);padding:4px 0}
+.under .opt{display:block;white-space:normal}
+.rec{border-top:1px solid var(--rule);padding-top:24px;color:var(--note);max-width:80ch}
+.rec b{color:var(--ink);font-weight:400}
+@media(max-width:600px){.strip .list{white-space:normal}:root{--fs:14px;--lh:24px}.page{padding:48px 12px 20px 16px}.strip,.foot{padding-left:16px;padding-right:12px}.strip .hint{display:none}}
+@media(prefers-reduced-motion:reduce){.drum,.inter.enter{transition:none;animation:none}}
+</style>
+<div class="wrap">
+<h1>Choice menu, five alternatives</h1>
+<p class="lede">The word menu and the ▒ rewrite rows sit on top of the text today. Each frame below tries a different place for the choices. Every frame is a live editor with the same paragraph and the same keys.</p>
+<p class="keys">Click an underlined word, or click ▒ to rewrite a sentence. <b>↑ ↓</b> choose · <b>⏎</b> or click keeps · <b>esc</b> or click away restores · <b>⇥</b> rewrites the first sentence.</p>
+
+<section id="v-a"><div class="head"><h2>A  Inline cycle</h2><span class="tag">nothing opens</span></div>
+<p class="desc">The word itself turns through its options. Its underline splits into segments sized by probability. A small index shows place and probability. A rewrite crystallizes in the sentence and the index counts 1/3.</p>
+<div class="frame" tabindex="0" data-v="A"></div>
+<div class="pc"><span>+ covers nothing, reads in context</span><span>− one option visible at a time</span></div></section>
+
+<section id="v-b"><div class="head"><h2>B  Margin rail</h2><span class="tag">choices outside the column</span></div>
+<p class="desc">Choices live in the empty margin right of the text, level with the line. A thin connector runs from the end of the line. Thin bars show probability. On a narrow window the rail drops below the paragraph.</p>
+<div class="frame" tabindex="0" data-v="B"></div>
+<div class="pc"><span>+ full list, nothing covered</span><span>− eye travels sideways; needs a wide window</span></div></section>
+
+<section id="v-c"><div class="head"><h2>C  Interlinear</h2><span class="tag">text makes room</span></div>
+<p class="desc">Choices open as a small line between text lines. The text below moves down to make space and closes again after. Rewrites open as rows under the sentence the same way.</p>
+<div class="frame" tabindex="0" data-v="C"></div>
+<div class="pc"><span>+ close to the word, nothing covered</span><span>− text below shifts while open</span></div></section>
+
+<section id="v-d"><div class="head"><h2>D  Bottom strip</h2><span class="tag">one fixed place</span></div>
+<p class="desc">Choices always appear in one strip at the bottom of the window, like a command line. The word previews live in the text. The strip is empty when idle.</p>
+<div class="frame" tabindex="0" data-v="D"></div>
+<div class="pc"><span>+ predictable, never covers</span><span>− far from the word on a tall window</span></div></section>
+
+<section id="v-e"><div class="head"><h2>E  Drum and focus</h2><span class="tag">context fades</span></div>
+<p class="desc">The rest of the text fades. Options stack above and below the word in its own column, like a drum, and ↑ ↓ roll it. Rewrites crystallize in place with their rows below on the faded ground.</p>
+<div class="frame" tabindex="0" data-v="E"></div>
+<div class="pc"><span>+ the near options are visible around the word</span><span>− still covers text, softened by fading</span></div></section>
+
+<div class="rec"><p><b>Pick:</b> A for single words, C for rewrites. A keeps the eye on the word and covers nothing. Rewrites need to show several sentences at once, so they get room between the lines.</p></div>
+</div>
+<script>
+{
+const P=(p)=>p==null?'':(p>=1?Math.round(p)+'%':'.'+Math.round(p*10)+'%');
+const WORDS={
+ closed:[['closed',64],['shut',14],['emptied',5],['locked',4],['darkened',.8]],
+ hurry:[['hurry',31],['rush',24],['group',9],['daze',6],['line',3]],
+ falling:[['falling',48],['pouring',21],['coming',12],['drumming',5],['drifting',3]],
+ niemand:[['niemand',62],['keiner',21],['kaum jemand',6],['nur einer',2]],
+ careful:[['careful',null],['cautious',56],['attentive',16],['vigilant',6],['mindful',6],['watchful',5],['wary',4]],
+ loud:[['loud',38],['high',22],['cold',17],['fast',9],['black',4],['still',.6]]
+};
+const RW={
+ s1:['The last students hurried out into the rain.','The final students rushed for the doors.','Only a few students were left, and they ran.'],
+ s2:['keiner wartete mehr auf den Bus.','niemand stand an der Haltestelle.','der Bus kam ohnehin nicht mehr.']
+};
+const SEGS=()=>['The library ',{w:'closed'},' at six. ',{s:'s1',parts:['The last students left in a ',{w:'hurry'},'.']},' Outside, the rain kept ',{w:'falling'},', und ',{s:'s2',parts:[{w:'niemand'},' wartete auf den Bus.']},' We were ',{w:'careful'},' at the river, and the water was ',{w:'loud'},'. Später, auf dem Heimweg, sprach keiner von uns.'];
+const BL='░▒▓█',DISS=380,STAG=420,DUR=900;
+const rnd=()=>BL[Math.floor(Math.random()*4)];
+function seeded(n){let s=n*7919+13;return()=>(s=s*16807%2147483647)/2147483647}
+function sched(txt,k){const r=seeded(txt.length+k*31);const words=[];let cur=null;
+ [...txt].forEach((c,i)=>{if(c===' '){cur=null;return}if(/[.,;:!?]/.test(c)){words.push({i:[i],p:true});cur=null;return}if(!cur){cur={i:[]};words.push(cur)}cur.i.push(i)});
+ const order=words.map((w,j)=>({w,o:w.p?r()*.15:.15+r()*.85}));const t=new Array(txt.length).fill(0);
+ order.forEach(({w,o})=>w.i.forEach(i=>t[i]=o*DUR));return{t,max:Math.max(0,...t)}}
+const ESC=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+class Ed{
+ constructor(el){this.el=el;this.v=el.dataset.v;this.segs=SEGS();this.cur={};for(const k in WORDS)this.cur[k]=k;this.mode=null;this.timer=null;
+  el.innerHTML='<div class="page"><div class="txt"></div><div class="ov"></div></div>'+(this.v==='B'?'<div class="foot"></div>':'')+(this.v==='D'?'<div class="strip"></div>':'');
+  this.page=el.querySelector('.page');this.txt=el.querySelector('.txt');this.ov=el.querySelector('.ov');this.foot=el.querySelector('.foot');this.strip=el.querySelector('.strip');
+  el.addEventListener('pointerdown',e=>this.down(e));el.addEventListener('keydown',e=>this.key(e));el.addEventListener('focusout',e=>{if(this.mode&&!el.contains(e.relatedTarget))this.close()});
+  el.addEventListener('wheel',e=>{if(this.mode&&e.target.closest('.drum,.segs,.hot')){e.preventDefault();this.move(e.deltaY>0?1:-1)}},{passive:false});
+  new ResizeObserver(()=>this.render()).observe(el)}
+ measure(){const s=document.createElement('span');s.textContent='M'.repeat(50);s.style.cssText='position:absolute;visibility:hidden;white-space:pre';this.txt.appendChild(s);this.cw=s.getBoundingClientRect().width/50;s.remove();
+  this.lh=parseFloat(getComputedStyle(this.el).lineHeight)}
+ wide(){return this.v==='B'&&this.el.clientWidth>=760}
+ cols(){const cs=getComputedStyle(this.page);let w=this.page.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight);if(this.wide())w-=300;return Math.max(16,Math.min(64,Math.floor(w/this.cw)))}
+ chars(t){const out=[],m=this.mode;const push=(str,a)=>{for(const c of str)out.push({c,...a})};
+  for(const sg of this.segs){if(typeof sg==='string')push(sg,{});
+   else if(sg.w)push(m&&m.type==='w'&&m.id===sg.w?m.opts[m.sel][0]:this.cur[sg.w],{w:sg.w});
+   else if(sg.s){if(m&&m.type==='r'&&m.id===sg.s){for(const d of this.disp(t))out.push({c:d.c,b:d.b,s:sg.s})}
+    else for(const p of sg.parts){if(typeof p==='string')push(p,{s:sg.s});else push(this.cur[p.w],{w:p.w,s:sg.s})}}}
+  return out}
+ spanText(id){const sg=this.segs.find(x=>x.s===id);return sg.parts.map(p=>typeof p==='string'?p:this.cur[p.w]).join('')}
+ rowDisp(r,t){return [...r.txt].map((c,i)=>c===' '?{c,b:false}:(t>=r.start+r.sc.t[i]?{c,b:false}:{c:rnd(),b:true}))}
+ settled(r,t){return t>=r.start+r.sc.max}
+ disp(t){const m=this.mode;if(t<m.t0+DISS)return [...m.orig].map(c=>c===' '?{c,b:false}:{c:rnd(),b:true});return this.rowDisp(m.rows[m.sel],t)}
+ wrap(ch,cols){const L=[[]];let i=0;while(i<ch.length){let l=L[L.length-1];if(ch[i].c===' '){if(l.length<cols)l.push(i);i++;continue}
+  let j=i;while(j<ch.length&&ch[j].c!==' ')j++;if(l.length+(j-i)>cols&&l.length){while(l.length&&ch[l[l.length-1]].c===' ')l.pop();l=[];L.push(l)}
+  for(let k=i;k<j;k++){if(l.length>=cols){l=[];L.push(l)}l.push(k)}i=j}return L}
+ render(){if(!this.cw||this.cwStale)this.measure();if(!this.cw)return;const t=performance.now(),m=this.mode,v=this.v;
+  const ch=this.chars(t),lines=this.wrap(ch,this.cols());this.pos=[];lines.forEach((l,li)=>l.forEach((i,ci)=>this.pos[i]={li,ci}));for(let i=0;i<ch.length;i++)if(!this.pos[i])this.pos[i]=i?{...this.pos[i-1]}:{li:0,ci:0};
+  const focus=v==='E'&&m;const after=v==='C'?this.interRows(ch,lines,t):{};
+  let h='';lines.forEach((l,li)=>{h+='<div class="ln" data-li="'+li+'">';let run='',key=null;
+   const flush=()=>{if(run){h+='<span class="'+key.cls+'"'+(key.w?' data-w="'+key.w+'"':'')+'>'+run+'</span>'}run=''};
+   for(const i of l){const c=ch[i];let cls=[];const inW=m&&m.type==='w'&&c.w===m.id,inS=m&&m.type==='r'&&c.s===m.id;
+    if(c.w&&!(m&&m.type==='r'))cls.push(inW?'hot':'w');if(inS)cls.push('q');if(c.b)cls.push('blk');
+    if(focus&&!inW&&!inS)cls.push('dim');if(inW&&v==='E')cls.push('hid');
+    const k={cls:cls.join(' '),w:c.w&&!(m&&m.type==='r')?c.w:''};if(!key||k.cls!==key.cls||k.w!==key.w){flush();key=k}
+    run+=c.b?'<span class="ch">'+c.c+'</span>':ESC(c.c)}flush();h+='</div>';if(after[li])h+=after[li]});
+  this.txt.innerHTML=h;this.lines=lines;this.ch=ch;
+  const lt=[...this.txt.querySelectorAll('.ln')].map(e=>e.offsetTop);this.lt=lt;
+  this.x0=parseFloat(getComputedStyle(this.page).paddingLeft);this.y0=parseFloat(getComputedStyle(this.page).paddingTop);
+  this.ov.innerHTML=this.marks()+this.overlay(t);if(this.foot)this.foot.innerHTML=this.footHtml(t);if(this.strip){this.strip.innerHTML=this.stripHtml(t);const L=this.strip.querySelector('.list'),on=L&&L.querySelector('.on');if(on)L.scrollLeft=Math.max(0,on.offsetLeft-L.offsetLeft-L.clientWidth/3)}
+  if(this.after)this.after()}
+ xy(i){const p=this.pos[i];return{x:this.x0+p.ci*this.cw,y:this.y0+this.lt[p.li],li:p.li}}
+ range(pred){let a=-1,b=-1;this.ch.forEach((c,i)=>{if(pred(c)){if(a<0)a=i;b=i}});return[a,b]}
+ marks(){const m=this.mode;if(m&&m.type==='r')return'';let h='';for(const sg of this.segs){if(!sg.s)continue;const[a,b]=this.range(c=>c.s===sg.s);if(a<0)continue;
+  const la=this.pos[a].li;let e=a;for(let i=a;i<=b;i++)if(this.pos[i]&&this.pos[i].li===la)e=i;const p=this.xy(e);
+  h+='<span class="mark" data-rw="'+sg.s+'" style="left:'+(p.x+this.cw+2)+'px;top:'+(p.y-6)+'px">▒</span>'}return h}
+ optHtml(i,o,on){return'<span class="opt'+(on?' on':'')+'" data-opt="'+i+'">'+ESC(o[0])+(o[1]!=null?'<sup class="p">'+P(o[1])+'</sup>':'')+'</span>'}
+ rowHtml(k,t,cls){const m=this.mode,r=m.rows[k];const d=this.rowDisp(r,t).map(x=>x.b?'<span class="ch blk">'+x.c+'</span>':ESC(x.c)).join('');
+  return'<span class="opt '+(cls||'')+(k===m.sel?' on':'')+'" data-opt="'+k+'">'+d+'</span>'}
+ overlay(t){const m=this.mode;if(!m)return'';const v=this.v;
+  if(m.type==='w'){const[a,b]=this.range(c=>c.w===m.id);const A=this.xy(a),B=this.xy(b);const x1=B.x+this.cw;
+   if(v==='A'){const tot=m.opts.reduce((s,o)=>s+Math.max(o[1]||8,2),0),W=x1-A.x-2*(m.opts.length-1);
+    const segs=m.opts.map((o,i)=>'<span class="seg'+(i===m.sel?' on':'')+'" data-seg="'+i+'" style="width:'+Math.max(2,W*Math.max(o[1]||8,2)/tot)+'px"></span>').join('');
+    const o=m.opts[m.sel];return'<div class="segs" style="left:'+A.x+'px;top:'+(A.y+this.lh-9)+'px">'+segs+'</div><span class="idx" style="left:'+A.x+'px;top:'+(A.y-6)+'px">'+(m.sel+1)+'/'+m.opts.length+(o[1]!=null?'  '+P(o[1]):'')+'<span class="keep" data-keep="1">⏎</span></span>'}
+   if(v==='B'&&this.wide()){return this.railHtml(A,m.opts.map((o,i)=>this.railOpt(i,o,i===m.sel)).join(''),m.opts.length*24)}
+   if(v==='E'){const n=m.opts.length;const items=m.opts.map((o,i)=>{const d=Math.abs(i-m.sel);const op=[1,.5,.28,.14][d]??0;if(!op)return'<span class="opt" data-opt="'+i+'" style="visibility:hidden">'+ESC(o[0])+'</span>';return'<span class="opt'+(i===m.sel?' on':'')+'" data-opt="'+i+'"'+(i===m.sel?' style="background:transparent"':'')+'><span style="opacity:'+op+'">'+ESC(o[0])+'</span>'+(o[1]!=null?'<sup class="p">'+P(o[1])+'</sup>':'')+'</span>'}).join('');
+    const ps=this.prevSel??m.sel;this.after=()=>{const d=this.ov.querySelector('.drum');if(d)requestAnimationFrame(()=>{d.style.transform='translateY('+(-m.sel*this.lh)+'px)'});this.prevSel=m.sel;this.after=null};
+    return'<div class="drum" style="left:'+A.x+'px;top:'+A.y+'px;transform:translateY('+(-ps*this.lh)+'px)">'+items+'</div>'}
+   return''}
+  const[a,b]=this.range(c=>c.s===m.id);const A=this.xy(a),B=this.xy(b);
+  if(v==='A'){const la=A.li;let e=a;for(let i=a;i<=b;i++)if(this.pos[i].li===la)e=i;const E=this.xy(e);const ok=this.settled(m.rows[m.sel],t);
+   return'<span class="idx" style="left:'+(E.x+this.cw+3)+'px;top:'+(E.y-4)+'px">'+(t<m.t0+DISS?'▒':(m.sel+1)+'/'+m.rows.length)+(ok?'<span class="keep" data-keep="1">⏎</span>':'')+'</span>'+''}
+  if(v==='B'&&this.wide())return this.railHtml(A,m.rows.map((r,k)=>this.rowHtml(k,t,'rw')).join(''),3*48);
+  if(v==='E')return'<div class="under" style="left:'+this.x0+'px;top:'+(B.y+this.lh)+'px;width:'+(this.cols()*this.cw)+'px">'+m.rows.map((r,k)=>this.rowHtml(k,t)).join('')+'</div>';
+  return''}
+ railOpt(i,o,on){return'<span class="opt'+(on?' on':'')+'" data-opt="'+i+'"><span class="bar"><i style="width:'+(o[1]==null?1:Math.max(1,32*o[1]/100))+'px"></i></span>'+ESC(o[0])+(o[1]!=null?'<sup class="p">'+P(o[1])+'</sup>':'')+'</span>'}
+ railHtml(A,inner,hgt){const rx=this.x0+this.cols()*this.cw+64;const H=this.el.clientHeight;let top=A.y+(this.lh-24)/2;if(top+hgt>H-16)top=Math.max(8,H-16-hgt);
+  const l=this.lines[A.li];let le=A.x;for(const i of l)if(this.ch[i].c!==' ')le=this.x0+(this.pos[i].ci+1)*this.cw;
+  const yw=A.y+this.lh/2,yr=top+12+(this.mode.type==='w'?this.mode.sel*24:0);const mx=rx-20;
+  return'<svg class="conn"><polyline points="'+(le+10)+','+yw+' '+mx+','+yw+' '+mx+','+yr+' '+(rx-8)+','+yr+'" fill="none" stroke="var(--wire)" stroke-width="1"/></svg><div class="rail" style="left:'+rx+'px;top:'+top+'px;width:'+(Math.min(280,this.el.clientWidth-rx-16))+'px">'+inner+'</div>'}
+ footHtml(t){const m=this.mode;if(!m||this.wide())return'';if(m.type==='w')return m.opts.map((o,i)=>this.railOpt(i,o,i===m.sel).replace('class="opt','class="opt')).join('');
+  return m.rows.map((r,k)=>this.rowHtml(k,t,'rw')).join('')}
+ stripHtml(t){const m=this.mode;if(!m)return'';const hint='<span class="hint">↑↓ ⏎ esc</span>';
+  if(m.type==='w')return'<span class="g">w</span><div class="list">'+m.opts.map((o,i)=>this.optHtml(i,o,i===m.sel)).join('')+'</div>'+hint;
+  return'<span class="g">▒</span><div class="rows">'+m.rows.map((r,k)=>this.rowHtml(k,t)).join('')+'</div>'+hint}
+ interRows(ch,lines,t){const m=this.mode;if(!m)return{};const fresh=!m.shown;m.shown=true;const cls='inter'+(fresh?' enter':'');
+  if(m.type==='w'){let li=0,col=0;lines.forEach((l,k)=>l.forEach((i,ci)=>{if(ch[i].w===m.id&&!li&&!col){li=k;col=ci}}));lines.forEach((l,k)=>{if(l.some(i=>ch[i].w===m.id))li=Math.min(li,k)});
+   const len=m.opts.reduce((s,o)=>s+o[0].length+(o[1]!=null?4:0)+2,0)*(12/16)*1.0;const pad=Math.max(0,Math.min(col,this.cols()-len))*this.cw;
+   return{[li]:'<div class="'+cls+'" style="padding-left:'+pad+'px">'+m.opts.map((o,i)=>this.optHtml(i,o,i===m.sel)).join('')+'</div>'}}
+  let last=0;lines.forEach((l,k)=>{if(l.some(i=>ch[i].s===m.id))last=k});
+  return{[last]:'<div class="'+cls+' rws">'+m.rows.map((r,k)=>this.rowHtml(k,t)).join('')+'</div>'}}
+ openWord(id){if(this.mode)this.close();const opts=WORDS[id];const sel=Math.max(0,opts.findIndex(o=>o[0]===this.cur[id]));this.mode={type:'w',id,opts,sel};this.prevSel=null;this.render()}
+ startRw(id){if(this.mode)this.close();const t0=performance.now();const txts=RW[id].filter(x=>x!==this.spanText(id));
+  this.mode={type:'r',id,t0,sel:0,orig:this.spanText(id),rows:txts.map((x,k)=>({txt:x,start:t0+DISS+k*STAG,sc:sched(x,k)}))};
+  clearInterval(this.timer);this.timer=setInterval(()=>{const now=performance.now();this.render();if(this.mode&&this.mode.type==='r'&&this.mode.rows.every(r=>this.settled(r,now))){clearInterval(this.timer);this.timer=null}else if(!this.mode){clearInterval(this.timer);this.timer=null}},1000/12);this.render()}
+ move(d){const m=this.mode;if(!m)return;const n=m.type==='w'?m.opts.length:m.rows.length;m.sel=(m.sel+d+n)%n;this.render()}
+ keep(){const m=this.mode;if(!m)return;if(m.type==='w'){this.cur[m.id]=m.opts[m.sel][0]}else{const r=m.rows[m.sel];if(!this.settled(r,performance.now()))return;this.segs.find(x=>x.s===m.id).parts=[r.txt]}this.close()}
+ close(){this.mode=null;clearInterval(this.timer);this.timer=null;this.render()}
+ down(e){const tg=e.target;const o=tg.closest('[data-opt]'),sg=tg.closest('[data-seg]'),k=tg.closest('[data-keep]'),rw=tg.closest('[data-rw]'),w=tg.closest('[data-w]');
+  if(o&&this.mode){e.preventDefault();this.el.focus();this.mode.sel=+o.dataset.opt;this.keep();return}
+  if(sg&&this.mode){e.preventDefault();this.el.focus();this.mode.sel=+sg.dataset.seg;this.render();return}
+  if(k&&this.mode){e.preventDefault();this.el.focus();this.keep();return}
+  if(rw){e.preventDefault();this.el.focus();this.startRw(rw.dataset.rw);return}
+  if(w){e.preventDefault();this.el.focus();const m=this.mode;if(this.v==='A'&&m&&m.type==='w'&&m.id===w.dataset.w){this.move(1);return}this.openWord(w.dataset.w);return}
+  if(this.v==='A'&&this.mode&&tg.closest('.idx,.hot,.q')){e.preventDefault();this.move(1);return}
+  if(this.mode&&tg.closest('.hot'))return;if(this.mode)this.close()}
+ key(e){const m=this.mode;if(e.key==='Tab'&&!m&&!e.shiftKey){e.preventDefault();this.startRw('s1');return}
+  if(!m)return;if(e.key==='ArrowDown'){e.preventDefault();this.move(1)}else if(e.key==='ArrowUp'){e.preventDefault();this.move(-1)}
+  else if(e.key==='Enter'){e.preventDefault();this.keep()}else if(e.key==='Escape'){e.preventDefault();this.close()}}
+}
+const eds=[...document.querySelectorAll('.frame')].map(el=>new Ed(el));window.__eds=eds;
+document.addEventListener('pointerdown',e=>{for(const ed of eds)if(ed.mode&&!e.composedPath().includes(ed.el))ed.close()});
+const go=()=>eds.forEach(ed=>{ed.cw=0;ed.render()});
+(document.fonts&&document.fonts.ready?document.fonts.ready:Promise.resolve()).then(go);go();
+window.addEventListener('resize',()=>eds.forEach(ed=>{ed.cw=0;ed.render()}));
+}
+</script>
