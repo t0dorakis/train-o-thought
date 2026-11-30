@@ -1,0 +1,385 @@
+<title>Settings Redesign</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design review for one person, calm and exact
+   IDEA the app's own white view (Cmd+I), drawn three ways as working mock windows
+   PICTURE the live settings mocks themselves, one per variant, sharing one simulated state
+   COLOUR page ground grey, mocks pure white with black ink, greys only
+   TYPE Geist Mono everywhere, as in the app
+   LAYOUT stacked bands: title and demo controls, then A, B, C mocks at full width, then the verdict; phone stacks every mock to one column */
+:root{color-scheme:light dark;--bg:light-dark(#ededed,#141414);--ink:light-dark(#111,#e6e6e6);--muted:light-dark(#5c5c5c,#a0a0a0);--line:light-dark(#cfcfcf,#333);--w:#fff;--k:#000;--g1:#e6e6e6;--g2:#b3b3b3;--g3:#666;--ed:#000;--eink:#e6e6e6;--ghost:#5c5c5c}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 "Geist Mono",ui-monospace,Menlo,monospace;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.band{padding-block:clamp(24px,3.5vw,48px);padding-left:max(16px,4vw,env(safe-area-inset-left,0px));padding-right:max(16px,4vw,env(safe-area-inset-right,0px))}
+.wrap{max-width:1180px;margin:0 auto}
+h1{font-size:clamp(28px,4vw,40px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700}
+h2{font-size:20px;line-height:1.2;margin:0 0 6px;font-weight:700}
+p{margin:0 0 8px;max-width:70ch}
+.lead{color:var(--muted)}
+.demo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px}
+.demo .l{color:var(--muted);margin-right:4px}
+.dbtn{font:inherit;font-size:13px;background:transparent;color:var(--ink);border:1px solid var(--ink);padding:6px 12px;cursor:pointer}
+.dbtn[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.vhead{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:8px 24px;align-items:end;margin-bottom:14px}
+.vhead .best{color:var(--muted);font-size:13px;max-width:44ch}
+@media(max-width:700px){.vhead{grid-template-columns:minmax(0,1fr)}}
+/* mock window */
+.mock{container-type:inline-size;position:relative;background:var(--w);color:var(--k);font-size:13px;line-height:20px;padding:44px clamp(14px,4cqw,48px) 36px;border:1px solid var(--line);overflow:hidden}
+.mock .dot{position:absolute;top:16px;right:16px;width:8px;height:8px;border-radius:50%;background:var(--k)}
+.mock .cap{position:absolute;top:10px;left:clamp(14px,4cqw,48px);color:var(--g3);font-size:13px}
+.q{color:var(--g3)}
+.b{font-weight:700}
+button{font:inherit;color:inherit}
+.btn{font-size:13px;line-height:18px;background:var(--w);color:var(--k);border:1px solid var(--k);padding:5px 10px;cursor:pointer;white-space:nowrap;min-height:30px}
+.btn:hover{background:var(--g1)}
+.btn:active{background:var(--k);color:var(--w)}
+.btn.pri{background:var(--k);color:var(--w)}
+.btn.pri:hover{background:#333}
+.btn.ghost{border-color:transparent;text-decoration:underline;text-underline-offset:3px;padding-inline:6px}
+.btn.ghost:hover{background:var(--g1)}
+.btn.mute{border-color:var(--g2);color:var(--g3)}
+:focus-visible{outline:2px solid var(--k);outline-offset:2px}
+.dbtn:focus-visible{outline-color:var(--ink)}
+.sw{width:34px;height:18px;border:1px solid var(--k);background:var(--w);padding:0;position:relative;cursor:pointer;flex:none}
+.sw i{position:absolute;top:2px;left:2px;width:12px;height:12px;background:var(--g2)}
+.sw.on{background:var(--k)}
+.sw.on i{left:18px;background:var(--w)}
+.sw:disabled{border-color:var(--g2);cursor:default}
+.track{height:3px;background:var(--g1);position:relative}
+.track i{position:absolute;left:0;top:0;bottom:0;background:var(--k)}
+.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sep{border-top:1px solid var(--g1)}
+/* budget */
+.bud{margin-bottom:24px}
+.budl{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;margin-bottom:6px}
+.budn{margin-top:8px;text-decoration:underline;text-underline-offset:3px;color:var(--g3)}
+/* models */
+.mgroup{margin-top:14px}
+.mgroup>.q{margin-bottom:2px}
+.mrow{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:10px 0;border-top:1px solid var(--g1)}
+.mrow .sym{font-size:14px;line-height:30px;text-align:center}
+.mname{line-height:30px}
+.tag{border:1px solid var(--k);font-size:11px;padding:0 4px;margin-left:6px;line-height:16px;display:inline-block;vertical-align:1px}
+.macts{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.prog{margin-top:6px}
+.prog .q{display:block;margin-top:4px}
+.ask{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+@container (max-width:560px){.mrow{grid-template-columns:20px minmax(0,1fr)}.macts{grid-column:2;justify-content:flex-start}}
+/* downloads strip */
+.dls{border:1px solid var(--k);padding:10px 12px;margin-bottom:18px}
+.dls .hd{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.dls .item{display:grid;grid-template-columns:20px minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:4px 0}
+.dls .empty{color:var(--g3)}
+/* texts */
+.trow{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(80px,160px) auto;gap:6px 12px;align-items:center;padding:8px 0;border-top:1px solid var(--g1)}
+.trow.off .tn{color:var(--g3)}
+.share{height:20px;position:relative;cursor:ew-resize;touch-action:none}
+.share::before{content:"";position:absolute;left:0;right:0;top:9px;height:2px;background:var(--g1)}
+.share i{position:absolute;left:0;top:8px;height:4px;background:var(--k)}
+.trow.off .share i{background:var(--g2)}
+.tacts{display:flex;gap:2px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+@container (max-width:560px){.trow{grid-template-columns:auto minmax(0,1fr) auto}.trow .tacts{order:3}.trow .sharew{order:4}.trow .sharew{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:8px;align-items:center}}
+.sharew{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:8px;align-items:center}
+.empty-t{padding:12px 0;color:var(--g3);border-top:1px solid var(--g1)}
+/* segmented */
+.seg{display:flex;flex-wrap:wrap;gap:0}
+.seg button{background:var(--w);border:1px solid var(--k);margin-left:-1px;padding:4px 9px;cursor:pointer;min-height:30px;font-size:13px}
+.seg button:first-child{margin-left:0}
+.seg button[aria-pressed=true]{background:var(--k);color:var(--w)}
+.setting{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:6px 16px;align-items:center;padding:10px 0;border-top:1px solid var(--g1)}
+@container (max-width:560px){.setting{grid-template-columns:minmax(0,1fr)}}
+.ends{display:flex;justify-content:space-between;color:var(--g3);font-size:12px;max-width:290px}
+/* trial / editor sample */
+.ed{background:var(--ed);color:var(--eink);padding:10px 12px;font-size:13px;line-height:20px;overflow-wrap:anywhere}
+.ed .gh{color:var(--ghost)}
+.ed .car{display:inline-block;width:2px;height:16px;background:var(--eink);vertical-align:-3px;margin:0 1px}
+/* graph */
+.graph{position:relative;display:grid;grid-template-columns:minmax(0,250px) minmax(40px,1fr) minmax(0,150px) minmax(40px,1fr) minmax(0,290px);align-items:start;margin-bottom:8px}
+.graph svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.gT{grid-column:1;display:grid;gap:8px;position:relative}
+.gP{grid-column:3;align-self:center;position:relative}
+.gM{grid-column:5;display:grid;gap:28px;position:relative}
+.node{border:1px solid var(--k);background:var(--w);padding:10px 12px;position:relative}
+.node.off{border-color:var(--g2)}
+.node.off .nt{color:var(--g3)}
+.node.add{border:1px dashed var(--g2);color:var(--g3);cursor:pointer;text-align:left;width:100%}
+.node .nh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.gsep{display:none;text-align:center;color:var(--g3);line-height:24px}
+@container (max-width:700px){.graph{grid-template-columns:minmax(0,1fr)}.gT,.gP,.gM{grid-column:1}.gP{align-self:stretch}.gsep{display:block}.graph svg{display:none}}
+/* sheet (B) */
+.sheet{max-width:640px}
+.sec{margin-top:28px}
+.sec:first-of-type{margin-top:0}
+.sec>h3{font-size:13px;font-weight:700;margin:0 0 2px}
+.sec>.q{margin:0 0 8px}
+.adv{margin-top:28px;border-top:1px solid var(--k);padding-top:12px}
+/* features (C) */
+.feats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@container (max-width:760px){.feats{grid-template-columns:minmax(0,1fr)}}
+.feat{border:1px solid var(--k);padding:14px;display:flex;flex-direction:column;gap:10px}
+.feat .glyph{font-size:22px;line-height:28px}
+.feat h4{margin:0;font-size:14px}
+.feat .key{color:var(--g3)}
+.feat .state{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.pick{display:grid;gap:2px}
+.pick button.opt{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;text-align:left;background:var(--w);border:0;padding:4px 2px;cursor:pointer;align-items:center}
+.pick button.opt:hover{background:var(--g1)}
+.pick .opt[aria-pressed=true]{font-weight:700}
+.cols{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:28px;margin-top:28px}
+@container (max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.toast{position:absolute;left:clamp(14px,4cqw,48px);right:40px;top:8px;background:var(--k);color:var(--w);padding:3px 10px;font-size:13px;z-index:3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.verdict{border-top:2px solid var(--ink);padding-top:16px}
+.verdict ul{margin:8px 0 0;padding-left:20px;max-width:75ch}
+.verdict li{margin-bottom:6px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<header class="band"><div class="wrap">
+<h1>Settings redesign</h1>
+<p class="lead">Three ways to turn the white view (Cmd+I) into settings that anyone understands at a glance. Same black and white, same type, real buttons. All three mocks share one simulated state, so a click in one shows up in the others.</p>
+<div class="demo" role="group" aria-label="Demo controls">
+<span class="l">Demo:</span>
+<button class="dbtn" id="sc-first" data-act="scenario" data-id="first">First launch</button>
+<button class="dbtn" id="sc-set" data-act="scenario" data-id="set">Already set up</button>
+<button class="dbtn" id="sc-fast" data-act="fast">Fast downloads</button>
+</div>
+</div></header>
+
+<section class="band" id="a" style="padding-top:0"><div class="wrap">
+<div class="vhead"><div><h2>A. Graph plus a Models panel</h2><p>The node graph stays for texts and prompt. A new Models panel below it lists every model by the feature it powers, with Download, Use and Remove buttons, progress and the queue.</p></div><div class="best">Smallest change. Keeps the graph people already know.</div></div>
+<div class="mock" id="mockA"></div>
+</div></section>
+
+<section class="band" id="b" style="padding-top:0"><div class="wrap">
+<div class="vhead"><div><h2>B. One calm settings sheet</h2><p>A single column, read top to bottom: Writing voice, Models, Features, Suggestions, Sound. Every row says what it does in one line. The graph moves behind "Show as graph".</p></div><div class="best">Clearest for a first-time user. Same layout at every window width.</div></div>
+<div class="mock" id="mockB"></div>
+</div></section>
+
+<section class="band" id="c" style="padding-top:0"><div class="wrap">
+<div class="vhead"><div><h2>C. Features first</h2><p>Models disappear behind what they do. Three cards, Tab suggestions, Word choices and Rewrite selection, each show a tiny example and one button that fetches what it needs. Downloads sit in one strip at the top.</p></div><div class="best">Fewest decisions. Model names only appear inside Tab suggestions.</div></div>
+<div class="mock" id="mockC"></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap verdict">
+<h2>Recommendation: B, with two ideas from C</h2>
+<ul>
+<li>B reads like a Mac settings sheet: one column, plain section names, one sentence per row. Nobody has to learn wires to switch a text off.</li>
+<li>Take C's grouping: each model sits under the feature it powers ("For Tab suggestions"), so the reason for a 3.4 GB download is visible next to the button.</li>
+<li>Take C's download strip (already in B): one box at the top of Models shows what is downloading and what waits. First launch fetches Gemma 4 E2B on its own and queues the Word model; Dream stays optional.</li>
+<li>Keep the graph as "Show as graph" for people who like to see how texts flow into the prompt.</li>
+<li>Open question: the Word model uses the same file as Gemma 4 E2B in models.json. If the engine can share it, Word choices could come free with Tab suggestions.</li>
+</ul>
+</div></section>
+
+<script>
+{
+const MODELS=[
+ {id:'e2b',name:'Gemma 4 E2B',kind:'completion',size:3426654596,lic:'Apache 2.0',rec:true,blurb:'The default for Tab suggestions.'},
+ {id:'e4b',name:'Gemma 4 E4B',kind:'completion',size:5335289308,lic:'Apache 2.0',blurb:'Larger Gemma. Bigger download, needs more memory.'},
+ {id:'lfm',name:'LFM 2.5 2.6B',kind:'completion',size:1674468360,lic:'LFM Open License',trial:true,blurb:'Smallest download. Trial. License limits large commercial use.'},
+ {id:'words',name:'Word model',kind:'words',size:3426654596,lic:'Apache 2.0',blurb:'Gives Word choices and the surprise view.'},
+ {id:'dream',name:'Dream 7B',kind:'diffusion',size:4683088904,lic:'Apache 2.0',blurb:'Rewrites a sentence you select.'}
+];
+const TEMPS=[0,.2,.4,.6,.8,1,1.2];
+const LENS=[[4,'Short'],[8,'Medium'],[12,'Long'],[24,'Longer']];
+const PREVIEW={e2b:['stayed just above the water.','hung like a kite above the harbour.'],e4b:['held still above the grey water.','sang low over the slate-coloured sound.'],lfm:['drifted just over the waves.','wandered off over the gulls, humming.']};
+const S={models:{},queue:[],dl:null,active:null,texts:[],temp:0,tokens:8,grammar:false,sound:true,surprise:false,ask:null,note:null,fast:false,graphB:false,draft:5,scenario:'first'};
+const M=id=>MODELS.find(m=>m.id===id);
+const st=id=>S.models[id];
+const gb=b=>(b/1e9).toFixed(1)+' GB';
+const rate=()=>S.fast?1.6e9:1.25e8;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+
+function scenario(k){
+ S.scenario=k;S.ask=null;S.note=null;S.queue=[];S.dl=null;
+ MODELS.forEach(m=>S.models[m.id]={status:'none',got:0});
+ if(k==='first'){
+  S.texts=[];S.active=null;S.draft=0;S.grammar=false;S.sound=true;S.surprise=false;S.temp=.2;S.tokens=8;
+  startDl('e2b');S.models.e2b.got=.21*M('e2b').size;queueDl('words');
+ }else{
+  S.texts=[{id:'t1',name:'ferry',tokens:621,on:true,share:1},{id:'t2',name:'winter',tokens:8,on:false,share:.6}];
+  ['e2b','lfm','words'].forEach(id=>S.models[id].status='installed');
+  S.active='e2b';S.draft=5;S.temp=0;S.tokens=8;S.grammar=false;S.sound=true;S.surprise=false;
+ }
+}
+function startDl(id){S.dl=id;S.models[id].status='downloading'}
+function queueDl(id){S.models[id].status='queued';S.queue.push(id)}
+function download(id){if(S.dl)queueDl(id);else startDl(id)}
+function next(){S.dl=null;const n=S.queue.shift();if(n)startDl(n)}
+function finish(id){const s=S.models[id];s.status='installed';s.got=0;if(M(id).kind==='completion'&&!S.active)S.active=id;note(M(id).name+' is ready.');next()}
+function stop(id){const s=S.models[id];if(s.status==='queued'){S.queue=S.queue.filter(x=>x!==id);s.status='none'}else if(s.status==='downloading'){s.status='none';next()}}
+function remove(id){S.models[id]={status:'none',got:0};if(S.active===id){const o=MODELS.find(m=>m.kind==='completion'&&st(m.id).status==='installed');S.active=o?o.id:null}if(id==='words')S.surprise=false}
+let noteT;function note(t){S.note=t;clearTimeout(noteT);noteT=setTimeout(()=>{S.note=null;render()},2600)}
+
+function pos(id){return S.queue.indexOf(id)+1}
+function left(id){const m=M(id),s=st(id);let secs=(m.size-s.got)/rate();if(s.status==='queued'){secs=m.size/rate()}return secs<60?Math.max(1,Math.round(secs))+' s':Math.round(secs/60)+' min'}
+function progText(id){const m=M(id),s=st(id);
+ if(s.status==='downloading')return gb(s.got)+' of '+gb(m.size)+' · about '+left(id)+' left';
+ if(s.status==='queued')return 'Waiting. Number '+pos(id)+' in line.';
+ if(s.got>0)return 'Stopped at '+gb(s.got)+' of '+gb(m.size)+'.';return ''}
+function pct(id){const s=st(id);return (100*s.got/M(id).size).toFixed(1)+'%'}
+
+/* ---------- components ---------- */
+function budget(){
+ const v=S.texts.reduce((a,t)=>a+(t.on?Math.round(t.tokens*t.share):0),0),d=S.draft,tot=v+d+3;
+ const w=Math.max(tot?0.15:0,100*tot/131072);
+ return '<div class="bud"><div class="budl"><span><span class="q">context</span> <span data-bud="tot">'+tot.toLocaleString('en')+'</span> / 131,072 tokens</span><span class="q">voice '+v+' · draft '+d+'</span></div><div class="track"><i style="width:max(2px,'+w+'%)"></i></div>'+(v>d&&v>0?'<div class="budn">voice outweighs draft</div>':'')+'</div>'}
+function sw(on,act,id,label,dis){return '<button class="sw'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+esc(label)+'" data-act="'+act+'" data-id="'+(id||'')+'"'+(dis?' disabled':'')+'><i></i></button>'}
+function sym(id){const s=st(id);if(s.status==='downloading')return '…';if(s.status==='queued')return '·';if(s.status==='installed')return S.active===id?'●':'○';return '↓'}
+function mActs(id){
+ const m=M(id),s=st(id);
+ if(S.ask==='rm:'+id)return '<span class="ask"><span>Remove '+gb(m.size)+'?</span><button class="btn pri" data-act="rmyes" data-id="'+id+'">Yes</button><button class="btn" data-act="no">Keep</button></span>';
+ if(s.status==='downloading')return '<button class="btn" data-act="stop" data-id="'+id+'">Stop</button>';
+ if(s.status==='queued')return '<button class="btn" data-act="stop" data-id="'+id+'">Cancel</button>';
+ if(s.status==='installed'){
+  let h='';
+  if(m.kind==='completion')h+=S.active===id?'<span class="b">In use</span>':'<button class="btn pri" data-act="use" data-id="'+id+'">Use</button>';
+  else h+='<span>Ready</span>';
+  return h+'<button class="btn ghost" data-act="rm" data-id="'+id+'">Remove</button>'}
+ return '<button class="btn'+(m.rec?' pri':'')+'" data-act="dl" data-id="'+id+'">↓ '+(s.got>0?'Resume':'Download')+' '+gb(m.size)+'</button>'}
+function prog(id,compact){const s=st(id);if(s.status!=='downloading'&&s.status!=='queued'&&!(s.got>0))return '';
+ const bar=s.got>0?'<div class="track"><i data-p="'+id+'" style="width:'+pct(id)+'"></i></div>':'';
+ if(compact)return '<div class="prog">'+(s.status==='queued'?'<span class="q">In line, see Downloads.</span>':bar)+'</div>';
+ return '<div class="prog">'+bar+'<span class="q" data-pt="'+id+'">'+progText(id)+'</span></div>'}
+function mrow(id,compact){const m=M(id);
+ return '<div class="mrow" data-row="'+id+'"><span class="sym" aria-hidden="true">'+sym(id)+'</span><div><div class="mname">'+m.name+(m.trial?'<span class="tag">new</span>':'')+(m.rec?' <span class="q">recommended</span>':'')+'</div><div class="q">'+m.blurb+' '+m.lic+'.</div>'+prog(id,compact)+'</div><div class="macts">'+mActs(id)+'</div></div>'}
+function modelGroups(c){
+ return '<div class="mgroup"><div class="q">For Tab suggestions. Pick one.</div>'+['e2b','e4b','lfm'].map(id=>mrow(id,c)).join('')+'</div>'+
+ '<div class="mgroup"><div class="q">For Word choices and the surprise view.</div>'+mrow('words',c)+'</div>'+
+ '<div class="mgroup"><div class="q">For Rewrite selection.</div>'+mrow('dream',c)+'</div>'}
+function strip(){
+ const items=[S.dl,...S.queue].filter(Boolean);
+ let h='<div class="dls" aria-live="polite"><div class="hd"><span class="b">Downloads</span><span class="q">One at a time. The rest wait in line.</span></div>';
+ if(!items.length)return h+'<div class="empty">Nothing downloading.</div></div>';
+ return h+items.map(id=>{const s=st(id),m=M(id),dl=s.status==='downloading';
+  return '<div class="item"><span aria-hidden="true">'+(dl?'↓':'·')+'</span><div><div>'+m.name+' <span class="q">'+gb(m.size)+'</span></div>'+(dl?'<div class="track" style="margin-top:4px"><i data-p="'+id+'" style="width:'+pct(id)+'"></i></div>':'')+'<span class="q" data-pt="'+id+'">'+progText(id)+'</span></div><button class="btn" data-act="stop" data-id="'+id+'">'+(dl?'Stop':'Cancel')+'</button></div>'}).join('')+'</div>'}
+function shareEl(t){return '<div class="sharew"><div class="share" role="slider" tabindex="0" aria-label="Share of '+esc(t.name)+'" aria-valuemin="5" aria-valuemax="100" aria-valuenow="'+Math.round(t.share*100)+'" data-share="'+t.id+'"><i style="width:'+t.share*100+'%"></i></div><span class="q" data-sv="'+t.id+'">'+Math.round(t.share*100)+'%</span></div>'}
+function tActs(t){if(S.ask==='del:'+t.id)return '<span class="ask"><span>Delete?</span><button class="btn pri" data-act="delyes" data-id="'+t.id+'">Yes</button><button class="btn" data-act="no">Keep</button></span>';
+ return '<button class="btn ghost" data-act="open" data-id="'+t.id+'">Open</button><button class="btn ghost" data-act="del" data-id="'+t.id+'">Delete</button>'}
+function texts(){
+ if(!S.texts.length)return '<div class="empty-t">No texts yet. Add something you wrote, so suggestions sound like you.</div><div class="row" style="margin-top:6px"><button class="btn" data-act="add">+ New text</button></div>';
+ return S.texts.map(t=>'<div class="trow'+(t.on?'':' off')+'">'+sw(t.on,'ton',t.id,'Use '+t.name)+'<div class="tn">'+esc(t.name)+' <span class="q">'+t.tokens+' tokens</span></div>'+shareEl(t)+'<div class="tacts">'+tActs(t)+'</div></div>').join('')+'<div class="row" style="margin-top:8px"><button class="btn" data-act="add">+ New text</button></div>'}
+function preview(){
+ const a=S.active,out=a?PREVIEW[a][S.temp>=.8?1:0]:null;
+ return '<div class="ed" aria-label="Preview"><span>I hate Terrance Malick. The ferry </span><span class="car"></span>'+(out?'<span class="gh">'+out+'</span>':'<span class="gh">'+(S.dl?'…':'')+'</span>')+'</div><div class="q" style="margin-top:4px">'+(a?'Live preview with '+M(a).name+'.':S.dl?'The preview starts when '+M(S.dl).name+' is ready.':'Download a model for Tab suggestions to see a preview.')+'</div>'}
+function creativity(){return '<div><div class="seg" role="group" aria-label="Creativity">'+TEMPS.map(v=>'<button aria-pressed="'+(S.temp===v)+'" data-act="temp" data-id="'+v+'">'+String(v).replace(/^0\./,'.')+'</button>').join('')+'</div><div class="ends"><span>predictable</span><span>adventurous</span></div></div>'}
+function length(){return '<div class="seg" role="group" aria-label="Suggestion length">'+LENS.map(([n,l])=>'<button aria-pressed="'+(S.tokens===n)+'" data-act="len" data-id="'+n+'">'+l+' <span style="opacity:.6">'+n+'</span></button>').join('')+'</div>'}
+function setting(name,desc,ctrl){return '<div class="setting"><div><div>'+name+'</div><div class="q">'+desc+'</div></div><div>'+ctrl+'</div></div>'}
+function needs(id){const s=st(id);if(s.status==='downloading'||s.status==='queued')return '<span class="q" data-pt="'+id+'">'+progText(id)+'</span>';return '<button class="btn" data-act="dl" data-id="'+id+'">↓ Get '+M(id).name+' '+gb(M(id).size)+'</button>'}
+const has=id=>st(id).status==='installed';
+function extras(){return setting('Grammar marks','Dotted lines under mistakes. Cmd+G.',sw(S.grammar,'grammar','','Grammar marks'))+
+ setting('Surprise view','Shows how expected each word was. Cmd+P.',has('words')?sw(S.surprise,'surprise','','Surprise view'):'<div class="q" style="margin-bottom:6px">Needs the Word model.</div>'+needs('words'))+
+ setting('Typing sound','Quiet clicks as you type.',sw(S.sound,'sound','','Typing sound'))}
+
+function graph(){
+ const tn=S.texts.map(t=>'<div class="node'+(t.on?'':' off')+'" data-tn="'+t.id+'"><div class="nh"><span class="nt">'+esc(t.name)+'</span>'+sw(t.on,'ton',t.id,'Use '+t.name)+'</div><div class="row" style="justify-content:space-between"><span class="q">'+t.tokens+' tokens</span><span>'+tActs(t)+'</span></div>'+shareEl(t)+'</div>').join('');
+ const a=S.active;
+ return '<div class="graph" data-graph><svg aria-hidden="true"></svg><div class="gT">'+tn+'<button class="node add" data-act="add">+ text</button></div><div class="gsep" aria-hidden="true">↓</div>'+
+ '<div class="gP"><div class="node" data-pn><div class="nh"><span>prompt.md</span></div><div class="q" style="margin-bottom:6px">How texts and draft are put together.</div><button class="btn ghost" data-act="open" data-id="prompt" style="padding-left:0">Open</button></div></div><div class="gsep" aria-hidden="true">↓</div>'+
+ '<div class="gM"><div class="node" data-mn><div class="nh"><span>model</span><span class="q">'+(a?'●':'↓')+'</span></div><div>'+(a?M(a).name:S.dl?M(S.dl).name+' downloading…':'No model yet')+'</div><div class="q" style="margin:6px 0 4px">creativity</div>'+creativity()+'<div class="q" style="margin:8px 0 4px">length</div>'+length()+'</div><div class="node" data-trn><div class="nh"><span>preview</span></div>'+preview()+'</div></div></div>'}
+
+function A(){return budget()+graph()+
+ '<div style="margin-top:32px;border-top:1px solid var(--k);padding-top:12px"><div class="row" style="justify-content:space-between"><span class="b">Models</span><span class="q">Stored on this Mac. Text never leaves it.</span></div>'+modelGroups()+'</div>'+
+ '<div style="margin-top:28px;border-top:1px solid var(--k);padding-top:4px">'+extras()+'</div>'}
+
+function B(){
+ const tabState=S.active?'Uses '+M(S.active).name+'.':'';
+ return '<div class="sheet">'+budget()+
+ '<div class="sec"><h3>Writing voice</h3><p class="q">Texts you wrote. Suggestions copy their style. Drag the line to use less of a text.</p>'+texts()+
+ setting('Instructions','prompt.md tells the model how to read your texts.','<button class="btn" data-act="open" data-id="prompt">Open prompt.md</button>')+
+ '<div style="margin-top:10px">'+preview()+'</div></div>'+
+ '<div class="sec"><h3>Models</h3><p class="q">Each feature needs a model on this Mac. Download once, works offline.</p>'+strip()+modelGroups(true)+'</div>'+
+ '<div class="sec"><h3>Features</h3>'+
+ setting('Tab suggestions','Grey text after the cursor. Tab keeps it.',S.active?'<span>● '+tabState+'</span>':needs(S.dl||'e2b'))+
+ setting('Word choices','Click a word to see other words.',has('words')?'<span>○ Ready</span>':needs('words'))+
+ setting('Rewrite selection','Select a sentence, press Tab for rewrites.',has('dream')?'<span>○ Ready</span>':needs('dream'))+
+ extras()+'</div>'+
+ '<div class="sec"><h3>Suggestions</h3>'+setting('Creativity','Low stays close to your words.',creativity())+setting('Length','How far each suggestion runs.',length())+'</div>'+
+ '<div class="adv"><div class="row" style="justify-content:space-between"><span>Show as graph <span class="q">(advanced)</span></span>'+sw(S.graphB,'graphB','','Show as graph')+'</div></div></div>'+
+ (S.graphB?'<div style="margin-top:20px">'+graph()+'</div>':'')}
+
+function featCard(glyph,title,key,desc,sample,body){return '<div class="feat"><div class="glyph" aria-hidden="true">'+glyph+'</div><div><h4>'+title+'</h4><div class="key">'+key+'</div></div><div>'+desc+'</div>'+sample+'<div class="state">'+body+'</div></div>'}
+function cardState(id){const s=st(id),m=M(id);
+ if(S.ask==='rm:'+id)return mActs(id);
+ if(s.status==='installed')return '<div class="row" style="justify-content:space-between"><span>○ Ready</span><button class="btn ghost" data-act="rm" data-id="'+id+'">Remove</button></div>';
+ if(s.status==='downloading'||s.status==='queued')return '<div class="track"><i data-p="'+id+'" style="width:'+pct(id)+'"></i></div><span class="q" data-pt="'+id+'">'+progText(id)+'</span><button class="btn" data-act="stop" data-id="'+id+'">'+(s.status==='queued'?'Cancel':'Stop')+'</button>';
+ return '<button class="btn pri" data-act="dl" data-id="'+id+'">↓ Get it · '+gb(m.size)+'</button><span class="q">'+m.name+', '+m.lic+'.</span>'}
+function C(){
+ const pick='<div class="pick" role="group" aria-label="Tab model">'+['e2b','e4b','lfm'].map(id=>{const s=st(id),m=M(id),inst=s.status==='installed';
+  const right=inst?(S.active===id?'':'<span class="q">use</span>'):(s.status==='downloading'?'<span class="q" data-pt2="'+id+'">'+pct(id).replace(/\..*/,'')+'%</span>':s.status==='queued'?'<span class="q">in line</span>':'<span class="q">↓ '+gb(m.size)+'</span>');
+  return '<button class="opt" aria-pressed="'+(S.active===id)+'" data-act="'+(inst?'use':(s.status==='none'?'dl':'noop'))+'" data-id="'+id+'"><span>'+sym(id)+'</span><span>'+m.name+(m.trial?' <span class="tag">new</span>':'')+'</span>'+right+'</button>'}).join('')+'</div>';
+ const tabBody=(S.active?'<span>● On with '+M(S.active).name+'</span>':'')+pick+(S.active&&S.ask==='rm:'+S.active?mActs(S.active):S.active?'<button class="btn ghost" data-act="rm" data-id="'+S.active+'" style="align-self:flex-start;padding-left:0">Remove '+M(S.active).name+'</button>':'');
+ return strip()+'<div class="feats">'+
+ featCard('⇥','Tab suggestions','Tab to keep, Esc to skip','Grey words after the cursor, in your style.','<div class="ed">The ferry <span class="car"></span><span class="gh">stayed just above</span></div>',tabBody)+
+ featCard('w<sup style="font-size:12px">%</sup>','Word choices','Click a word, Cmd+P for surprise','Other words for the one you clicked, with how likely each is.','<div class="ed">waiting<sup class="gh" style="font-size:9px">16%</sup> <span class="gh">lingering<sup style="font-size:9px">9%</sup></span></div>',cardState('words'))+
+ featCard('▒','Rewrite selection','Select a sentence, press Tab','Up to three rewrites of what you selected.','<div class="ed"><span class="gh">░▒▓ ▒░▓▒ █▒</span> above the water.</div>',cardState('dream'))+
+ '</div><div class="cols"><div><div class="b">Your voice</div><p class="q">Texts the suggestions learn from.</p>'+texts()+'<div class="row" style="margin-top:10px"><button class="btn ghost" data-act="open" data-id="prompt" style="padding-left:0">Edit instructions (prompt.md)</button></div><div style="margin-top:10px">'+preview()+'</div></div>'+
+ '<div><div class="b">Fine-tune</div>'+setting('Creativity','Low stays close to your words.',creativity())+setting('Length','How far each suggestion runs.',length())+extras()+'</div></div>'+
+ '<div style="margin-top:20px">'+budget()+'</div>'}
+
+/* ---------- render ---------- */
+let dragging=null;
+function render(){
+ if(dragging)return;
+ const f=document.activeElement,fk=f&&f.dataset&&f.dataset.act?[f.closest('.mock')?.id,f.dataset.act,f.dataset.id]:null;
+ const wrap=h=>'<span class="cap">white view</span><span class="dot" aria-hidden="true"></span>'+(S.note?'<div class="toast" role="status">'+esc(S.note)+'</div>':'')+h;
+ document.getElementById('mockA').innerHTML=wrap(A());
+ document.getElementById('mockB').innerHTML=wrap(B());
+ document.getElementById('mockC').innerHTML=wrap(C());
+ document.getElementById('sc-first').setAttribute('aria-pressed',S.scenario==='first');
+ document.getElementById('sc-set').setAttribute('aria-pressed',S.scenario==='set');
+ document.getElementById('sc-fast').setAttribute('aria-pressed',S.fast);
+ if(fk&&fk[0]){const el=document.querySelector('#'+fk[0]+' [data-act="'+fk[1]+'"][data-id="'+fk[2]+'"]');if(el)el.focus({preventScroll:true})}
+ requestAnimationFrame(wires)}
+function wires(){
+ document.querySelectorAll('[data-graph]').forEach(g=>{
+  const svg=g.querySelector('svg');if(!svg||getComputedStyle(svg).display==='none')return;
+  const G=g.getBoundingClientRect(),r=e=>{const b=e.getBoundingClientRect();return {l:b.left-G.left,r:b.right-G.left,t:b.top-G.top,b:b.bottom-G.top,cx:(b.left+b.right)/2-G.left,cy:(b.top+b.bottom)/2-G.top}};
+  const p=g.querySelector('[data-pn]'),mn=g.querySelector('[data-mn]'),tr=g.querySelector('[data-trn]');if(!p||!mn)return;
+  const P=r(p),MN=r(mn),T=r(tr);let h='';
+  g.querySelectorAll('[data-tn]').forEach(n=>{const t=S.texts.find(x=>x.id===n.dataset.tn),N=r(n);if(!t)return;
+   h+='<path d="M'+N.r+' '+N.cy+' C'+(N.r+P.l)/2+' '+N.cy+' '+(N.r+P.l)/2+' '+P.cy+' '+P.l+' '+P.cy+'" fill="none" stroke="'+(t.on?'#000':'#b3b3b3')+'" stroke-width="'+(t.on?1+2*t.share:1)+'"'+(t.on?'':' stroke-dasharray="4 4"')+'/>'});
+  h+='<line x1="'+P.r+'" y1="'+P.cy+'" x2="'+MN.l+'" y2="'+Math.min(MN.cy,MN.t+40)+'" stroke="#000"/>';
+  h+='<line x1="'+T.cx+'" y1="'+MN.b+'" x2="'+T.cx+'" y2="'+T.t+'" stroke="#000"/>';
+  svg.innerHTML=h})}
+function tick(){
+ if(!S.dl)return;const id=S.dl,s=st(id),m=M(id);
+ s.got=Math.min(m.size,s.got+rate()*.15);
+ if(s.got>=m.size){finish(id);render();return}
+ document.querySelectorAll('[data-p="'+id+'"]').forEach(e=>e.style.width=pct(id));
+ document.querySelectorAll('[data-pt="'+id+'"]').forEach(e=>e.textContent=progText(id));
+ document.querySelectorAll('[data-pt2="'+id+'"]').forEach(e=>e.textContent=pct(id).replace(/\..*/,'')+'%');
+ S.queue.forEach(q=>document.querySelectorAll('[data-pt="'+q+'"]').forEach(e=>e.textContent=progText(q)))}
+setInterval(tick,150);
+
+let n=3;
+const ACT={
+ scenario:id=>scenario(id),fast:()=>{S.fast=!S.fast},
+ dl:id=>{S.ask=null;if(st(id).status==='none')download(id)},stop:id=>stop(id),use:id=>{S.active=id;S.ask=null;note('Tab suggestions now use '+M(id).name+'.')},
+ rm:id=>{S.ask='rm:'+id},rmyes:id=>{S.ask=null;remove(id);note(M(id).name+' removed.')},no:()=>{S.ask=null},noop:()=>{},
+ ton:id=>{const t=S.texts.find(x=>x.id===id);t.on=!t.on},add:()=>{const t={id:'t'+n,name:'untitled '+n,tokens:0,on:true,share:1};n++;S.texts.push(t);note('New text "'+t.name+'" opens in the black editor.')},
+ open:id=>{const t=S.texts.find(x=>x.id===id);note((t?t.name+'.md':'prompt.md')+' opens in the black editor. Dot or Cmd+I returns.')},
+ del:id=>{S.ask='del:'+id},delyes:id=>{S.texts=S.texts.filter(t=>t.id!==id);S.ask=null},
+ temp:id=>{S.temp=+id},len:id=>{S.tokens=+id},grammar:()=>{S.grammar=!S.grammar},sound:()=>{S.sound=!S.sound},surprise:()=>{S.surprise=!S.surprise},graphB:()=>{S.graphB=!S.graphB}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(!b||b.disabled)return;const f=ACT[b.dataset.act];if(!f)return;f(b.dataset.id);render()});
+function setShare(el,x){const id=el.dataset.share,t=S.texts.find(q=>q.id===id);if(!t)return;
+ const v=Math.max(.05,Math.min(1,Math.round(x*20)/20));t.share=v;
+ document.querySelectorAll('[data-share="'+id+'"]').forEach(s=>{s.firstChild.style.width=v*100+'%';s.setAttribute('aria-valuenow',Math.round(v*100))});
+ document.querySelectorAll('[data-sv="'+id+'"]').forEach(s=>s.textContent=Math.round(v*100)+'%')}
+document.addEventListener('pointerdown',e=>{const el=e.target.closest('[data-share]');if(!el)return;dragging=el;el.setPointerCapture(e.pointerId);const b=el.getBoundingClientRect();setShare(el,(e.clientX-b.left)/b.width)});
+document.addEventListener('pointermove',e=>{if(!dragging)return;const b=dragging.getBoundingClientRect();setShare(dragging,(e.clientX-b.left)/b.width)});
+document.addEventListener('pointerup',()=>{if(!dragging)return;dragging=null;render()});
+document.addEventListener('keydown',e=>{const el=e.target.closest&&e.target.closest('[data-share]');if(!el)return;const t=S.texts.find(q=>q.id===el.dataset.share);
+ if(e.key==='ArrowRight'||e.key==='ArrowUp'){setShare(el,t.share+.05);e.preventDefault();render()}else if(e.key==='ArrowLeft'||e.key==='ArrowDown'){setShare(el,t.share-.05);e.preventDefault();render()}});
+const ro=new ResizeObserver(()=>wires());ro.observe(document.body);
+document.fonts&&document.fonts.ready.then(wires);
+scenario('first');render();
+window.__S=S;
+}
+</script>
