@@ -1,45 +1,27 @@
 use super::{
     Command, Completion, Diffusion, Error, Files, Generation, Request, Result, Source, agent_name,
 };
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum, error::ErrorKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
-
-const USAGE: &str = "Usage: tot [--json] COMMAND (all results are JSON)
-  status                                 App readiness, selected and installed models
-  settings get|update [GENERATION]       View or persist generation settings
-  prompt read                            Show prompt.md
-  prompt replace --file FILE --yes        Save template with a backup (also accepts --text)
-  texts list                             List voice texts and their choices
-  texts read PATH                        Read a voice text
-  texts add PATH INPUT                   Add a Markdown voice text, initially off
-  texts update PATH INPUT --yes           Replace a voice text's body
-  texts switch PATH on|off                Include or exclude a voice text
-  texts share PATH NUMBER                 Set the share (0.05–1)
-  texts delete PATH --yes                 Move a voice text to macOS Trash
-  suggest INPUT [GENERATION]              Run a completion
-  context INPUT [GENERATION]              Render the exact completion prompt
-  words alternatives INPUT --word WORD [--model ID]
-  words surprise INPUT [--model ID]       Score how expected each word was
-  diffuse INPUT --span START:END [--model ID] [--states] [--apply ALT --yes]
-  evaluate --variant FILE --variant FILE [--held-out FILE ...] [GENERATION]
-  draft                                  Read the saved draft, only with owner opt-in
-
-INPUT: --text TEXT or --file FILE. PATH is relative to samples/.
-Writes accept --as NAME (default: TOT_AGENT, then agent) for the local event log.
-GENERATION: --model ID, --temperature N, --tokens 4|8|12|24.
-Spans are zero-based Unicode scalar offsets, end exclusive; --apply requires --file.
-Evaluate accepts 2–4 templates, reports aggregate scores, and defaults to leave-one-out
-on enabled voice texts when no --held-out file is supplied.";
+use std::{path::PathBuf, time::Duration};
 
 pub async fn cli(args: Vec<String>) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    if args.is_empty() || args.len() == 1 && matches!(args[0].as_str(), "-h" | "--help") {
-        println!("{USAGE}");
+    if args.is_empty() {
+        Cli::command().print_help()?;
+        println!();
         return Ok(());
     }
-    let result = match parse(args) {
-        Ok(request) => call(request).await,
-        Err(error) => Err(error),
+    let result = match Cli::try_parse_from(std::iter::once("tot".to_owned()).chain(args)) {
+        Ok(cli) => match cli.request() {
+            Ok(request) => call(request).await,
+            Err(error) => Err(error),
+        },
+        Err(error) if error.kind() == ErrorKind::DisplayHelp => {
+            error.print()?;
+            return Ok(());
+        }
+        Err(error) => Err(Error(error.to_string().trim_end().into())),
     };
     match result {
         Ok(value) => {
@@ -139,198 +121,285 @@ async fn call(request: Request) -> Result<Value> {
     Files::from_env()?.offline(request.command, &request.agent)
 }
 
-#[derive(Default)]
-struct Args {
-    positionals: std::collections::VecDeque<String>,
-    options: BTreeMap<String, Vec<String>>,
-    yes: bool,
-    states: bool,
+#[derive(Parser)]
+#[command(
+    name = "tot",
+    about = "Use Train of Thought's local writing tools",
+    disable_help_subcommand = true
+)]
+struct Cli {
+    /// All results are JSON; this flag documents intent in scripts.
+    #[arg(long, global = true, action = clap::ArgAction::Count)]
+    json: u8,
+    /// Agent name for the local event log (default: `TOT_AGENT`, then agent).
+    #[arg(
+        long = "as",
+        value_name = "NAME",
+        global = true,
+        allow_hyphen_values = true
+    )]
+    agent: Option<String>,
+    #[command(subcommand)]
+    command: Tool,
 }
 
-impl Args {
-    fn parse(args: Vec<String>) -> Result<Self> {
-        let mut out = Self::default();
-        let mut args = args.into_iter();
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--json" => {}
-                "--yes" if !out.yes => out.yes = true,
-                "--states" if !out.states => out.states = true,
-                "--as" | "--text" | "--file" | "--model" | "--temperature" | "--tokens"
-                | "--word" | "--span" | "--apply" | "--variant" | "--held-out" => {
-                    let value = args
-                        .next()
-                        .ok_or_else(|| Error(format!("{arg} requires a value")))?;
-                    let repeat = matches!(arg.as_str(), "--variant" | "--held-out");
-                    let key = out.options.entry(arg).or_default();
-                    if !repeat && !key.is_empty() {
-                        return Err("duplicate option".into());
-                    }
-                    key.push(value);
-                }
-                _ if arg.starts_with('-') => return Err(Error(format!("unknown option: {arg}"))),
-                _ => out.positionals.push_back(arg),
-            }
-        }
-        Ok(out)
-    }
+#[derive(Subcommand)]
+enum Tool {
+    /// Show app readiness and model selection.
+    Status,
+    /// Read the saved draft, only with owner opt-in.
+    Draft,
+    /// View or persist generation settings.
+    #[command(subcommand)]
+    Settings(Settings),
+    /// Inspect or replace the active template.
+    #[command(subcommand)]
+    Prompt(Prompt),
+    /// Manage voice texts in samples/.
+    #[command(subcommand)]
+    Texts(Texts),
+    /// Run a completion.
+    Suggest(CompletionArgs),
+    /// Render the exact completion prompt.
+    Context(CompletionArgs),
+    /// Inspect word alternatives or surprise.
+    #[command(subcommand)]
+    Words(Words),
+    /// Preview or apply a diffusion rewrite.
+    Diffuse(DiffusionArgs),
+    /// Compare 2–4 templates, leaving out enabled voice texts by default.
+    Evaluate {
+        #[arg(long = "variant", value_name = "FILE", allow_hyphen_values = true)]
+        variants: Vec<PathBuf>,
+        #[arg(long, value_name = "FILE", allow_hyphen_values = true)]
+        held_out: Vec<PathBuf>,
+        #[command(flatten)]
+        generation: Generation,
+    },
+}
 
-    fn take(&mut self, key: &str) -> Option<String> {
-        self.options.remove(key)?.pop()
-    }
-    fn next(&mut self) -> Result<String> {
-        self.positionals
-            .pop_front()
-            .ok_or_else(|| "missing command or argument; see tot --help".into())
-    }
-    fn required(&mut self, key: &str) -> Result<String> {
-        self.take(key)
-            .ok_or_else(|| Error(format!("missing {key}")))
-    }
-    fn number<T: std::str::FromStr>(&mut self, key: &str) -> Result<Option<T>> {
-        self.take(key)
-            .map(|s| s.parse().map_err(|_| Error(format!("invalid {key}"))))
-            .transpose()
-    }
-    fn source(&mut self) -> Result<Source> {
-        match (self.take("--text"), self.take("--file")) {
+#[derive(Subcommand)]
+enum Settings {
+    /// Show persisted settings.
+    Get,
+    /// Persist completion settings.
+    Update(Generation),
+}
+
+#[derive(Subcommand)]
+enum Prompt {
+    /// Show prompt.md.
+    Read,
+    /// Save a template with a backup.
+    Replace {
+        #[command(flatten)]
+        input: Input,
+        /// Confirm replacement.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum Texts {
+    /// List voice texts and their choices.
+    List,
+    /// Read a voice text.
+    Read { path: String },
+    /// Add a Markdown voice text, initially off.
+    Add {
+        path: String,
+        #[command(flatten)]
+        input: Input,
+    },
+    /// Replace a voice text's body.
+    Update {
+        path: String,
+        #[command(flatten)]
+        input: Input,
+        /// Confirm replacement.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Include or exclude a voice text.
+    Switch { path: String, choice: Switch },
+    /// Set the share (0.05–1).
+    Share {
+        path: String,
+        #[arg(value_parser = crate::settings::parse_share, allow_negative_numbers = true)]
+        share: f64,
+    },
+    /// Move a voice text to macOS Trash.
+    Delete {
+        path: String,
+        /// Confirm deletion.
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Clone, ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum Words {
+    /// List alternatives for a word in the input.
+    Alternatives {
+        #[command(flatten)]
+        input: Input,
+        #[arg(long, allow_hyphen_values = true)]
+        word: String,
+        #[arg(long, value_name = "ID", allow_hyphen_values = true)]
+        model: Option<String>,
+    },
+    /// Score how expected each word was.
+    Surprise {
+        #[command(flatten)]
+        input: Input,
+        #[arg(long, value_name = "ID", allow_hyphen_values = true)]
+        model: Option<String>,
+    },
+}
+
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct Input {
+    /// Read input as literal text.
+    #[arg(long, allow_hyphen_values = true)]
+    text: Option<String>,
+    /// Read input from a file.
+    #[arg(long, allow_hyphen_values = true)]
+    file: Option<PathBuf>,
+}
+
+impl Input {
+    fn source(self) -> Result<Source> {
+        match (self.text, self.file) {
             (Some(text), None) => Ok(Source::Text(text)),
             (None, Some(file)) => Ok(Source::File(std::path::absolute(file)?)),
             _ => Err("pass exactly one of --text and --file".into()),
         }
     }
-    fn generation(&mut self) -> Result<Generation> {
-        let temperature = self.number("--temperature")?;
-        if temperature.is_some_and(|t| !(0. ..=1.2).contains(&t)) {
-            return Err("temperature must be between 0 and 1.2".into());
-        }
-        Ok(Generation {
-            model: self.take("--model"),
-            temperature,
-            tokens: self.number("--tokens")?,
+}
+
+#[derive(Args)]
+struct CompletionArgs {
+    #[command(flatten)]
+    input: Input,
+    #[command(flatten)]
+    generation: Generation,
+}
+
+impl CompletionArgs {
+    fn completion(self) -> Result<Completion> {
+        Ok(Completion {
+            source: self.input.source()?,
+            generation: self.generation,
         })
-    }
-    fn paths(&mut self, key: &str) -> Result<Vec<PathBuf>> {
-        Ok(self
-            .options
-            .remove(key)
-            .unwrap_or_default()
-            .into_iter()
-            .map(std::path::absolute)
-            .collect::<std::io::Result<_>>()?)
     }
 }
 
-fn parse(values: Vec<String>) -> Result<Request> {
-    let mut args = Args::parse(values)?;
-    let agent = args
-        .take("--as")
-        .or_else(|| std::env::var("TOT_AGENT").ok())
-        .unwrap_or_else(|| "agent".into());
-    agent_name(&agent)?;
-    let name = args.next()?;
-    let command = match name.as_str() {
-        "status" => Command::Status,
-        "draft" => Command::Draft,
-        "settings" => match args.next()?.as_str() {
-            "get" => Command::SettingsGet,
-            "update" => Command::SettingsUpdate(args.generation()?),
-            _ => return Err("expected settings get or update".into()),
-        },
-        "prompt" => match args.next()?.as_str() {
-            "read" => Command::PromptRead,
-            "replace" => Command::PromptReplace {
-                source: args.source()?,
-                confirm: std::mem::take(&mut args.yes),
+#[derive(Args)]
+struct DiffusionArgs {
+    #[command(flatten)]
+    input: Input,
+    /// Zero-based Unicode scalar offsets, end exclusive.
+    #[arg(long, value_name = "START:END", value_parser = parse_span)]
+    span: (usize, usize),
+    #[arg(long, value_name = "ID", allow_hyphen_values = true)]
+    model: Option<String>,
+    /// Include intermediate states.
+    #[arg(long)]
+    states: bool,
+    /// Apply a kept alternative to --file (requires --yes).
+    #[arg(long, value_name = "ALT")]
+    apply: Option<usize>,
+    /// Confirm applying the alternative.
+    #[arg(long, requires = "apply")]
+    yes: bool,
+}
+
+fn parse_span(value: &str) -> std::result::Result<(usize, usize), &'static str> {
+    value
+        .split_once(':')
+        .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
+        .ok_or("expected --span START:END")
+}
+
+fn absolute_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
+    Ok(paths
+        .into_iter()
+        .map(std::path::absolute)
+        .collect::<std::io::Result<_>>()?)
+}
+
+impl Cli {
+    fn request(self) -> Result<Request> {
+        let agent = self
+            .agent
+            .or_else(|| std::env::var("TOT_AGENT").ok())
+            .unwrap_or_else(|| "agent".into());
+        agent_name(&agent)?;
+        let command = match self.command {
+            Tool::Status => Command::Status,
+            Tool::Draft => Command::Draft,
+            Tool::Settings(Settings::Get) => Command::SettingsGet,
+            Tool::Settings(Settings::Update(generation)) => Command::SettingsUpdate(generation),
+            Tool::Prompt(Prompt::Read) => Command::PromptRead,
+            Tool::Prompt(Prompt::Replace { input, yes }) => Command::PromptReplace {
+                source: input.source()?,
+                confirm: yes,
             },
-            _ => return Err("expected prompt read or replace".into()),
-        },
-        "texts" => match args.next()?.as_str() {
-            "list" => Command::TextsList,
-            "read" => Command::TextsRead { path: args.next()? },
-            "add" => Command::TextsAdd {
-                path: args.next()?,
-                source: args.source()?,
+            Tool::Texts(Texts::List) => Command::TextsList,
+            Tool::Texts(Texts::Read { path }) => Command::TextsRead { path },
+            Tool::Texts(Texts::Add { path, input }) => Command::TextsAdd {
+                path,
+                source: input.source()?,
             },
-            "update" => Command::TextsUpdate {
-                path: args.next()?,
-                source: args.source()?,
-                confirm: std::mem::take(&mut args.yes),
+            Tool::Texts(Texts::Update { path, input, yes }) => Command::TextsUpdate {
+                path,
+                source: input.source()?,
+                confirm: yes,
             },
-            "switch" => Command::TextsSwitch {
-                path: args.next()?,
-                on: match args.next()?.as_str() {
-                    "on" => true,
-                    "off" => false,
-                    _ => return Err("expected on or off".into()),
-                },
+            Tool::Texts(Texts::Switch { path, choice }) => Command::TextsSwitch {
+                path,
+                on: matches!(choice, Switch::On),
             },
-            "share" => Command::TextsShare {
-                path: args.next()?,
-                share: args
-                    .next()?
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|n| (0.05..=1.).contains(n))
-                    .ok_or("share must be between 0.05 and 1")?,
+            Tool::Texts(Texts::Share { path, share }) => Command::TextsShare { path, share },
+            Tool::Texts(Texts::Delete { path, yes }) => Command::TextsDelete { path, confirm: yes },
+            Tool::Suggest(args) => Command::Suggest(args.completion()?),
+            Tool::Context(args) => Command::Context(args.completion()?),
+            Tool::Words(Words::Alternatives { input, word, model }) => Command::WordsAlternatives {
+                source: input.source()?,
+                word,
+                model,
             },
-            "delete" => Command::TextsDelete {
-                path: args.next()?,
-                confirm: std::mem::take(&mut args.yes),
+            Tool::Words(Words::Surprise { input, model }) => Command::WordsSurprise {
+                source: input.source()?,
+                model,
             },
-            _ => return Err("unknown texts command; see tot --help".into()),
-        },
-        "suggest" | "context" => {
-            let input = Completion {
-                source: args.source()?,
-                generation: args.generation()?,
-            };
-            if name == "suggest" {
-                Command::Suggest(input)
-            } else {
-                Command::Context(input)
-            }
-        }
-        "words" => match args.next()?.as_str() {
-            "alternatives" => Command::WordsAlternatives {
-                source: args.source()?,
-                word: args.required("--word")?,
-                model: args.take("--model"),
-            },
-            "surprise" => Command::WordsSurprise {
-                source: args.source()?,
-                model: args.take("--model"),
-            },
-            _ => return Err("expected words alternatives or surprise".into()),
-        },
-        "diffuse" => {
-            let range = args.required("--span")?;
-            let (start, end) = range
-                .split_once(':')
-                .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
-                .ok_or("expected --span START:END")?;
-            let apply = args.number("--apply")?;
-            let confirm = apply.is_some() && std::mem::take(&mut args.yes);
-            Command::Diffuse(Diffusion {
-                source: args.source()?,
-                start,
-                end,
-                model: args.take("--model"),
-                states: std::mem::take(&mut args.states),
-                apply,
-                confirm,
-            })
-        }
-        "evaluate" => Command::Evaluate(crate::evaluate::Input {
-            variants: args.paths("--variant")?,
-            held_out: args.paths("--held-out")?,
-            generation: args.generation()?,
-        }),
-        _ => return Err(Error(format!("unknown command: {name}; see tot --help"))),
-    };
-    if args.positionals.is_empty() && args.options.is_empty() && !args.yes && !args.states {
+            Tool::Diffuse(args) => Command::Diffuse(Diffusion {
+                source: args.input.source()?,
+                start: args.span.0,
+                end: args.span.1,
+                model: args.model,
+                states: args.states,
+                apply: args.apply,
+                confirm: args.yes,
+            }),
+            Tool::Evaluate {
+                variants,
+                held_out,
+                generation,
+            } => Command::Evaluate(crate::evaluate::Input {
+                variants: absolute_paths(variants)?,
+                held_out: absolute_paths(held_out)?,
+                generation,
+            }),
+        };
         Ok(Request { agent, command })
-    } else {
-        Err("unexpected argument or option; see tot --help".into())
     }
 }

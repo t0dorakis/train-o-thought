@@ -64,18 +64,12 @@ impl Choices {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        if !(0. ..=1.2).contains(&self.temperature) {
-            return Err("temperature must be between 0 and 1.2");
-        }
+        validate_temperature(self.temperature)?;
         if !matches!(self.tokens, 4 | 8 | 12 | 24) {
             return Err("tokens must be 4, 8, 12, or 24");
         }
-        if self
-            .texts
-            .values()
-            .any(|text| !(0.05..=1.).contains(&text.share))
-        {
-            return Err("share must be between 0.05 and 1");
+        for text in self.texts.values() {
+            validate_share(text.share)?;
         }
         Ok(())
     }
@@ -118,7 +112,18 @@ impl Choices {
         self.texts.remove(path).is_some()
     }
 
-    pub(crate) fn disable(&mut self, path: &str) -> bool {
+    pub(crate) fn save_text_edit(&mut self, edit: TextEdit<'_>, settings: &Path) -> io::Result<()> {
+        let changed = match edit {
+            TextEdit::Forget(path) => self.forget(path),
+            TextEdit::Disable(path) => self.disable(path),
+        };
+        if changed {
+            self.save(settings)?;
+        }
+        Ok(())
+    }
+
+    fn disable(&mut self, path: &str) -> bool {
         if let Some(choice) = self.texts.get_mut(path) {
             std::mem::replace(&mut choice.on, false)
         } else {
@@ -143,6 +148,48 @@ impl Choices {
             (text.on && !cut.is_empty()).then_some((path.as_str(), cut))
         })
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum TextEdit<'a> {
+    Disable(&'a str),
+    Forget(&'a str),
+}
+
+pub(crate) fn choices_path(home: &Path) -> PathBuf {
+    home.join(".train-o-thought/settings.json")
+}
+
+pub(crate) fn prompt_path(home: &Path) -> PathBuf {
+    home.join("prompt.md")
+}
+
+pub(crate) fn parse_temperature(value: &str) -> Result<f64, &'static str> {
+    let value = value.parse().map_err(|_| "invalid --temperature")?;
+    validate_temperature(value)?;
+    Ok(value)
+}
+
+pub(crate) fn parse_share(value: &str) -> Result<f64, &'static str> {
+    let value = value
+        .parse()
+        .map_err(|_| "share must be between 0.05 and 1")?;
+    validate_share(value)?;
+    Ok(value)
+}
+
+fn validate_temperature(value: f64) -> Result<(), &'static str> {
+    (0. ..=1.2)
+        .contains(&value)
+        .then_some(())
+        .ok_or("temperature must be between 0 and 1.2")
+}
+
+fn validate_share(value: f64) -> Result<(), &'static str> {
+    (0.05..=1.)
+        .contains(&value)
+        .then_some(())
+        .ok_or("share must be between 0.05 and 1")
 }
 
 pub(crate) struct Files {

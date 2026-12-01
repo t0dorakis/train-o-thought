@@ -105,11 +105,17 @@ pub(crate) enum Source {
     File(PathBuf),
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(clap::Args, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Generation {
+    /// Choose a model for this call.
+    #[arg(long, value_name = "ID", allow_hyphen_values = true)]
     model: Option<String>,
+    /// Sampling temperature (0–1.2).
+    #[arg(long, allow_negative_numbers = true, value_parser = crate::settings::parse_temperature)]
     temperature: Option<f64>,
+    /// Completion budget (4, 8, 12, or 24).
+    #[arg(long)]
     tokens: Option<u32>,
 }
 
@@ -151,12 +157,15 @@ fn confirmed(confirm: bool) -> Result<()> {
     }
 }
 
-pub(crate) fn validate_template(template: &str) -> Result<()> {
-    if template.len() > 64 * 1024
-        || !template.contains("{{voice}}")
-        || !template.contains("{{draft}}")
-    {
-        return Err("a prompt must be at most 64 KiB and include {{voice}} and {{draft}}".into());
+impl Command {
+    fn text_edit(&self) -> Option<crate::settings::TextEdit<'_>> {
+        use crate::settings::TextEdit;
+        match self {
+            Self::TextsAdd { path, .. } | Self::TextsUpdate { path, .. } => {
+                Some(TextEdit::Disable(path))
+            }
+            Self::TextsDelete { path, .. } => Some(TextEdit::Forget(path)),
+            _ => None,
+        }
     }
-    Ok(())
 }

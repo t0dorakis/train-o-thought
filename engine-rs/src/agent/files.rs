@@ -1,7 +1,7 @@
-use super::{Command, Error, Result, confirmed, validate_template};
+use super::{Command, Error, Result, confirmed};
 use crate::{
-    config, events, provenance,
-    settings::{Choices, DEFAULT_PROMPT, Files as VoiceFiles},
+    config, events, prompt, provenance,
+    settings::{self, Choices, DEFAULT_PROMPT, Files as VoiceFiles},
     voice,
 };
 use serde::Serialize;
@@ -47,7 +47,7 @@ impl Files {
     }
 
     fn prompt(&self) -> PathBuf {
-        self.home.join("prompt.md")
+        settings::prompt_path(&self.home)
     }
 
     fn check_draft_alias(&self, path: &Path) -> Result<()> {
@@ -65,7 +65,7 @@ impl Files {
         let default =
             std::env::var("TOT_FAST_MODEL").unwrap_or_else(|_| config::DEFAULT_MODEL.into());
         Ok(Choices::load(
-            &self.data("settings.json"),
+            &settings::choices_path(&self.home),
             Choices::defaults(default),
         )?)
     }
@@ -106,14 +106,13 @@ impl Files {
             )
         };
         let relative = Path::new(path);
-        let ext = relative.extension().and_then(|p| p.to_str());
         if path
             .split('/')
             .any(|p| p.is_empty() || p == "." || p == "..")
             || !relative
                 .components()
                 .all(|c| matches!(c, Component::Normal(_)))
-            || !(ext == Some("md") || !new && ext == Some("txt"))
+            || !(voice::is_markdown(relative) || !new && voice::is_sample(relative))
         {
             return Err(invalid());
         }
@@ -227,9 +226,7 @@ impl Files {
     }
 
     pub(crate) fn relative_sample(&self, path: &Path) -> Option<String> {
-        let path = path.canonicalize().ok()?;
-        let samples = self.samples.canonicalize().ok()?;
-        Some(path.strip_prefix(samples).ok()?.to_str()?.into())
+        voice::relative_path(&self.samples, path)
     }
 
     pub(crate) fn source(&self, source: &super::Source) -> Result<String> {
@@ -257,8 +254,7 @@ impl Files {
         let super::Source::File(path) = source else {
             return Err("--apply requires --file".into());
         };
-        let ext = path.extension().and_then(|e| e.to_str());
-        if !matches!(ext, Some("md" | "txt")) || voice::same_file(path, &self.prompt()) {
+        if !voice::is_sample(path) || voice::same_file(path, &self.prompt()) {
             return Err(
                 "--apply requires a Markdown or plain-text file other than prompt.md".into(),
             );
@@ -291,16 +287,16 @@ impl Files {
         )
     }
 
-    pub(super) fn command(&self, command: Command, agent: &str) -> Result<Value> {
+    pub(super) fn command(&self, command: &Command, agent: &str) -> Result<Value> {
         match command {
             Command::PromptRead => {
                 let path = self.prompt();
                 Ok(json!({"text":self.read_prompt(&path)?}))
             }
             Command::PromptReplace { source, confirm } => {
-                confirmed(confirm)?;
-                let text = self.source(&source)?;
-                validate_template(&text)?;
+                confirmed(*confirm)?;
+                let text = self.source(source)?;
+                prompt::validate_template(&text)?;
                 let path = self.prompt();
                 let old = self.read_prompt(&path)?;
                 let replaced = if path.exists() { old.as_str() } else { "" };
@@ -335,12 +331,13 @@ impl Files {
                 let samples = VoiceFiles::samples(&self.samples, self.draft.as_deref());
                 Ok(json!({"texts":VoiceFiles::view_samples(&samples, &self.choices()?, None)}))
             }
+            // CLI reads and seals use the exact bytes, not the normalized prompt body.
             Command::TextsRead { path } => {
-                Ok(json!({"path": path, "text": read(&self.sample(&path, false)?)?}))
+                Ok(json!({"path": path, "text": read(&self.sample(path, false)?)?}))
             }
             Command::TextsAdd { path, source } => {
-                let text = self.source(&source)?;
-                let file = self.sample(&path, true)?;
+                let text = self.source(source)?;
+                let file = self.sample(path, true)?;
                 let via = "texts_add";
                 let at = self.audit_text(agent, via, &file, [0, 0], "", text.chars().count())?;
                 self.save_sealed(&file, "", &text, whole_seal(via, at, "", &text), false)?;
@@ -351,9 +348,9 @@ impl Files {
                 source,
                 confirm,
             } => {
-                confirmed(confirm)?;
-                let text = self.source(&source)?;
-                let file = self.sample(&path, false)?;
+                confirmed(*confirm)?;
+                let text = self.source(source)?;
+                let file = self.sample(path, false)?;
                 let old = read(&file)?;
                 let via = "texts_update";
                 let at = self.audit_text(
@@ -368,8 +365,8 @@ impl Files {
                 Ok(json!({"path":path}))
             }
             Command::TextsDelete { path, confirm } => {
-                confirmed(confirm)?;
-                let file = self.sample(&path, false)?;
+                confirmed(*confirm)?;
+                let file = self.sample(path, false)?;
                 let old = read(&file)?;
                 self.audit_text(
                     agent,
@@ -406,26 +403,11 @@ impl Files {
                 settings
             });
         }
-        let choice = match &command {
-            Command::TextsAdd { path, .. } | Command::TextsUpdate { path, .. } => {
-                Some((path.clone(), false))
-            }
-            Command::TextsDelete { path, .. } => Some((path.clone(), true)),
-            _ => None,
-        };
-        let mut pending = choice
-            .map(|(path, deleted)| Ok::<_, Error>((path, deleted, self.choices()?)))
-            .transpose()?;
-        let result = self.command(command, agent)?;
-        if let Some((path, deleted, choices)) = &mut pending {
-            let changed = if *deleted {
-                choices.forget(path)
-            } else {
-                choices.disable(path)
-            };
-            if changed {
-                choices.save(&self.data("settings.json"))?;
-            }
+        let edit = command.text_edit();
+        let mut choices = edit.map(|_| self.choices()).transpose()?;
+        let result = self.command(&command, agent)?;
+        if let (Some(edit), Some(choices)) = (edit, &mut choices) {
+            choices.save_text_edit(edit, &settings::choices_path(&self.home))?;
         }
         Ok(result)
     }

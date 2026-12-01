@@ -1,10 +1,7 @@
 use super::{
     Command, Completion, Diffusion, Error, Request, Result, agent_name, confirmed, files::value,
 };
-use crate::{
-    State, context, diffuse, evaluate, fast::GenerationRequest, prompt::shape, settings,
-    suggest::STOP, words,
-};
+use crate::{State, context, diffuse, evaluate, settings, suggest::Prepared, words};
 use axum::{
     Json,
     body::to_bytes,
@@ -132,22 +129,10 @@ fn disk(state: &State, command: Command, ready: bool, agent: &str) -> Result<Val
         | Command::TextsAdd { .. }
         | Command::TextsUpdate { .. }
         | Command::TextsDelete { .. }) => {
-            let forget = match &command {
-                Command::TextsDelete { path, .. } => Some(path.clone()),
-                _ => None,
-            };
-            let disable = match &command {
-                Command::TextsAdd { path, .. } | Command::TextsUpdate { path, .. } => {
-                    Some(path.clone())
-                }
-                _ => None,
-            };
-            models.mutate_agent_files(forget.as_deref(), disable.as_deref(), || {
-                files.command(command, agent)
-            })
+            models.mutate_agent_files(command.text_edit(), || files.command(&command, agent))
         }
         Command::TextsList => Ok(json!({"texts":models.settings().texts})),
-        command => files.command(command, agent),
+        command => files.command(&command, agent),
     }
 }
 
@@ -175,22 +160,12 @@ fn patch_text(
 async fn complete(state: &State, input: Completion, preview: bool) -> Result<Value> {
     let _lease = state.0.models.registry().workers.read().await;
     let snapshot = state.clone();
-    let (text, selection) = tokio::task::spawn_blocking(move || {
-        let text = snapshot.0.agent_files.source(&input.source)?;
-        let models = &snapshot.0.models;
-        let selection = if preview {
-            models.preview(input.generation.into())?
-        } else {
-            models.variant(input.generation.into())?
-        };
-        Ok::<_, Error>((text, selection))
-    })
-    .await
-    .map_err(|_| Error("could not prepare prompt".into()))??;
     if preview {
-        let state = state.clone();
         return tokio::task::spawn_blocking(move || {
-            let (context, prompt) = context::render(&state.0.models, selection, &text);
+            let text = snapshot.0.agent_files.source(&input.source)?;
+            let models = &snapshot.0.models;
+            let selection = models.preview(input.generation.into())?;
+            let (context, prompt) = context::render(models, selection, &text);
             let mut context = value(context)?;
             context["prompt"] = Value::String(prompt);
             Ok(context)
@@ -198,35 +173,23 @@ async fn complete(state: &State, input: Completion, preview: bool) -> Result<Val
         .await
         .map_err(|_| Error("could not render prompt".into()))?;
     }
-    let prompt = selection.render(&text).prompt;
-    let choices = &selection.choices;
+    let input = tokio::task::spawn_blocking(move || {
+        let text = snapshot.0.agent_files.source(&input.source)?;
+        let selection = snapshot.0.models.variant(input.generation.into())?;
+        Ok::<_, Error>(Prepared::new(selection, text))
+    })
+    .await
+    .map_err(|_| Error("could not prepare prompt".into()))??;
     let start = std::time::Instant::now();
-    let result = state
-        .0
-        .fast
-        .generate_for_selection(
-            GenerationRequest {
-                prompt: &prompt,
-                model: selection.path.as_deref(),
-                max_tokens: choices.tokens,
-                temperature: choices.temperature,
-                stop: STOP,
-            },
-            selection.revision,
+    let result = input.generate(&state.0.fast).await.map_err(|_| {
+        Error(
+            "completion failed; check model readiness, prompt length, or concurrent generation"
+                .into(),
         )
-        .await
-        .map_err(|_| {
-            Error(
-                "completion failed; check model readiness, prompt length, or concurrent generation"
-                    .into(),
-            )
-        })?;
-    let suggestion = shape(
-        &result.text,
-        &text,
-        result.finish_reason == "length" && result.completion_tokens >= choices.tokens,
-    );
-    Ok(json!({"suggestion":suggestion,"model":choices.model,"ms":start.elapsed().as_millis()}))
+    })?;
+    Ok(
+        json!({"suggestion":result.suggestion,"model":input.selection.choices.model,"ms":start.elapsed().as_millis()}),
+    )
 }
 
 async fn decode(response: Response) -> Result<Value> {
@@ -322,10 +285,9 @@ async fn rewrite(state: State, input: Diffusion, agent: String) -> Result<Value>
                 super::Source::File(path) => state.0.agent_files.relative_sample(path),
                 _ => None,
             };
-            state
-                .0
-                .models
-                .mutate_agent_files(None, disable.as_deref(), || {
+            state.0.models.mutate_agent_files(
+                disable.as_deref().map(settings::TextEdit::Disable),
+                || {
                     state.0.agent_files.apply_diffusion(
                         &input.source,
                         &text,
@@ -333,7 +295,8 @@ async fn rewrite(state: State, input: Diffusion, agent: String) -> Result<Value>
                         &agent,
                         [input.start, input.end],
                     )
-                })
+                },
+            )
         })
         .await
         .map_err(|_| Error("apply failed".into()))??;

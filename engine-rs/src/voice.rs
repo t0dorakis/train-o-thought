@@ -50,8 +50,16 @@ fn entries(dir: &Path) -> impl Iterator<Item = fs::DirEntry> {
         .filter_map(Result::ok)
 }
 
-fn is_sample(path: &Path) -> bool {
-    path.extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|ext| matches!(ext, "md" | "txt"))
+pub(crate) fn relative_path(root: &Path, path: &Path) -> Option<String> {
+    let path = path.canonicalize().ok()?;
+    let root = root.canonicalize().ok()?;
+    Some(path.strip_prefix(root).ok()?.to_str()?.into())
+}
+
+pub(crate) fn is_markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "md")
+}
+
+pub(crate) fn is_sample(path: &Path) -> bool {
+    is_markdown(path) || path.extension().is_some_and(|ext| ext == "txt")
 }

@@ -1,11 +1,8 @@
 //! Paired held-out measurements. No prompt, candidate, cut, or source path leaves the run.
 use crate::{
     State,
-    agent::{Error, Generation, Result, Source, validate_template},
-    bench,
-    fast::GenerationRequest,
-    prompt::shape,
-    suggest::STOP,
+    agent::{Error, Generation, Result, Source},
+    bench, prompt, suggest,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -59,7 +56,7 @@ pub(crate) async fn run(state: &State, input: Input) -> Result<Value> {
             .into_iter()
             .map(|path| {
                 let template = files.source(&Source::File(path))?;
-                validate_template(&template)?;
+                prompt::validate_template(&template)?;
                 Ok(template)
             })
             .collect::<Result<Vec<_>>>()?;
@@ -101,27 +98,10 @@ pub(crate) async fn run(state: &State, input: Input) -> Result<Value> {
         // Play all candidates for the same cut in randomized order. The
         // reference matcher sees only the continuation and the true next words.
         for (index, prompt) in cut.calls {
-            let generated = state
-                .0
-                .fast
-                .generate_for_selection(
-                    GenerationRequest {
-                        prompt: &prompt,
-                        model: selection.path.as_deref(),
-                        max_tokens: choices.tokens,
-                        temperature: choices.temperature,
-                        stop: STOP,
-                    },
-                    selection.revision,
-                )
+            let completed = suggest::generate(&state.0.fast, &selection, &prompt, &cut.draft)
                 .await
                 .map_err(|_| Error("evaluation generation failed or the model is busy".into()))?;
-            let suggestion = shape(
-                &generated.text,
-                &cut.draft,
-                generated.finish_reason == "length"
-                    && generated.completion_tokens >= choices.tokens,
-            );
+            let suggestion = completed.suggestion;
             let (one, three) = bench::matches(&WORD, &suggestion, &cut.target);
             let lp = state.0.fast.score(selection.path.as_deref(), prompt, cut.target.clone()).await
                 .map_err(|e| Error(format!("held-out scoring failed ({e:?}); check tokenizer, context length, or concurrent generation")))?;

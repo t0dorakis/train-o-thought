@@ -1,11 +1,5 @@
 //! Blind, local comparison. Each nonblank compare.md line is a JSON settings patch.
-use crate::{
-    Config,
-    fast::{FastWorker, GenerationRequest},
-    models::Models,
-    prompt::shape,
-    suggest::STOP,
-};
+use crate::{Config, fast::FastWorker, models::Models, suggest::Prepared};
 use serde_json::{Value, json};
 use std::{
     error::Error,
@@ -35,27 +29,13 @@ pub async fn run(text: String) -> Result<(), Box<dyn Error>> {
     let worker = FastWorker::with_management(config.fast_url.as_ref(), config.managed_fast.take())?;
     let mut rows = Vec::new();
     for (revision, variant) in variants.into_iter().enumerate() {
-        let selection = models.variant(serde_json::from_value(variant.clone())?)?;
-        let result = worker
-            .generate_for_selection(
-                GenerationRequest {
-                    prompt: &selection.render(&text).prompt,
-                    model: selection.path.as_deref(),
-                    max_tokens: selection.choices.tokens,
-                    temperature: selection.choices.temperature,
-                    stop: STOP,
-                },
-                revision as u64,
-            )
+        let mut selection = models.variant(serde_json::from_value(variant.clone())?)?;
+        selection.revision = revision as u64;
+        let completed = Prepared::new(selection, text.clone())
+            .generate(&worker)
             .await
             .map_err(|e| format!("worker: {e:?}"))?;
-        let suggestion = shape(
-            &result.text,
-            &text,
-            result.finish_reason == "length"
-                && result.completion_tokens >= selection.choices.tokens,
-        );
-        rows.push((Uuid::new_v4(), variant, suggestion));
+        rows.push((Uuid::new_v4(), variant, completed.suggestion));
     }
     worker.shutdown().await;
     rows.sort_by_key(|row| row.0);

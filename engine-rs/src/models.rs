@@ -21,6 +21,14 @@ pub(crate) struct Models {
     draft: Option<PathBuf>,
 }
 
+enum PatchError {
+    UnknownModel,
+    NotInstalled(String),
+    Invalid(&'static str),
+    Io(io::Error),
+    Audit(crate::agent::Error),
+}
+
 struct CachedTokenizer {
     path: String,
     tokenizer: Option<Arc<Tokenizer>>,
@@ -77,8 +85,8 @@ impl Models {
     pub(crate) fn with_draft(config: &Config, draft: Option<PathBuf>) -> io::Result<Self> {
         let registry = Registry::new(config)?;
         let home = std::path::absolute(&config.home)?;
-        let prompt_path = home.join("prompt.md");
-        let settings_path = home.join(".train-o-thought/settings.json");
+        let prompt_path = settings::prompt_path(&home);
+        let settings_path = settings::choices_path(&home);
         let defaults = Choices::defaults(config.fast_model.clone());
         let mut choices = Choices::load(&settings_path, defaults)?;
         if !registry.known_completion(&choices.model) {
@@ -185,25 +193,15 @@ impl Models {
         &self,
         update: settings::Update,
     ) -> Result<settings::View, settings::Failure> {
-        if let Some(id) = &update.model {
-            if !self.registry.known_completion(id) {
-                return Err(StatusCode::BAD_REQUEST.into());
-            }
-            if self.registry.completion(id).is_none() {
-                return Err(settings::Failure::NotInstalled(registry::not_installed(id)));
-            }
-        }
-        let mut current = self.current.lock().unwrap();
-        let mut choices = current.choices.clone();
-        choices
-            .apply(update, &current.files)
-            .map_err(|_| StatusCode::BAD_REQUEST)?;
-        choices.save(&self.settings_path).map_err(io_status)?;
-        current.choices = choices;
-        current.revision += 1;
-        let selection = self.select(current.clone());
-        drop(current);
-        Ok(self.settings_view(selection))
+        self.patch_settings(update, || Ok(()))
+            .map_err(|error| match error {
+                PatchError::UnknownModel | PatchError::Invalid(_) => StatusCode::BAD_REQUEST.into(),
+                PatchError::NotInstalled(id) => {
+                    settings::Failure::NotInstalled(registry::not_installed(&id))
+                }
+                PatchError::Io(error) => io_status(error).into(),
+                PatchError::Audit(_) => unreachable!("app settings do not audit"),
+            })
     }
 
     /// Delete one scanned text file and forget its switch and share.
@@ -248,16 +246,37 @@ impl Models {
         update: settings::Update,
         log: impl FnOnce() -> crate::agent::Result<()>,
     ) -> crate::agent::Result<settings::View> {
+        self.patch_settings(update, log)
+            .map_err(|error| match error {
+                PatchError::UnknownModel | PatchError::NotInstalled(_) => {
+                    "completion model not installed".into()
+                }
+                PatchError::Invalid(message) => message.into(),
+                PatchError::Io(error) => error.into(),
+                PatchError::Audit(error) => error,
+            })
+    }
+
+    fn patch_settings(
+        &self,
+        update: settings::Update,
+        before_save: impl FnOnce() -> crate::agent::Result<()>,
+    ) -> Result<settings::View, PatchError> {
         let mut current = self.current.lock().unwrap();
-        let mut choices = current.choices.clone();
-        if let Some(model) = &update.model
-            && self.registry.completion(model).is_none()
-        {
-            return Err("completion model not installed".into());
+        if let Some(id) = &update.model {
+            if !self.registry.known_completion(id) {
+                return Err(PatchError::UnknownModel);
+            }
+            if self.registry.completion(id).is_none() {
+                return Err(PatchError::NotInstalled(id.clone()));
+            }
         }
-        choices.apply(update, &current.files)?;
-        log()?;
-        choices.save(&self.settings_path)?;
+        let mut choices = current.choices.clone();
+        choices
+            .apply(update, &current.files)
+            .map_err(PatchError::Invalid)?;
+        before_save().map_err(PatchError::Audit)?;
+        choices.save(&self.settings_path).map_err(PatchError::Io)?;
         current.choices = choices;
         current.revision += 1;
         let selected = self.select(current.clone());
@@ -267,16 +286,13 @@ impl Models {
 
     pub(crate) fn mutate_agent_files<T>(
         &self,
-        forget: Option<&str>,
-        disable: Option<&str>,
+        edit: Option<settings::TextEdit<'_>>,
         change: impl FnOnce() -> crate::agent::Result<T>,
     ) -> crate::agent::Result<T> {
         let mut current = self.current.lock().unwrap();
         let result = change()?;
-        if forget.is_some_and(|path| current.choices.forget(path))
-            || disable.is_some_and(|path| current.choices.disable(path))
-        {
-            current.choices.save(&self.settings_path)?;
+        if let Some(edit) = edit {
+            current.choices.save_text_edit(edit, &self.settings_path)?;
         }
         current.files = self.read_files()?;
         current.revision += 1;

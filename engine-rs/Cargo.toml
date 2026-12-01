@@ -16,6 +16,7 @@ proof-fixtures = []
 
 [dependencies]
 axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
 futures-util = { version = "0.3.34", default-features = false }
 llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal"] }
 llama-cpp-sys-2 = { version = "=0.1.161", default-features = false }

@@ -18,6 +18,16 @@ pub(crate) struct Piece {
     pub(crate) tokens: Option<usize>,
 }
 
+pub(crate) fn validate_template(template: &str) -> Result<(), &'static str> {
+    if template.len() > 64 * 1024
+        || !template.contains("{{voice}}")
+        || !template.contains("{{draft}}")
+    {
+        return Err("a prompt must be at most 64 KiB and include {{voice}} and {{draft}}");
+    }
+    Ok(())
+}
+
 pub(crate) fn render<'a>(
     mut template: &str,
     draft: &str,

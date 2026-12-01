@@ -880,6 +880,28 @@ async fn context_reports_the_selected_models_window() {
     assert_eq!(window(&engine).await, 131072);
 }
 
+#[test]
+fn cli_help_goes_to_stdout() {
+    for (args, expected) in [
+        (&[][..], "Usage: tot"),
+        (&["--help"][..], "Commands:"),
+        (
+            &["texts", "update", "--help"][..],
+            "Usage: tot texts update",
+        ),
+        (&["diffuse", "--help"][..], "START:END"),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_tot-engine"))
+            .arg("agent")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        assert!(String::from_utf8_lossy(&output.stdout).contains(expected));
+    }
+}
+
 #[tokio::test]
 async fn cli_through_authenticated_sidecar() {
     use std::os::unix::fs::PermissionsExt;
@@ -1027,6 +1049,42 @@ async fn cli_through_authenticated_sidecar() {
     );
     assert_eq!(calls.lock().unwrap().last().unwrap()["temperature"], 0.6);
     assert_eq!(ok(launch(&["settings", "get"]).await)["tokens"], 8);
+
+    // Match the saved app settings, enabled voice and template through both
+    // entry points. The fixture returns a truncated last word, so this also
+    // checks that both paths apply the same shaping.
+    let app: Value = client()
+        .post(format!("http://127.0.0.1:{}/suggest", server.port))
+        .bearer_auth(TOKEN)
+        .json(&json!({"text":"Rain falls"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let cli = ok(launch(&[
+        "suggest",
+        "--text",
+        "Rain falls",
+        "--temperature",
+        "0.2",
+        "--tokens",
+        "8",
+        "--json",
+    ])
+    .await);
+    assert_eq!(app["suggestion"], " am frühen Morgen");
+    assert_eq!(cli["suggestion"], app["suggestion"]);
+    {
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls[calls.len() - 2], calls[calls.len() - 1]);
+    }
+    denied(launch(&["suggest", "--unknown"]).await);
+    denied(launch(&["suggest", "--text", "x", "--file", "x.md"]).await);
+
     denied(
         launch(&[
             "words",
