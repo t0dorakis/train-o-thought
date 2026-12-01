@@ -92,6 +92,32 @@ fn edit_range(old: &str, new: &str, (a, b): (usize, usize), caret: usize) -> (Ra
     (prefix..old.len() - suffix, new.len() - prefix - suffix)
 }
 
+fn command_name(via: &str) -> &str {
+    match via {
+        "diffuse_apply" => "tot diffuse",
+        "texts_add" => "tot texts add",
+        "texts_update" => "tot texts update",
+        "prompt_replace" => "tot prompt replace",
+        _ => "tot",
+    }
+}
+
+fn local_time(utc: time::OffsetDateTime) -> time::OffsetDateTime {
+    time::UtcOffset::local_offset_at(utc)
+        .ok()
+        .and_then(|offset| utc.checked_to_offset(offset))
+        .unwrap_or(utc)
+}
+
+fn seal_time(stamp: time::OffsetDateTime, today: time::Date) -> String {
+    let clock = format!("{:02}:{:02}", stamp.hour(), stamp.minute());
+    if stamp.date() == today {
+        clock
+    } else {
+        format!("{} {clock}", stamp.date())
+    }
+}
+
 impl State {
     fn pick_seal(&mut self, i: usize, tx: &mut Tx) {
         if self.edit.is_composing() || i >= self.seals.spans.len() {
@@ -189,13 +215,12 @@ impl State {
             return None;
         }
         let at = choice_layout::after_paragraph(&self.edit.text, self.seal_anchor(seal)?.start);
-        let stamp = time::OffsetDateTime::from_unix_timestamp(seal.at as i64).ok()?;
+        let stamp = local_time(time::OffsetDateTime::from_unix_timestamp(seal.at as i64).ok()?);
+        let today = local_time(time::OffsetDateTime::now_utc()).date();
         let header = format!(
-            "A · {} · {} {:02}:{:02} UTC",
-            seal.via,
-            stamp.date(),
-            stamp.hour(),
-            stamp.minute()
+            "A · {} · {}",
+            command_name(&seal.via),
+            seal_time(stamp, today)
         );
         let before = format!("before: {}", seal.was);
         let left = cx

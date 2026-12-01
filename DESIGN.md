@@ -72,7 +72,7 @@ The black editor stays writable. Above the draft, at its left edge, a small mute
 ## Agent seal
 
 - **In the draft:** a `tot` write places one generic `A` at the upper right of its last visible glyph, in Geist Mono 9 px, Ghost grey, like the probability index. The editor never shows which agent wrote it. The words stay Ink.
-- **Review:** clicking `A` gives the remaining agent words Quiet ground and uses the same interlinear space as the word-choice list, below the containing paragraph. In Geist Mono 12/20 it shows `A · <command> · <time>` (UTC) and `before: <old text>` with the old text struck through. ✓ keeps the current text and removes the seal. ↺ replaces the span with the original text as one undo step. Esc and clicking `A` again close the row without changing anything.
+- **Review:** clicking `A` gives the remaining agent words Quiet ground and uses the same interlinear space as the word-choice list, below the containing paragraph. In Geist Mono 12/20 it shows `A · <command> · <time>` (the CLI command, such as `tot diffuse`, and local 24-hour time as `HH:MM`; prefix with `YYYY-MM-DD` for edits not made today) and `before: <old text>` with the old text struck through. ✓ keeps the current text and removes the seal. ↺ replaces the span with the original text as one undo step. Esc and clicking `A` again close the row without changing anything.
 - **Absorb:** editing a word makes it the writer’s. The index follows the last remaining agent word and disappears after the last one is absorbed. Edits before a span move it with its text. Markdown never contains the index or review row.
 
 ## Word choice

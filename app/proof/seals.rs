@@ -12,6 +12,12 @@ use std::{
 const BEFORE: &str = "Über old words landed.\n\nNext paragraph.";
 const AFTER: &str = "Über a b landed.\n\nNext paragraph.";
 
+fn local_date(args: &[&str]) -> String {
+    let output = Command::new("/bin/date").args(args).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().into()
+}
+
 pub fn check() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path().canonicalize().unwrap();
@@ -156,9 +162,39 @@ pub fn check() {
     let open = [press(0.25, "seal-0")];
     let indices = capture("sealed", &[], AFTER, false, true);
     let review = capture("review", &open, AFTER, true, true);
-    capture("review-narrow", &open, AFTER, true, true);
-    let header = review.nodes["seal-meta"]["text"].as_str().unwrap();
-    assert!(header.starts_with("A · diffuse_apply · ") && header.ends_with(" UTC"));
+    let narrow = capture("review-narrow", &open, AFTER, true, true);
+    let today = local_date(&["+%Y-%m-%d"]);
+    let when = (span["at"].as_f64().unwrap() as i64).to_string();
+    let date = local_date(&["-r", &when, "+%Y-%m-%d"]);
+    let clock = local_date(&["-r", &when, "+%H:%M"]);
+    let stamp = if date == today {
+        clock
+    } else {
+        format!("{date} {clock}")
+    };
+    for cap in [&review, &narrow] {
+        assert_eq!(
+            cap.nodes["seal-meta"]["text"],
+            format!("A · tot diffuse · {stamp}")
+        );
+    }
+
+    let past = span["at"].as_f64().unwrap() as i64 - 2 * 86_400;
+    let mut older = read(&sidecar);
+    older["spans"][0]["at"] = json!(past);
+    older["spans"][0]["via"] = json!("texts_update");
+    fs::write(&sidecar, older.to_string()).unwrap();
+    let older = Run {
+        home: Some(&home),
+        fake: Some(""),
+        ..Run::default()
+    }
+    .drive_file(&file, &out.join("older-review"), &open, 0.6);
+    let stamp = local_date(&["-r", &past.to_string(), "+%Y-%m-%d %H:%M"]);
+    assert_eq!(
+        older.nodes["seal-meta"]["text"],
+        format!("A · tot texts update · {stamp}")
+    );
     assert_eq!(review.nodes["seal-before"]["text"], "before:  old words");
     assert!(review.nodes.get("choice-space").is_some());
     capture(
