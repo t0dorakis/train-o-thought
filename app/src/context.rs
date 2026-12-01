@@ -89,6 +89,7 @@ enum ModelsReply {
 
 struct Draft {
     edit: TextEdit,
+    seals: crate::seals::Seals,
     saver: storage::Saver,
     saved: mpsc::Receiver<()>,
 }
@@ -255,7 +256,7 @@ impl State {
             // Preserve mutation order and drain queued rescans on quit.
             self.inspector.worker = Some(thread::spawn(move || {
                 for request in requests {
-                    let reply = match request {
+                    let mut reply: Reply = match request {
                         Request::Read => (false, "context unavailable", engine.settings()),
                         Request::Rescan => (
                             true,
@@ -271,6 +272,17 @@ impl State {
                             engine.post("texts/delete", json!({"path": path})),
                         ),
                     };
+                    if let Some(settings) = &mut reply.2 {
+                        for sample in &mut settings.texts {
+                            sample.sealed = storage::sample_path(&sample.path).is_ok_and(|path| {
+                                let sidecar = crate::provenance::path(&storage::home(), &path);
+                                sidecar.is_file()
+                                    && std::fs::read_to_string(path).is_ok_and(|text| {
+                                        !crate::provenance::load(&sidecar, &text).is_empty()
+                                    })
+                            });
+                        }
+                    }
                     let _ = replies.send(reply);
                     w();
                 }
@@ -710,6 +722,7 @@ impl State {
     }
 
     fn enter_settings(&mut self, page: SettingsPage, tx: &mut Tx) {
+        self.seals.close();
         self.inspector.screen = Screen::Settings(page);
         self.clear_confirmations();
         self.inspector.restore_settings_scroll = true;
@@ -765,6 +778,7 @@ impl State {
             unreachable!();
         };
         self.edit = draft.edit;
+        self.seals = draft.seals;
         self.saver = draft.saver; // Drop flushes the last queued Markdown snapshot.
         self.reset_editor();
         self.enqueue(Request::Rescan);
@@ -800,6 +814,7 @@ impl State {
     }
 
     fn reset_editor(&mut self) {
+        self.seals.close();
         self.leave_diffuse();
         self.last_len = self.edit.text.len();
         self.selection = (self.edit.anchor, self.edit.focus);
@@ -843,7 +858,9 @@ impl State {
                 }
                 let w = self.inspector.waker.clone().unwrap();
                 let (send, saved) = mpsc::channel();
+                let seals = crate::seals::Seals::load(&path, &text);
                 let draft = Box::new(Draft {
+                    seals: std::mem::replace(&mut self.seals, seals),
                     edit: std::mem::replace(&mut self.edit, TextEdit::new(text)),
                     saver: std::mem::replace(
                         &mut self.saver,

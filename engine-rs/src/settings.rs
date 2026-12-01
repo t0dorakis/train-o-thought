@@ -118,6 +118,14 @@ impl Choices {
         self.texts.remove(path).is_some()
     }
 
+    pub(crate) fn disable(&mut self, path: &str) -> bool {
+        if let Some(choice) = self.texts.get_mut(path) {
+            std::mem::replace(&mut choice.on, false)
+        } else {
+            false
+        }
+    }
+
     fn text(&self, path: &str) -> TextChoice {
         let saved = self.texts.get(path);
         let share = saved.map_or(1., |c| c.share);

@@ -74,6 +74,15 @@ impl DiffuseConfig {
             .ok()
             .and_then(|s| s.parse().ok())
             .map_or(Duration::from_secs(300), Duration::from_secs);
+        #[cfg(feature = "proof-fixtures")]
+        if let Some(log) = env::var_os("TOT_PROOF_DIFFUSE_LOG") {
+            return Some(Self::fixture(
+                "/bin/sh".into(),
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/diffuse-child.sh"),
+                log.into(),
+                idle,
+            ));
+        }
         Some(Self {
             backend: Backend::Native,
             idle,

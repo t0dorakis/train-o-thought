@@ -8,6 +8,7 @@ Cmd+I or the 8 px dot opens the features-first settings sheet. The dot or Cmd+I 
 - `download-queue`: `transfer-<id>` with `progress-<id>` while active, and `cancel-<id>` to stop or cancel. A shared Words/E2B transfer appears only once.
 - `feature-tab`, `feature-words`, `feature-rewrite`: `get-<id>` for a Tab checkpoint, `get-words` or `get-rewrite` for a missing feature. `use-<id>` selects an installed Tab model; `remove-<id>` opens `remove-yes-<id>` / `remove-keep-<id>`.
 - `your-voice`: `sample:<path>` with `text-on-N`, `text-share-N`, `open-text-N`, `delete-text-N`; `add-text`, `open-prompt`, `trial-seed`, `trial-text`.
+- A `tot`-written sample has `text-seal-N` (`A`) and starts off, including on update. See [Agent seals](./agent-seal.md) for the real CLI replay.
 - `fine-tune`: `temperature-N`, `tokens-N`, `grammar-toggle`, `sound-toggle`, `surprise-toggle` (or `get-surprise`), and the default-off `agent-draft-read-toggle`.
 - `budget-total`, `budget-voice`, `budget-draft` and `budget-note` below the tuning columns. `show-graph` switches to `context-graph` and back.
 

@@ -30,6 +30,8 @@ Preconditions: baseline; `--fake-suggest` stubs `/alternatives` and `/surprise` 
   `.agents/skills/verify/scripts/look surprise 'We were walking at the river.' '[{"t":0.3,"type":"key","name":"p","cmd":true}]' 1 --fake-suggest ''`
   Proof: `surprise-19` reads `50%` and `surprise-caption` is present.
 
+The [agent seal](./agent-seal.md) uses the same `choice-space` projection below the paragraph, but opens `seal-list` instead of `word-list`.
+
 ## Gotchas
 
 - `cd app && cargo run --release --locked --example tot-proof -- installs` verifies missing, progress, action, and leaving the word before installation finishes. Open `installs/word-*.png` under the proof directory. For real results use a private engine with a staged E2B and take the model slot.

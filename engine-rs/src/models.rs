@@ -268,12 +268,14 @@ impl Models {
     pub(crate) fn mutate_agent_files<T>(
         &self,
         forget: Option<&str>,
+        disable: Option<&str>,
         change: impl FnOnce() -> crate::agent::Result<T>,
     ) -> crate::agent::Result<T> {
         let mut current = self.current.lock().unwrap();
         let result = change()?;
-        if let Some(path) = forget {
-            current.choices.forget(path);
+        if forget.is_some_and(|path| current.choices.forget(path))
+            || disable.is_some_and(|path| current.choices.disable(path))
+        {
             current.choices.save(&self.settings_path)?;
         }
         current.files = self.read_files()?;

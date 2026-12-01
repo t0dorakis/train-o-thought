@@ -50,7 +50,4 @@ jobs:
           fi
       - name: Replay editor interactions
         if: steps.metal.outputs.available == 'true'
-        working-directory: app
-        run: |
-          cargo build --release --locked
-          cargo run --release --locked --example tot-proof -- check
+        run: scripts/check app --replay-only

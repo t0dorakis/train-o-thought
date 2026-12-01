@@ -12,6 +12,8 @@ mod inference;
 mod model_tokenizer;
 mod models;
 mod prompt;
+#[path = "../../shared/provenance.rs"]
+mod provenance;
 mod registry;
 mod settings;
 pub mod stats;

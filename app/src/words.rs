@@ -39,7 +39,7 @@ impl Menu {
 
     fn list(&self, anchor: f32, width: f32) -> (f32, El) {
         let small = TextStyle::new(12., 400.).mono().lh(20.);
-        let index = TextStyle::new(9., 400.).mono().lh(10.);
+        let index = crate::seals::INDEX;
         let grey = ink("#5C5C5C");
         let sizes: Vec<_> = self
             .choices
@@ -539,7 +539,7 @@ impl State {
                     .key(format!("score-{}", w.start))
                     .pad(0.)
                     .vpad(0.);
-                if w.p > 0.2 {
+                if w.p > 0.2 && !self.seals.contains(w.start..w.end) {
                     mark = mark.color(ink("#5C5C5C"))
                 }
                 field = field.text_highlight(mark)
@@ -559,11 +559,7 @@ impl State {
     }
     pub fn word_overlays(&self, mut root: El, cx: &mut Cx<State>) -> El {
         let grey = ink("#5C5C5C");
-        let index = |s: String| {
-            text(s)
-                .font(TextStyle::new(9., 400.).mono().lh(10.))
-                .color(grey)
-        };
+        let index = |s: String| text(s).font(crate::seals::INDEX).color(grey);
         let m = self.words.menu.as_ref();
         let quiet = !self.diffusing();
         let baseline =
@@ -621,7 +617,7 @@ impl State {
             );
         }
         if quiet {
-            let label = TextStyle::new(9., 400.).mono().lh(10.);
+            let label = crate::seals::INDEX;
             for w in &self.words.scores {
                 if let Some([x, y, width, h]) = cx.window_layout(&format!("score-{}", w.start)) {
                     // Center each label over its own word so it never reads as the next word's.
@@ -692,7 +688,7 @@ impl State {
         } else {
             self.words.reveal.fraction()
         };
-        if fraction <= 0. || self.edit.is_composing() {
+        if fraction <= 0. || self.edit.is_composing() || self.seals.is_open() {
             return None;
         }
         let (at, old_x) = self.words.last_gap?;

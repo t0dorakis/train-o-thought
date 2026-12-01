@@ -477,10 +477,21 @@ fn sample_row(s: &State, sample: &Sample, i: usize, width: f32) -> El {
     } else {
         &sample.name
     };
+    let mut tokens = row().gap(8.).items_center();
+    if sample.sealed {
+        tokens = tokens.child(
+            text("A")
+                .font(crate::seals::INDEX)
+                .color(quiet())
+                .key(format!("text-seal-{i}")),
+        );
+    }
     text_row(
         title,
-        label(format!("{} tokens", graph::count(sample.tokens)), true)
-            .key(format!("text-tokens-{i}")),
+        tokens.child(
+            label(format!("{} tokens", graph::count(sample.tokens)), true)
+                .key(format!("text-tokens-{i}")),
+        ),
         switch,
         row()
             .gap(GAP)

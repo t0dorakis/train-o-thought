@@ -57,6 +57,8 @@ pub struct Sample {
     pub name: String,
     pub on: bool,
     pub share: f32,
+    #[serde(skip)]
+    pub sealed: bool,
     pub tokens: Option<usize>,
 }
 

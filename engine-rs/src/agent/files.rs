@@ -1,6 +1,6 @@
 use super::{Command, Error, Result, confirmed, validate_template};
 use crate::{
-    config, events,
+    config, events, provenance,
     settings::{Choices, DEFAULT_PROMPT, Files as VoiceFiles},
     voice,
 };
@@ -146,7 +146,7 @@ impl Files {
     /// Record the intent before the first write. Do not write if auditing fails.
     /// A failed operation may have an intent row but never a misleading success row.
     pub(super) fn audit_setting(&self, agent: &str, tool: &str) -> Result<()> {
-        self.audit(agent, tool, Value::Null)
+        self.audit(agent, tool, Value::Null).map(|_| ())
     }
 
     fn audit_text(
@@ -157,7 +157,7 @@ impl Files {
         range: [usize; 2],
         replaced: &str,
         inserted_chars: usize,
-    ) -> Result<()> {
+    ) -> Result<f64> {
         self.audit(
             agent,
             tool,
@@ -165,11 +165,13 @@ impl Files {
         )
     }
 
-    fn audit(&self, agent: &str, tool: &str, change: Value) -> Result<()> {
+    fn audit(&self, agent: &str, tool: &str, change: Value) -> Result<f64> {
         let path = self.data("events.jsonl");
         self.check_draft_alias(&path)?;
         fs::create_dir_all(path.parent().unwrap())?;
-        let row = json!({"kind":"agent_write", "tool":tool, "agent":agent, "ts":events::unix_now(), "change":change});
+        let at = events::unix_now();
+        let row =
+            json!({"kind":"agent_write", "tool":tool, "agent":agent, "ts":at, "change":change});
         if let Ok(meta) = fs::symlink_metadata(&path)
             && !meta.is_file()
         {
@@ -184,6 +186,43 @@ impl Files {
             log.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
         log.write_all(format!("{row}\n").as_bytes())?;
+        Ok(at)
+    }
+
+    fn save_sealed(
+        &self,
+        path: &Path,
+        original: &str,
+        text: &str,
+        seal: provenance::Seal,
+        replace: bool,
+    ) -> Result<()> {
+        let sidecar = provenance::path(
+            &self.home,
+            &path.canonicalize().or_else(|e| {
+                if replace || e.kind() != io::ErrorKind::NotFound {
+                    return Err(e);
+                }
+                Ok(path
+                    .parent()
+                    .unwrap()
+                    .canonicalize()?
+                    .join(path.file_name().unwrap()))
+            })?,
+        );
+        let mut spans = if replace {
+            provenance::load(&sidecar, original)
+        } else {
+            Vec::new()
+        };
+        let replaced = seal.from..seal.from + seal.was.len();
+        // A newer agent replacement supersedes any intersecting restore region.
+        spans.retain(|s| s.to <= replaced.start || s.from >= replaced.end);
+        provenance::rebase(&mut spans, original, replaced, &text[seal.range()], false);
+        spans.push(seal);
+        self.check_draft_alias(&sidecar)?;
+        save(path, text.as_bytes(), replace)?;
+        provenance::save(&sidecar, text, spans)?;
         Ok(())
     }
 
@@ -229,15 +268,27 @@ impl Files {
             return Err("file changed during diffusion; no rewrite applied".into());
         }
         let (rewritten, replaced, inserted_chars) = edit;
-        self.audit_text(
-            agent,
-            "diffuse_apply",
+        let via = "diffuse_apply";
+        let at = self.audit_text(agent, via, path, range, replaced, inserted_chars)?;
+        let from = original
+            .char_indices()
+            .nth(range[0])
+            .map_or(original.len(), |(i, _)| i);
+        let len = rewritten.len() - (original.len() - replaced.len());
+        self.save_sealed(
             path,
-            range,
-            replaced,
-            inserted_chars,
-        )?;
-        save(path, rewritten.as_bytes(), true).map_err(Error::from)
+            original,
+            rewritten,
+            provenance::Seal {
+                from,
+                to: from + len,
+                via: via.into(),
+                at,
+                was: replaced.into(),
+                remaining: None,
+            },
+            true,
+        )
     }
 
     pub(super) fn command(&self, command: Command, agent: &str) -> Result<Value> {
@@ -253,9 +304,10 @@ impl Files {
                 let path = self.prompt();
                 let old = self.read_prompt(&path)?;
                 let replaced = if path.exists() { old.as_str() } else { "" };
-                self.audit_text(
+                let via = "prompt_replace";
+                let at = self.audit_text(
                     agent,
-                    "prompt_replace",
+                    via,
                     &path,
                     [0, replaced.chars().count()],
                     replaced,
@@ -270,7 +322,13 @@ impl Files {
                     uuid::Uuid::new_v4().simple()
                 ));
                 save(&backup, old.as_bytes(), false)?;
-                save(&path, text.as_bytes(), true)?;
+                self.save_sealed(
+                    &path,
+                    replaced,
+                    &text,
+                    whole_seal(via, at, replaced, &text),
+                    path.exists(),
+                )?;
                 Ok(json!({"backup":backup}))
             }
             Command::TextsList => {
@@ -283,8 +341,9 @@ impl Files {
             Command::TextsAdd { path, source } => {
                 let text = self.source(&source)?;
                 let file = self.sample(&path, true)?;
-                self.audit_text(agent, "texts_add", &file, [0, 0], "", text.chars().count())?;
-                save(&file, text.as_bytes(), false)?;
+                let via = "texts_add";
+                let at = self.audit_text(agent, via, &file, [0, 0], "", text.chars().count())?;
+                self.save_sealed(&file, "", &text, whole_seal(via, at, "", &text), false)?;
                 Ok(json!({"path":path}))
             }
             Command::TextsUpdate {
@@ -296,15 +355,16 @@ impl Files {
                 let text = self.source(&source)?;
                 let file = self.sample(&path, false)?;
                 let old = read(&file)?;
-                self.audit_text(
+                let via = "texts_update";
+                let at = self.audit_text(
                     agent,
-                    "texts_update",
+                    via,
                     &file,
                     [0, old.chars().count()],
                     &old,
                     text.chars().count(),
                 )?;
-                save(&file, text.as_bytes(), true)?;
+                self.save_sealed(&file, &old, &text, whole_seal(via, at, &old, &text), true)?;
                 Ok(json!({"path":path}))
             }
             Command::TextsDelete { path, confirm } => {
@@ -319,7 +379,9 @@ impl Files {
                     &old,
                     0,
                 )?;
+                let sidecar = provenance::path(&self.home, &file.canonicalize()?);
                 (self.trash)(&file)?;
+                let _ = fs::remove_file(sidecar);
                 Ok(json!({"path":path,"trashed":true}))
             }
             _ => Err("open Train of Thought to use this command".into()),
@@ -344,14 +406,24 @@ impl Files {
                 settings
             });
         }
-        let deleted = match &command {
-            Command::TextsDelete { path, .. } => Some(path.clone()),
+        let choice = match &command {
+            Command::TextsAdd { path, .. } | Command::TextsUpdate { path, .. } => {
+                Some((path.clone(), false))
+            }
+            Command::TextsDelete { path, .. } => Some((path.clone(), true)),
             _ => None,
         };
+        let mut pending = choice
+            .map(|(path, deleted)| Ok::<_, Error>((path, deleted, self.choices()?)))
+            .transpose()?;
         let result = self.command(command, agent)?;
-        if let Some(path) = deleted {
-            let mut choices = self.choices()?;
-            if choices.forget(&path) {
+        if let Some((path, deleted, choices)) = &mut pending {
+            let changed = if *deleted {
+                choices.forget(path)
+            } else {
+                choices.disable(path)
+            };
+            if changed {
                 choices.save(&self.data("settings.json"))?;
             }
         }
@@ -365,6 +437,17 @@ impl Files {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(DEFAULT_PROMPT.into()),
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+fn whole_seal(via: &str, at: f64, old: &str, text: &str) -> provenance::Seal {
+    provenance::Seal {
+        from: 0,
+        to: text.len(),
+        via: via.into(),
+        at,
+        was: old.into(),
+        remaining: None,
     }
 }
 

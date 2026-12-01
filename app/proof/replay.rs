@@ -143,15 +143,21 @@ impl Run<'_> {
         let file = |ext| PathBuf::from(format!("{}.{ext}", stem.display()));
         fs::create_dir_all(stem.parent().unwrap()).unwrap();
         let draft = file("md");
+        fs::write(&draft, initial).unwrap();
+        self.drive_file(&draft, &stem, events, at)
+    }
+
+    pub fn drive_file(&self, draft: &Path, stem: &Path, events: &[Value], at: f64) -> Capture {
+        let file = |ext| PathBuf::from(format!("{}.{ext}", stem.display()));
         let script = file("json");
         let tree = file("tree");
-        fs::write(&draft, initial).unwrap();
+        fs::create_dir_all(stem.parent().unwrap()).unwrap();
         fs::write(&script, json!({"events":events}).to_string()).unwrap();
         let isolated = tempfile::tempdir().unwrap();
         let binary = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/release/train-o-thought");
         let mut command = Command::new(self.app.unwrap_or(&binary));
         command
-            .arg(&draft)
+            .arg(draft)
             .arg("--script")
             .arg(&script)
             .args(["--at", &at.to_string(), "--size", self.size, "--scale", "1"])
@@ -221,8 +227,10 @@ impl Run<'_> {
                 .filter_map(|n| Some((n["key"].as_str()?.to_owned(), n.clone())))
                 .collect(),
         );
+        let draft = fs::read_to_string(draft).unwrap();
+        fs::write(file("md"), &draft).unwrap();
         Capture {
-            draft: fs::read_to_string(draft).unwrap(),
+            draft,
             nodes,
             ordered,
             log,

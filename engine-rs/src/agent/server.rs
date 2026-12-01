@@ -136,7 +136,15 @@ fn disk(state: &State, command: Command, ready: bool, agent: &str) -> Result<Val
                 Command::TextsDelete { path, .. } => Some(path.clone()),
                 _ => None,
             };
-            models.mutate_agent_files(forget.as_deref(), || files.command(command, agent))
+            let disable = match &command {
+                Command::TextsAdd { path, .. } | Command::TextsUpdate { path, .. } => {
+                    Some(path.clone())
+                }
+                _ => None,
+            };
+            models.mutate_agent_files(forget.as_deref(), disable.as_deref(), || {
+                files.command(command, agent)
+            })
         }
         Command::TextsList => Ok(json!({"texts":models.settings().texts})),
         command => files.command(command, agent),
@@ -310,15 +318,22 @@ async fn rewrite(state: State, input: Diffusion, agent: String) -> Result<Value>
         let writes = state.0.agent_writes.clone().lock_owned().await;
         tokio::task::spawn_blocking(move || {
             let _writes = writes;
-            state.0.models.mutate_agent_files(None, || {
-                state.0.agent_files.apply_diffusion(
-                    &input.source,
-                    &text,
-                    (&patched, &text[start..end], inserted_chars),
-                    &agent,
-                    [input.start, input.end],
-                )
-            })
+            let disable = match &input.source {
+                super::Source::File(path) => state.0.agent_files.relative_sample(path),
+                _ => None,
+            };
+            state
+                .0
+                .models
+                .mutate_agent_files(None, disable.as_deref(), || {
+                    state.0.agent_files.apply_diffusion(
+                        &input.source,
+                        &text,
+                        (&patched, &text[start..end], inserted_chars),
+                        &agent,
+                        [input.start, input.end],
+                    )
+                })
         })
         .await
         .map_err(|_| Error("apply failed".into()))??;

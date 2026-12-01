@@ -38,6 +38,7 @@ fn run(
     } else {
         cap.check(expected, rendered, None, false)
     };
+    assert!(!prefixed(&cap.nodes, "seal-"));
     let cues = cap.cues();
     match name {
         "cancel-copy" | "cancel-key" | "cancel-outside" => {

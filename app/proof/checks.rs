@@ -15,6 +15,7 @@ pub fn all() {
     crate::diffusion::check();
     crate::grammar::check();
     crate::choices::check();
+    crate::seals::check();
 }
 
 fn basic(name: &str, initial: &str, events: &[Value], at: f64, expected: &str) -> Capture {
@@ -466,6 +467,7 @@ fn completion() {
         }
         .drive(format!("sound-{mode}"), "", &events, 2.4)
         .check(expected, None, None, false);
+        assert!(!prefixed(&cap.nodes, "seal-"));
         assert_eq!(
             cap.nodes["editor"]["selection"],
             json!([expected.len(), expected.len()])

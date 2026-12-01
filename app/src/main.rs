@@ -8,6 +8,9 @@ mod grammar;
 mod graph;
 mod markdown;
 mod model_ui;
+#[path = "../../shared/provenance.rs"]
+mod provenance;
+mod seals;
 mod sound;
 mod storage;
 mod ui;
@@ -59,6 +62,7 @@ struct State {
     words: words::Words,
     diffuse: diffuse::Diffuse,
     grammar: grammar::Grammar,
+    seals: seals::Seals,
     edit: TextEdit,
     saver: storage::Saver,
     engine: Option<Engine>,
@@ -99,6 +103,7 @@ impl State {
             words: Default::default(),
             diffuse: Default::default(),
             grammar: Default::default(),
+            seals: seals::Seals::load(&path, &draft),
             edit: TextEdit::new(draft),
             saver: storage::Saver::new(path, || {}),
             events: engine::Events::new(engine.clone(), fake.is_some()),
@@ -162,7 +167,13 @@ impl State {
             }),
         );
     }
+    fn save_snapshot(&self) {
+        self.saver
+            .update(self.edit.text.clone(), self.seals.snapshot());
+    }
+
     fn changed(&mut self, tx: &mut Tx) {
+        self.seals.changed(&self.edit, self.selection);
         self.finish_word_press(Outcome::Deviated);
         self.words_changed(tx.clock());
         self.grammar.invalidate(tx.clock());
@@ -197,13 +208,17 @@ impl State {
         self.diffuse_selection(tx.clock(), tx);
         self.last_len = self.edit.text.len();
         self.spans = markdown::spans(&self.edit.text);
-        self.saver.update(self.edit.text.clone());
+        self.save_snapshot();
         self.active_at = tx.clock();
         tx.instant();
     }
     fn request(&mut self, now: f64) {
         self.clear(Outcome::Superseded, Some(now));
-        if !self.eligible() || self.settings_pending() || self.editing_context() {
+        if !self.eligible()
+            || self.settings_pending()
+            || self.editing_context()
+            || self.seals.is_open()
+        {
             return;
         }
         if let Some(fake) = &self.fake {
@@ -228,6 +243,7 @@ impl State {
     fn editor_selection(&mut self, tx: &mut Tx) {
         let pos = (self.edit.anchor, self.edit.focus);
         if pos != self.selection {
+            self.seals.close();
             if pos.0 != pos.1 {
                 self.finish_word_press(Outcome::Deviated);
             }
@@ -243,6 +259,10 @@ impl State {
         self.finish_word_press(Outcome::Deviated);
         if self.edit.is_composing() {
             return false;
+        }
+        if k.key == Key::Escape && self.seals.close() {
+            tx.instant();
+            return true;
         }
         if !self.editing_context() && self.diffuse_key(k, tx) {
             return true;
@@ -371,7 +391,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let rail_width = (w - left - width - 24. - 32.).min(280.);
     let wide = rail_width >= 160.;
-    let inline = if s.editing_context() {
+    let inline = if s.seals.is_open() {
+        s.seal_choice(width, left, cx)
+    } else if s.editing_context() {
         None
     } else if s.diffusing() && !wide {
         s.diffuse_list(width).map(|(height, list)| {
@@ -416,6 +438,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .on_focus_lost(|s: &mut State, tx| {
             s.leave_diffuse();
             s.close_words();
+            s.seals.close();
             s.finish_word_press(Outcome::Deviated);
             s.clear(Outcome::Superseded, Some(tx.clock()));
             tx.instant();
@@ -432,6 +455,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         s.diffuse_field(s.word_field(field, &map), &map)
     };
+    let field = s.seal_field(field, &map);
     let field = if let Some(gap) = gap {
         gap.mark(field)
     } else {
@@ -462,6 +486,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut root = col()
         .on_window_focus(|s: &mut State, focused, tx| {
             if !focused {
+                s.seals.close();
                 s.leave_diffuse();
                 tx.instant();
             }
@@ -565,7 +590,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = s.word_overlays(root, cx);
         root = s.diffuse_overlay(root, &fuse_lines, [w, h]);
     }
-    let mut root = root.child(titlebar);
+    let mut root = s.seal_indices(root, cx).child(titlebar);
     if s.editing_context() {
         root = root.child(ui::back(true, "Back to settings"));
     }

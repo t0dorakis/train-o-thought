@@ -1,5 +1,5 @@
 use crate::{State, engine, ink, ui};
-use rune::{Color, Cursor, El, Phase, Shape, Tx, canvas, col, el, row, text_input};
+use rune::{Color, Cursor, El, Phase, Shape, Tx, canvas, col, el, row, text, text_input};
 use ui::{FONT, label};
 
 const INSET: f32 = 12.;
@@ -403,21 +403,29 @@ fn sample_card(
         .radius(4.)
         .border(1., ink("#5C5C5C"))
         .fill(if on { Color::BLACK } else { Color::WHITE });
-    node.card(id, title, !on)
-        .help(&sample.path)
-        .child(
-            el().key(format!("text-on-{i}"))
-                .role("button")
-                .label_static(if on { "Turn text off" } else { "Turn text on" })
-                .size(28., 28.)
-                .center()
-                .absolute(node.w - 33., 4.)
-                .cursor(Cursor::Pointer)
-                .child(dot)
-                .on_press_tx(move |s: &mut State, tx| {
-                    s.set_text_on(&path_toggle, !on, tx);
-                }),
-        )
+    let mut card = node.card(id, title, !on).help(&sample.path);
+    if sample.sealed {
+        card = card.child(
+            text("A")
+                .font(crate::seals::INDEX)
+                .color(ui::quiet())
+                .absolute(node.w - 42., 11.)
+                .key(format!("text-seal-{i}")),
+        );
+    }
+    let toggle = el()
+        .key(format!("text-on-{i}"))
+        .role("button")
+        .label_static(if on { "Turn text off" } else { "Turn text on" })
+        .size(28., 28.)
+        .center()
+        .absolute(node.w - 33., 4.)
+        .cursor(Cursor::Pointer)
+        .child(dot)
+        .on_press_tx(move |s: &mut State, tx| {
+            s.set_text_on(&path_toggle, !on, tx);
+        });
+    card.child(toggle)
         .child(
             row()
                 .justify_between()

@@ -14,9 +14,9 @@ use std::{
 };
 use ureq::Agent;
 
-struct ChildGuard(Child);
+pub(crate) struct ChildGuard(pub Child);
 impl ChildGuard {
-    fn stop(&mut self, signal: &str) {
+    pub(crate) fn stop(&mut self, signal: &str) {
         if self.0.try_wait().unwrap().is_some() {
             return;
         }

@@ -67,18 +67,25 @@ pub fn new_sample() -> io::Result<PathBuf> {
 // One writer per document. Coalesce queued snapshots, flush on disconnect and
 // rename a sibling file so an interrupted write never truncates the draft.
 pub struct Saver {
-    sender: Option<mpsc::Sender<String>>,
+    sender: Option<mpsc::Sender<(String, Vec<crate::provenance::Seal>)>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 impl Saver {
     pub fn new(path: PathBuf, saved: impl Fn() + Send + 'static) -> Self {
-        let (sender, rx) = mpsc::channel::<String>();
+        let sidecar = crate::provenance::path(
+            &home(),
+            &path.canonicalize().unwrap_or_else(|_| path.clone()),
+        );
+        let (sender, rx) = mpsc::channel::<(String, Vec<crate::provenance::Seal>)>();
         let worker = thread::spawn(move || {
-            while let Ok(mut text) = rx.recv() {
+            while let Ok(mut snapshot) = rx.recv() {
                 while let Ok(new) = rx.recv_timeout(Duration::from_millis(350)) {
-                    text = new;
+                    snapshot = new;
                 }
-                match save(&path, text.as_bytes()) {
+                let (text, seals) = snapshot;
+                match save(&path, text.as_bytes())
+                    .and_then(|()| crate::provenance::save(&sidecar, &text, seals))
+                {
                     Ok(()) => saved(),
                     Err(e) => eprintln!("Saving {}: {e}", path.display()),
                 }
@@ -89,11 +96,11 @@ impl Saver {
             worker: Some(worker),
         }
     }
-    pub fn update(&self, text: String) {
+    pub fn update(&self, text: String, seals: Vec<crate::provenance::Seal>) {
         self.sender
             .as_ref()
             .unwrap()
-            .send(text)
+            .send((text, seals))
             .expect("save worker exited");
     }
 }

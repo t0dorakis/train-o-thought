@@ -25,7 +25,7 @@ Run everything from the repo root, on the head you will push. Done means every c
 | `deny.toml`, `scripts/` | `scripts/check all --replay` |
 | `.agents/skills/verify/scripts/` | run the changed helper once as this page shows it |
 
-`scripts/check` runs fmt, clippy, tests and `cargo deny` per crate, and stops at the first failure. When `cargo-deny` is missing it stops at the first crate: run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in each crate it names, then `(cd app && cargo build --release --locked && cargo run --release --locked --example tot-proof -- check)` for `--replay`, and report `cargo deny` as not run.
+`scripts/check` runs fmt, clippy, tests and `cargo deny` per crate, and stops at the first failure. `scripts/check app --replay-only` builds the app and proof engine and replays without repeating the Rust gates. When `cargo-deny` is missing it stops at the first crate: run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked` in each crate it names, then `scripts/check app --replay-only` for `--replay`, and report `cargo deny` as not run.
 
 ## Launch
 
@@ -36,7 +36,7 @@ Build both release binaries at the head under test:
 (cd engine-rs && cargo build --release --locked)
 ```
 
-`scripts/check` builds only the app, and only with `--replay`. The journey and the smoke run `engine-rs/target/release/tot-engine`; without a rebuild they test the old engine. Headless app runs need a Metal device. Nothing stays running: each app run exits at its `--at` time.
+With replay enabled, `scripts/check` builds the release app and a separate fixture engine under `engine-rs/target/proof`; it does not rebuild the normal release engine. The journey and the smoke run `engine-rs/target/release/tot-engine`; without a rebuild they test the old engine. Headless app runs need a Metal device. Nothing stays running: each app run exits at its `--at` time.
 
 ## Doctor
 

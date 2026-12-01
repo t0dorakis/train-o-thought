@@ -26,6 +26,7 @@ This directory is the maintained source for verifying what the writer sees and h
 - [Word choice and surprise](./word-choice.md): hover, the click menu of alternatives, and the Cmd+P probability view.
 - [Diffusion](./diffusion.md): select a sentence, pause, click the small `▒` mark (or Tab), and it crystallizes into rewrites; Up/Down, Enter, Esc.
 - [Grammar](./grammar.md): Cmd+G, dotted marks and the fix menu.
+- [Agent seals](./agent-seal.md): review, take ownership, restore or edit away a generic `A` from a `tot` write.
 - [White view](./white-view.md): Cmd+I or the dot, the context graph, individual model installs and removal, and switches.
 - [Sound](./sound.md): typing and Tab sounds, the on/off switch and the listen file.
 - [Installed first launch](./first-launch.md): copy the app from the DMG, open the white view without dependencies or weights, and optionally install a model or exercise Retry.
