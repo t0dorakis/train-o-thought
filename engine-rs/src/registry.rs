@@ -106,7 +106,7 @@ pub(crate) struct Completion {
 }
 
 #[derive(Serialize)]
-struct Entry {
+pub(crate) struct Entry {
     id: String,
     kind: Kind,
     trial: bool,
@@ -114,7 +114,7 @@ struct Entry {
     license: Option<&'static str>,
     license_url: Option<&'static str>,
     redistributable: Option<bool>,
-    installed: bool,
+    pub(crate) installed: bool,
     removable: bool,
     downloading: Option<u64>,
     queued: bool,
@@ -221,6 +221,14 @@ impl Registry {
         self.checkpoint(id)?.into_os_string().into_string().ok()
     }
 
+    pub(crate) fn diffusion(&self, id: &str) -> Option<PathBuf> {
+        // RewriteModel currently supports the Dream architecture only. Do
+        // not load arbitrary completion checkpoints into that backend.
+        self.model(id)
+            .filter(|model| model.kind == Kind::Diffusion)?;
+        self.gguf_path(id)
+    }
+
     pub(crate) fn words(&self, id: &str) -> Option<PathBuf> {
         if self.model(id).is_some_and(|m| m.kind == Kind::Diffusion) {
             return None;
@@ -242,7 +250,7 @@ impl Registry {
             .collect()
     }
 
-    fn entries(&self) -> Vec<Entry> {
+    pub(crate) fn entries(&self) -> Vec<Entry> {
         let mut entries: BTreeMap<_, _> = self
             .catalog
             .iter()

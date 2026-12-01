@@ -1,9 +1,11 @@
+pub mod agent;
 pub mod bench;
 mod child_io;
 pub mod compare;
 mod config;
 mod context;
 mod diffuse;
+mod evaluate;
 mod events;
 pub mod fast;
 mod inference;
@@ -42,11 +44,33 @@ struct Engine {
     words: Option<words::WordsWorker>,
     diffuse: Option<diffuse::DiffuseWorker>,
     events: events::EventLog,
+    agent_files: agent::Files,
+    agent_evaluation: tokio::sync::Mutex<()>,
+    agent_writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl State {
-    pub fn new(mut config: Config) -> Result<Self, Box<dyn std::error::Error>> {
-        let models = models::Models::new(&config)?;
+    pub fn new(config: Config) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::build(config, None)
+    }
+
+    pub fn for_app(
+        config: Config,
+        draft: std::path::PathBuf,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::build(config, Some(draft))
+    }
+
+    fn build(
+        mut config: Config,
+        draft: Option<std::path::PathBuf>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let agent_files = agent::Files::new(
+            config.home.clone(),
+            config.samples_dir.clone(),
+            draft.clone(),
+        );
+        let models = models::Models::with_draft(&config, draft)?;
         let fast = fast::FastWorker::with_management(
             config.fast_url.as_ref(),
             config.managed_fast.take(),
@@ -60,6 +84,9 @@ impl State {
             words,
             diffuse,
             events,
+            agent_files,
+            agent_evaluation: Default::default(),
+            agent_writes: Default::default(),
         })))
     }
 
@@ -87,6 +114,34 @@ impl State {
 }
 
 pub fn router(state: State) -> Router {
+    routes().with_state(state)
+}
+
+pub fn app_router(state: State, token: &str) -> Router {
+    use axum::{
+        extract::Request,
+        http::HeaderValue,
+        middleware::{self, Next},
+        response::IntoResponse,
+    };
+    let bearer = HeaderValue::from_str(&format!("Bearer {token}")).expect("generated token");
+    routes()
+        .route("/agent", post(agent::rpc))
+        .route_layer(middleware::from_fn(move |request: Request, next: Next| {
+            let authorized =
+                request.headers().get(axum::http::header::AUTHORIZATION) == Some(&bearer);
+            async move {
+                if authorized {
+                    next.run(request).await
+                } else {
+                    StatusCode::UNAUTHORIZED.into_response()
+                }
+            }
+        }))
+        .with_state(state)
+}
+
+fn routes() -> Router<State> {
     Router::new()
         .route("/suggest", post(suggest::suggest))
         .route("/context", post(context::context))
@@ -104,7 +159,6 @@ pub fn router(state: State) -> Router {
         .route("/surprise", post(words::surprise))
         .route("/diffuse", post(diffuse::diffuse))
         .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
-        .with_state(state)
 }
 
 #[derive(Serialize)]

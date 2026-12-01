@@ -48,7 +48,7 @@ impl Config {
             None
         };
         let home = std::path::absolute(engine_home()?)?;
-        let samples_dir = samples_dir(&home);
+        let samples_dir = std::path::absolute(samples_dir(&home))?;
         let (fast_url, managed_fast) = fast_endpoint(fast_model_dir.as_deref())?;
         Ok(Self {
             listen: SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port),
@@ -96,14 +96,7 @@ fn shared_models() -> PathBuf {
         .and_then(bundled_resources)
         .is_some()
     {
-        return env::var_os("TOT_APP_SUPPORT_DIR")
-            .map(PathBuf::from)
-            .or_else(|| {
-                env::home_dir()
-                    .map(|home| home.join("Library/Application Support/Train of Thought"))
-            })
-            .unwrap_or_default()
-            .join("models");
+        return app_support().unwrap_or_default().join("models");
     }
     let root = dev_root();
     std::process::Command::new("git")
@@ -115,6 +108,15 @@ fn shared_models() -> PathBuf {
         .and_then(|out| String::from_utf8(out.stdout).ok())
         .and_then(|dir| Path::new(dir.trim_end()).parent().map(|p| p.join("models")))
         .unwrap_or_else(|| root.join("models"))
+}
+
+pub(crate) fn app_support() -> io::Result<PathBuf> {
+    env::var_os("TOT_APP_SUPPORT_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::home_dir().map(|home| home.join("Library/Application Support/Train of Thought"))
+        })
+        .ok_or_else(|| io::Error::other("no home directory; set TOT_APP_SUPPORT_DIR"))
 }
 
 pub(crate) fn event_log_path() -> io::Result<PathBuf> {

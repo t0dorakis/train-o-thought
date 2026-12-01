@@ -87,7 +87,10 @@ impl State {
     fn new(path: PathBuf, draft: String, fake: Option<String>) -> Self {
         let n = draft.len();
         let spans = markdown::spans(&draft);
-        let bundle = fake.is_none().then(bundle::Bundle::detect).flatten();
+        let bundle = fake
+            .is_none()
+            .then(|| bundle::Bundle::detect(path.clone()))
+            .flatten();
         let engine = (fake.is_none() && bundle.is_none())
             .then(Engine::new)
             .flatten();
@@ -274,8 +277,8 @@ impl State {
         if let Some(bundle) = &mut self.bundle
             && bundle.poll(tx)
         {
-            if let Some(port) = bundle.port() {
-                self.engine = Engine::at(format!("http://127.0.0.1:{port}"));
+            if let Some((port, token)) = bundle.connection() {
+                self.engine = Engine::sidecar(port, token);
                 self.events = engine::Events::new(self.engine.clone(), false);
                 if let Some(w) = self.bundle_waker.take() {
                     self.setup_context(w);

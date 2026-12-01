@@ -66,7 +66,7 @@ pub(crate) fn render<'a>(
     Rendered { parts, prompt }
 }
 
-fn doc_tail(text: &str) -> &str {
+pub(crate) fn doc_tail(text: &str) -> &str {
     let text = text.trim_end_matches([' ', '\t']);
     let mut chars = text.char_indices().rev();
     if let Some((start, _)) = chars.nth(DOC_CHARS - 1)

@@ -700,4 +700,14 @@ fn tune(s: &State, settings: Option<&Settings>, catalog: &[Checkpoint], width: f
         "Mute or restore all editor sounds.",
         row().gap(12.).items_center().child(sound).child(palettes),
     ))
+    .child(setting_row(
+        "Let agents read my draft",
+        "Local agents can read the saved draft, but never edit it.",
+        toggle(
+            "Let agents read my draft",
+            s.inspector.prefs.agent_draft_read,
+        )
+        .key("agent-draft-read-toggle")
+        .on_press_tx(State::toggle_agent_draft_read),
+    ))
 }

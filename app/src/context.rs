@@ -42,6 +42,7 @@ pub struct Preferences {
     pub sound: bool,
     pub sound_palette: Palette,
     pub surprise: bool,
+    pub agent_draft_read: bool,
     pub checked_recommended: bool,
     pub show_graph: bool,
     pub positions: BTreeMap<String, [f32; 2]>,
@@ -55,6 +56,7 @@ impl Default for Preferences {
             sound: true,
             sound_palette: Palette::default(),
             surprise: false,
+            agent_draft_read: false,
             checked_recommended: false,
             show_graph: false,
             positions: BTreeMap::new(),
@@ -352,6 +354,14 @@ impl State {
                 .map(engine::Transfer::Running)
                 .or(model.queued.then_some(engine::Transfer::Queued))
         })
+    }
+
+    pub fn toggle_agent_draft_read(&mut self, tx: &mut Tx) {
+        let on = !self.inspector.prefs.agent_draft_read;
+        self.inspector.prefs.agent_draft_read = on;
+        self.inspector.persist();
+        self.sound.play(Cue::toggle(on));
+        tx.instant();
     }
 
     pub fn set_sound(&mut self, on: bool) {

@@ -1,6 +1,7 @@
 use crate::prompt::is_space;
 use std::{
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -13,6 +14,14 @@ pub(crate) fn body(path: &Path) -> std::io::Result<String> {
         .replace('\r', "\n")
         .trim_matches(is_space)
         .to_owned())
+}
+
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || fs::metadata(a)
+            .ok()
+            .zip(fs::metadata(b).ok())
+            .is_some_and(|(a, b)| a.dev() == b.dev() && a.ino() == b.ino())
 }
 
 pub(crate) fn files(root: &Path) -> Vec<PathBuf> {

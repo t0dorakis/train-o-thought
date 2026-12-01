@@ -26,6 +26,7 @@ resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources"
 install -m 755 "$root/app/target/release/train-o-thought" "$contents/MacOS/train-o-thought"
 install -m 755 "$root/engine-rs/target/release/tot-engine" "$resources/tot-engine"
+ln -s tot-engine "$resources/tot"
 install -m 644 "$root/design/Info.plist" "$contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" \
     -c "Add :CFBundleVersion string $version" "$contents/Info.plist"

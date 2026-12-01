@@ -36,33 +36,44 @@ pub(crate) async fn context(
 ) -> Result<Json<Context>, StatusCode> {
     tokio::task::spawn_blocking(move || {
         let models = &state.0.models;
-        let selection = models.snapshot();
-        let mut rendered = selection.render(&body.text);
-        let will_generate = !rendered.prompt.trim_matches(is_space).is_empty();
-        let tokenizer = models.tokenizer(selection.path.as_deref());
-        let counts = if will_generate {
-            tokenizer.as_ref().and_then(|t| {
-                let sizes = rendered.parts.iter().map(|p| p.text.len());
-                t.prompt_counts(&rendered.prompt, sizes)
-            })
-        } else {
-            Some((vec![0; rendered.parts.len()], 0))
-        };
-        let (tokens, special_tokens) = if let Some((counts, special)) = counts {
-            let total = counts.iter().sum::<usize>() + special;
-            for (part, count) in rendered.parts.iter_mut().zip(counts) {
-                part.tokens = Some(count);
-            }
-            (Some(total), Some(special))
-        } else {
-            (None, None)
-        };
-        let context_window = tokenizer
-            .as_ref()
-            .and_then(|t| t.context_window())
-            .or_else(|| crate::models::context_window(selection.path.as_deref()));
-        let choices = selection.choices;
-        Json(Context {
+        Json(render(models, models.snapshot(), &body.text).0)
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+pub(crate) fn render(
+    models: &crate::models::Models,
+    selection: crate::models::Selection,
+    text: &str,
+) -> (Context, String) {
+    let mut rendered = selection.render(text);
+    let will_generate = !rendered.prompt.trim_matches(is_space).is_empty();
+    let tokenizer = models.tokenizer(selection.path.as_deref());
+    let counts = if will_generate {
+        tokenizer.as_ref().and_then(|t| {
+            let sizes = rendered.parts.iter().map(|p| p.text.len());
+            t.prompt_counts(&rendered.prompt, sizes)
+        })
+    } else {
+        Some((vec![0; rendered.parts.len()], 0))
+    };
+    let (tokens, special_tokens) = if let Some((counts, special)) = counts {
+        let total = counts.iter().sum::<usize>() + special;
+        for (part, count) in rendered.parts.iter_mut().zip(counts) {
+            part.tokens = Some(count);
+        }
+        (Some(total), Some(special))
+    } else {
+        (None, None)
+    };
+    let context_window = tokenizer
+        .as_ref()
+        .and_then(|t| t.context_window())
+        .or_else(|| crate::models::context_window(selection.path.as_deref()));
+    let choices = selection.choices;
+    (
+        Context {
             model: choices.model,
             settings: Settings {
                 max_tokens: choices.tokens,
@@ -79,10 +90,9 @@ pub(crate) async fn context(
             special_tokens,
             context_window,
             will_generate,
-        })
-    })
-    .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+        },
+        rendered.prompt,
+    )
 }
 
 // Encode the external server's optional companion tokenizer once. A token spanning parts belongs to the

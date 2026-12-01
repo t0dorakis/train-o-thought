@@ -77,9 +77,14 @@ impl Engine {
     pub fn new() -> Option<Self> {
         let base =
             std::env::var("TOT_ENGINE_URL").unwrap_or_else(|_| "http://127.0.0.1:8765".into());
-        Self::at(base)
+        Self::at(base, None)
     }
-    pub fn at(base: String) -> Option<Self> {
+
+    pub fn sidecar(port: u16, token: &str) -> Option<Self> {
+        Self::at(format!("http://127.0.0.1:{port}"), Some(token))
+    }
+
+    fn at(base: String, token: Option<&str>) -> Option<Self> {
         let uri: ureq::http::Uri = base.parse().ok()?;
         let host = uri.host()?.trim_matches(['[', ']']);
         if uri.scheme_str() != Some("http")
@@ -87,9 +92,30 @@ impl Engine {
         {
             return None;
         }
+        use ureq::{
+            SendBody,
+            http::{Request, header},
+            middleware::MiddlewareNext,
+        };
+        let authorization = token.map(|token| {
+            let mut value =
+                header::HeaderValue::from_str(&format!("Bearer {token}")).expect("sidecar token");
+            value.set_sensitive(true);
+            value
+        });
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
+            .middleware(
+                move |mut request: Request<SendBody>, next: MiddlewareNext| {
+                    if let Some(value) = &authorization {
+                        request
+                            .headers_mut()
+                            .insert(header::AUTHORIZATION, value.clone());
+                    }
+                    next.handle(request)
+                },
+            )
             .timeout_global(Some(Duration::from_secs(45)))
             .build()
             .into();

@@ -18,6 +18,7 @@ pub(crate) struct Models {
     samples_dir: PathBuf,
     prompt_path: PathBuf,
     settings_path: PathBuf,
+    draft: Option<PathBuf>,
 }
 
 struct CachedTokenizer {
@@ -44,10 +45,36 @@ impl Selection {
     pub(crate) fn render(&self, text: &str) -> crate::prompt::Rendered {
         crate::prompt::render(&self.files.template, text, self.choices.active(&self.files))
     }
+
+    pub(crate) fn render_held_out(
+        &self,
+        template: &str,
+        text: &str,
+        held_out: Option<&str>,
+        body: &str,
+    ) -> crate::prompt::Rendered {
+        crate::prompt::render(
+            template,
+            text,
+            self.choices
+                .active(&self.files)
+                .filter(|(path, _)| Some(*path) != held_out && self.files.texts[*path] != body),
+        )
+    }
+
+    pub(crate) fn active_texts(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.choices
+            .active(&self.files)
+            .map(|(path, _)| (path, self.files.texts[path].as_str()))
+    }
 }
 
 impl Models {
     pub(crate) fn new(config: &Config) -> io::Result<Self> {
+        Self::with_draft(config, None)
+    }
+
+    pub(crate) fn with_draft(config: &Config, draft: Option<PathBuf>) -> io::Result<Self> {
         let registry = Registry::new(config)?;
         let home = std::path::absolute(&config.home)?;
         let prompt_path = home.join("prompt.md");
@@ -57,7 +84,7 @@ impl Models {
         if !registry.known_completion(&choices.model) {
             choices.model.clone_from(&config.fast_model);
         }
-        let files = Files::init(&prompt_path, &config.samples_dir)?;
+        let files = Files::init(&prompt_path, &config.samples_dir, draft.as_deref())?;
         Ok(Self {
             registry,
             current: Mutex::new(Current {
@@ -69,6 +96,7 @@ impl Models {
             samples_dir: config.samples_dir.clone(),
             prompt_path,
             settings_path,
+            draft,
         })
     }
 
@@ -109,13 +137,8 @@ impl Models {
 
     /// Compare a patch against the same saved settings, without writing it back.
     pub(crate) fn variant(&self, update: settings::Update) -> Result<Selection, &'static str> {
-        let mut current = self.current.lock().unwrap().clone();
         let explicit_model = update.model.is_some();
-        current.choices.apply(update, &current.files)?;
-        if !self.registry.known_completion(&current.choices.model) {
-            return Err("unknown model");
-        }
-        let mut selection = self.select(current);
+        let mut selection = self.preview(update)?;
         if !selection.installed {
             return Err("model not installed");
         }
@@ -127,6 +150,15 @@ impl Models {
             );
         }
         Ok(selection)
+    }
+
+    pub(crate) fn preview(&self, update: settings::Update) -> Result<Selection, &'static str> {
+        let mut current = self.current.lock().unwrap().clone();
+        current.choices.apply(update, &current.files)?;
+        if !self.registry.known_completion(&current.choices.model) {
+            return Err("unknown completion model");
+        }
+        Ok(self.select(current))
     }
 
     pub(crate) fn tokenizer(&self, path: Option<&str>) -> Option<Arc<Tokenizer>> {
@@ -192,7 +224,7 @@ impl Models {
         choices.save(&self.settings_path).map_err(io_status)?;
         current.choices = choices;
         current.revision += 1;
-        current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
+        current.files = self.read_files().map_err(io_status)?;
         let selection = self.select(current.clone());
         drop(current);
         Ok(self.settings_view(selection))
@@ -200,11 +232,53 @@ impl Models {
 
     pub(crate) fn rescan(&self) -> Result<settings::View, StatusCode> {
         let mut current = self.current.lock().unwrap();
-        current.files = Files::read(&self.prompt_path, &self.samples_dir).map_err(io_status)?;
+        current.files = self.read_files().map_err(io_status)?;
         current.revision += 1;
         let selection = self.select(current.clone());
         drop(current);
         Ok(self.settings_view(selection))
+    }
+
+    fn read_files(&self) -> io::Result<Arc<Files>> {
+        Files::read(&self.prompt_path, &self.samples_dir, self.draft.as_deref())
+    }
+
+    pub(crate) fn update_agent_settings(
+        &self,
+        update: settings::Update,
+        log: impl FnOnce() -> crate::agent::Result<()>,
+    ) -> crate::agent::Result<settings::View> {
+        let mut current = self.current.lock().unwrap();
+        let mut choices = current.choices.clone();
+        if let Some(model) = &update.model
+            && self.registry.completion(model).is_none()
+        {
+            return Err("completion model not installed".into());
+        }
+        choices.apply(update, &current.files)?;
+        log()?;
+        choices.save(&self.settings_path)?;
+        current.choices = choices;
+        current.revision += 1;
+        let selected = self.select(current.clone());
+        drop(current);
+        Ok(self.settings_view(selected))
+    }
+
+    pub(crate) fn mutate_agent_files<T>(
+        &self,
+        forget: Option<&str>,
+        change: impl FnOnce() -> crate::agent::Result<T>,
+    ) -> crate::agent::Result<T> {
+        let mut current = self.current.lock().unwrap();
+        let result = change()?;
+        if let Some(path) = forget {
+            current.choices.forget(path);
+            current.choices.save(&self.settings_path)?;
+        }
+        current.files = self.read_files()?;
+        current.revision += 1;
+        Ok(result)
     }
 
     fn settings_view(&self, selection: Selection) -> settings::View {

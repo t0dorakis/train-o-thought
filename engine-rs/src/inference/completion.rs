@@ -62,6 +62,82 @@ impl Completion {
         })
     }
 
+    /// Teacher force the real continuation on the same checkpoint as Tab.
+    /// A token straddling the cut is excluded. Fail closed if detokenization
+    /// cannot recover the input bytes (rather than guessing token offsets).
+    pub(super) fn score(
+        &mut self,
+        prompt: &str,
+        target: &str,
+        check: impl Fn() -> Result<(), GenerationError>,
+    ) -> Result<f64, GenerationError> {
+        let text = format!("{prompt}{target}");
+        self.previous_prompt.clear();
+        self.session.with_dependent_mut(|model, ctx| {
+            ctx.clear_kv_cache();
+            let result = (|| {
+                let vocab = model.vocab();
+                let tokens = vocab.tokenize(text.as_bytes(), true, false);
+                let bare = vocab.tokenize(text.as_bytes(), false, false);
+                let leading = tokens
+                    .len()
+                    .checked_sub(bare.len())
+                    .ok_or(GenerationError::Malformed)?;
+                if tokens.get(leading..) != Some(bare.as_slice())
+                    || tokens.len() > ctx.n_ctx() as usize
+                {
+                    return Err(GenerationError::Malformed);
+                }
+                let mut bytes = Vec::new();
+                let mut outputs = Vec::new();
+                for (i, id) in bare.into_iter().enumerate() {
+                    let start = bytes.len();
+                    vocab.token_to_piece_into(id, &mut bytes, false, None);
+                    if start >= prompt.len() && bytes.len() > start && i + leading > 0 {
+                        outputs.push(i + leading - 1);
+                    }
+                }
+                if bytes != text.as_bytes() || outputs.is_empty() {
+                    return Err(GenerationError::Malformed);
+                }
+                let mut batch = LlamaBatch::new(BATCH, 1);
+                let mut scratch = Vec::new();
+                let mut sum = 0.;
+                for (chunk, ids) in tokens[..tokens.len() - 1].chunks(BATCH).enumerate() {
+                    check()?;
+                    batch.clear();
+                    let offset = chunk * BATCH;
+                    for (i, &id) in ids.iter().enumerate() {
+                        let pos = offset + i;
+                        batch
+                            .add(id, pos as i32, &[0], outputs.binary_search(&pos).is_ok())
+                            .map_err(native_error)?;
+                    }
+                    ctx.decode(&mut batch).map_err(native_error)?;
+                    for &pos in outputs
+                        .iter()
+                        .filter(|&&pos| (offset..offset + ids.len()).contains(&pos))
+                    {
+                        let logits = ctx.get_logits_ith((pos - offset) as i32);
+                        let max = logits
+                            [super::logits::argmax(logits).ok_or(GenerationError::Malformed)?];
+                        sum += f64::from(logits[tokens[pos + 1].0 as usize] - max)
+                            - shifted_log_sum(logits, max, &mut scratch);
+                    }
+                }
+                let mean = sum / outputs.len() as f64;
+                if mean.is_finite() {
+                    Ok(mean)
+                } else {
+                    Err(GenerationError::Malformed)
+                }
+            })();
+            ctx.synchronize();
+            ctx.clear_kv_cache();
+            result
+        })
+    }
+
     pub(super) fn generate(
         &mut self,
         revision: u64,

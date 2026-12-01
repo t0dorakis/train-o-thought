@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
 };
 
-const DEFAULT_PROMPT: &str = "{{voice}}\n\n* * *\n\n{{draft}}";
+pub(crate) const DEFAULT_PROMPT: &str = "{{voice}}\n\n* * *\n\n{{draft}}";
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Choices {
@@ -114,8 +114,8 @@ impl Choices {
         self.validate()
     }
 
-    pub(crate) fn forget(&mut self, path: &str) {
-        self.texts.remove(path);
+    pub(crate) fn forget(&mut self, path: &str) -> bool {
+        self.texts.remove(path).is_some()
     }
 
     fn text(&self, path: &str) -> TextChoice {
@@ -139,30 +139,46 @@ impl Choices {
 
 pub(crate) struct Files {
     pub(crate) template: String,
-    texts: BTreeMap<String, String>,
+    pub(crate) texts: BTreeMap<String, String>,
 }
 
 impl Files {
-    pub(crate) fn read(prompt_path: &Path, samples_dir: &Path) -> io::Result<Arc<Self>> {
+    pub(crate) fn read(
+        prompt_path: &Path,
+        samples_dir: &Path,
+        draft: Option<&Path>,
+    ) -> io::Result<Arc<Self>> {
+        let template = if draft.is_some_and(|draft| voice::same_file(draft, prompt_path)) {
+            DEFAULT_PROMPT.to_owned()
+        } else {
+            fs::read_to_string(prompt_path)?
+        };
         Ok(Arc::new(Self {
-            template: fs::read_to_string(prompt_path)?,
-            texts: voice::files(samples_dir)
-                .into_iter()
-                .filter_map(|path| {
-                    voice::body(&path).ok().and_then(|body| {
-                        let relative = path.strip_prefix(samples_dir).ok()?.to_str()?;
-                        Some((relative.to_owned(), body))
-                    })
-                })
-                .collect(),
+            template,
+            texts: Self::samples(samples_dir, draft),
         }))
+    }
+
+    pub(crate) fn samples(samples_dir: &Path, draft: Option<&Path>) -> BTreeMap<String, String> {
+        voice::files(samples_dir)
+            .into_iter()
+            .filter(|path| !draft.is_some_and(|draft| voice::same_file(draft, path)))
+            .filter_map(|path| {
+                let relative = path.strip_prefix(samples_dir).ok()?.to_str()?.to_owned();
+                Some((relative, voice::body(&path).ok()?))
+            })
+            .collect()
     }
 
     pub(crate) fn contains(&self, path: &str) -> bool {
         self.texts.contains_key(path)
     }
 
-    pub(crate) fn init(prompt_path: &Path, samples_dir: &Path) -> io::Result<Arc<Self>> {
+    pub(crate) fn init(
+        prompt_path: &Path,
+        samples_dir: &Path,
+        draft: Option<&Path>,
+    ) -> io::Result<Arc<Self>> {
         let parent = prompt_path.parent().unwrap();
         fs::create_dir_all(parent)?;
         if !prompt_path.try_exists()? {
@@ -174,7 +190,7 @@ impl Files {
                 Err(e) => return Err(e.into()),
             }
         }
-        Self::read(prompt_path, samples_dir)
+        Self::read(prompt_path, samples_dir, draft)
     }
 
     pub(crate) fn view(
@@ -182,7 +198,15 @@ impl Files {
         choices: &Choices,
         tokenizer: Option<&crate::model_tokenizer::Tokenizer>,
     ) -> Vec<Text> {
-        self.texts
+        Self::view_samples(&self.texts, choices, tokenizer)
+    }
+
+    pub(crate) fn view_samples(
+        texts: &BTreeMap<String, String>,
+        choices: &Choices,
+        tokenizer: Option<&crate::model_tokenizer::Tokenizer>,
+    ) -> Vec<Text> {
+        texts
             .iter()
             .map(|(path, body)| {
                 let choice = choices.text(path);
@@ -258,21 +282,21 @@ pub(crate) struct Update {
     #[serde(default, deserialize_with = "present")]
     pub(crate) model: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    temperature: Option<f64>,
+    pub(crate) temperature: Option<f64>,
     #[serde(default, deserialize_with = "present")]
-    tokens: Option<u32>,
+    pub(crate) tokens: Option<u32>,
     #[serde(default, deserialize_with = "present")]
-    texts: Option<Vec<TextUpdate>>,
+    pub(crate) texts: Option<Vec<TextUpdate>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TextUpdate {
-    path: String,
+pub(crate) struct TextUpdate {
+    pub(crate) path: String,
     #[serde(default, deserialize_with = "present")]
-    on: Option<bool>,
+    pub(crate) on: Option<bool>,
     #[serde(default, deserialize_with = "present")]
-    share: Option<f64>,
+    pub(crate) share: Option<f64>,
 }
 
 pub(crate) async fn get(

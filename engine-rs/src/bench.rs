@@ -127,7 +127,7 @@ fn cut_points(text: &str) -> Vec<usize> {
         .collect()
 }
 
-fn matches(word: &Regex, suggestion: &str, after: &str) -> (bool, bool) {
+pub(crate) fn matches(word: &Regex, suggestion: &str, after: &str) -> (bool, bool) {
     let words = |text| {
         word.find_iter(text)
             .take(3)

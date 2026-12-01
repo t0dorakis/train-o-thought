@@ -140,14 +140,46 @@ impl NativeLane {
         request: GenerationRequest<'_>,
         deadline: Duration,
     ) -> Result<GenerationResult, GenerationError> {
+        let prompt = request.prompt.to_owned();
+        let stops: Vec<_> = request.stop.iter().map(|s| (*s).to_owned()).collect();
+        let (limit, temperature) = (request.max_tokens, request.temperature);
+        self.run(permit, path, deadline, move |model, check| {
+            model.generate(revision, &prompt, limit, temperature, &stops, check)
+        })
+        .await
+    }
+
+    pub(crate) async fn score(
+        &self,
+        permit: OwnedSemaphorePermit,
+        path: &Path,
+        prompt: String,
+        target: String,
+        deadline: Duration,
+    ) -> Result<f64, GenerationError> {
+        self.run(permit, path, deadline, move |model, check| {
+            model.score(&prompt, &target, check)
+        })
+        .await
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        permit: OwnedSemaphorePermit,
+        path: &Path,
+        deadline: Duration,
+        operation: impl FnOnce(
+            &mut Completion,
+            &dyn Fn() -> Result<(), GenerationError>,
+        ) -> Result<T, GenerationError>
+        + Send
+        + 'static,
+    ) -> Result<T, GenerationError> {
         let slot = self.slot.clone();
         let ready = self.ready.clone();
         let cancel = CancelOnDrop(Arc::default());
         let cancelled = cancel.0.clone();
         let path = path.to_owned();
-        let prompt = request.prompt.to_owned();
-        let stops: Vec<_> = request.stop.iter().map(|s| (*s).to_owned()).collect();
-        let (limit, temperature) = (request.max_tokens, request.temperature);
         let job = tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut slot = slot.lock().unwrap();
@@ -172,7 +204,7 @@ impl NativeLane {
                 *slot = Some((path, model));
             }
             let (_, model) = slot.as_mut().unwrap();
-            let result = model.generate(revision, &prompt, limit, temperature, &stops, check);
+            let result = operation(model, &check);
             if result.is_ok() {
                 ready.store(true, Ordering::Release);
             } else if !ready.load(Ordering::Acquire) {

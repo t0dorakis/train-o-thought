@@ -12,6 +12,10 @@ First launch works offline and does not install any dependencies. No model weigh
 
 Build a local image and SHA-256 receipt with `scripts/release 0.1.0` (use the version in `app/Cargo.toml`). The script prints a draft-only GitHub release command; pass `--draft` to create the draft instead of just printing it. Artifacts go in `dist/`. The site’s download link points to [the latest GitHub release](https://github.com/t0dorakis/train-o-thought/releases/latest); verify that the published release includes both artifacts.
 
+## Use the local CLI
+
+The installed app bundles a Rust CLI named `tot`. Use it from Terminal, Claude Code or Pi to try completions, word tools and rewrites on your own test files, compare prompt variants, or manage voice texts. Open the app for inference. See [CLI setup and workflows](docs/agents.md).
+
 ## Run from source
 
 On Apple silicon, install the pinned Rust toolchain, CMake and the Xcode command-line tools (Clang/libclang). No Python or uv is needed for normal development or checks. The launcher does not download weights; install GGUFs in the white view. Install `cargo-deny`, then run `scripts/check all --replay` to exercise the editor and engine without models.

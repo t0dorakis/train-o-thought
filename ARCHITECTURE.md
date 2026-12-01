@@ -18,7 +18,7 @@
 
 **Engine (`engine-rs/`).** `engine/run.sh` execs the Rust service on IPv4 loopback. Rust owns the prompt, model and text selection, response shaping and the JSONL event log. Native GGUF completion, word tools and Dream rewrites run in independent llama.cpp contexts. A completion server named by an explicit URL is borrowed: never restarted or stopped.
 
-**Installed app.** The ad-hoc signed DMG contains the editor, engine and notices, not weights or an interpreter. The engine binds an ephemeral loopback port and reports it to the editor after binding. It shuts down on EOF of its parent pipe. `TOT_APP_SUPPORT_DIR` overrides application support; `TOT_HOME` still controls documents and `TOT_MODELS_DIR` can override the installed models directory. `TOT_ENGINE_URL` opts out of sidecar ownership.
+**Installed app.** The ad-hoc signed DMG contains the editor, engine and notices, not weights or an interpreter. The engine binds an ephemeral loopback port and reports it to the editor after binding. It shuts down on EOF of its parent pipe. App-owned HTTP routes require a fresh bearer token; the app publishes the port and token in a private discovery file. The bundled Rust `tot` CLI shares that engine and never starts another one. `TOT_APP_SUPPORT_DIR` overrides application support; `TOT_HOME` still controls documents and `TOT_MODELS_DIR` can override the installed models directory. `TOT_ENGINE_URL` opts out of sidecar ownership.
 
 **Completion.** Gemma 4 E2B is the pre-trained base model, not the chat model. llama.cpp/ggml runs on Metal inside `tot-engine`, reusing KV for the exact common token prefix across edits. One completion model is resident at a time; the white view installs and selects models through the registry.
 

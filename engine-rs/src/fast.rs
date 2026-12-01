@@ -223,6 +223,30 @@ impl FastWorker {
             .await
     }
 
+    pub(crate) async fn score(
+        &self,
+        model: Option<&str>,
+        prompt: String,
+        target: String,
+    ) -> Result<f64, GenerationError> {
+        if self.endpoint.is_some() {
+            return Err(GenerationError::Unavailable);
+        }
+        let path = native_path(model).ok_or(GenerationError::Unavailable)?;
+        let permit = self
+            .lane
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| GenerationError::Busy)?;
+        self.native
+            .score(permit, path, prompt, target, self.native_deadline())
+            .await
+    }
+
+    pub(crate) fn supports_scoring(&self) -> bool {
+        self.endpoint.is_none()
+    }
+
     async fn generate_owned(
         &self,
         managed: &Supervisor,

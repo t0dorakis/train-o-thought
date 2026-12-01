@@ -88,8 +88,10 @@ impl WordsWorker {
 #[derive(Deserialize)]
 pub(crate) struct Selection {
     #[serde(default)]
-    before: String,
-    word: String,
+    pub(crate) before: String,
+    pub(crate) word: String,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
     // `after` is intentionally ignored: this is a word thesaurus, not a rewrite.
 }
 
@@ -123,7 +125,7 @@ pub(crate) async fn alternatives(
         && selection.word.chars().count() <= 128
         && is_word(&selection.word)
     {
-        let model = worker.config.model.as_str();
+        let model = selection.model.as_deref().unwrap_or(&worker.config.model);
         let prefix = language_head(&selection.before, &selection.word);
         let suffix = format!("{}:", selection.word);
         let rows = async {
@@ -304,7 +306,7 @@ pub(crate) async fn surprise(
     let reply = if let Some(worker) = &state.0.words
         && !text.trim().is_empty()
     {
-        let model = worker.config.model.as_str();
+        let model = doc.model.as_deref().unwrap_or(&worker.config.model);
         let part = text[offset..].to_owned();
         let tokens = async {
             #[cfg(feature = "proof-fixtures")]
@@ -347,7 +349,9 @@ pub(crate) async fn surprise(
 
 #[derive(Deserialize)]
 pub(crate) struct Document {
-    text: String,
+    pub(crate) text: String,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
 }
 
 fn group(text: &str, offset: usize, mut tokens: Vec<(usize, usize, f64)>) -> Vec<ScoredWord> {

@@ -308,10 +308,12 @@ impl Connection {
 #[derive(Deserialize)]
 pub(crate) struct Selection {
     #[serde(default)]
-    before: String,
-    span: String,
+    pub(crate) before: String,
+    pub(crate) span: String,
     #[serde(default)]
-    after: String,
+    pub(crate) after: String,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
 }
 
 fn unavailable(status: StatusCode, error: &str) -> Response {
@@ -354,13 +356,19 @@ pub(crate) async fn diffuse(
         before: tail(&selection.before, BEFORE_CHARS).to_owned(),
         span: selection.span,
         after: head(&selection.after, AFTER_CHARS).to_owned(),
+        model: selection.model,
     };
     let registry = state.0.models.registry();
     let lease = registry.workers.clone().read_owned().await;
     let Ok(mut slot) = timeout(QUEUE, Arc::clone(&worker.child).lock_owned()).await else {
         return unavailable(StatusCode::SERVICE_UNAVAILABLE, "busy");
     };
-    if let Some(path) = worker.native_path(registry) {
+    let model = selection.model.as_deref().unwrap_or(DREAM);
+    let path = match &worker.config.backend {
+        Backend::Native => registry.diffusion(model),
+        Backend::Fixture { .. } => None,
+    };
+    if let Some(path) = path {
         if let Some(mut child) = slot.take() {
             let _ = child.child.kill().await;
         }
@@ -373,7 +381,7 @@ pub(crate) async fn diffuse(
         "after": selection.after,
     }));
     let Backend::Fixture { argument, .. } = &worker.config.backend else {
-        return crate::registry::missing_model(registry, DREAM, StatusCode::SERVICE_UNAVAILABLE)
+        return crate::registry::missing_model(registry, model, StatusCode::SERVICE_UNAVAILABLE)
             .into_response();
     };
     let (tx, rx) = mpsc::channel(64);

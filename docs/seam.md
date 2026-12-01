@@ -2,6 +2,12 @@
 
 The app talks to the engine only over HTTP on IPv4 loopback. An installed app starts its own sidecar on an ephemeral port by default. `TOT_ENGINE_URL` selects an already running engine; a source build without it defaults to `http://127.0.0.1:8765`. The app never builds prompts and treats model ids as opaque strings. Change this contract only on purpose, in both sides and this file in the same commit.
 
+## Installed app sessions and CLI
+
+An app-owned sidecar receives the canonical writing draft path from the app and returns `ready <port> <launch token>` over its private stdout pipe after binding. The app atomically publishes `agent-session.json` (0600, `{port,token}`) in macOS Application Support, or `TOT_APP_SUPPORT_DIR`. Every app-owned route requires `Authorization: Bearer <launch token>`. Source engines and source-only fixtures keep the unauthenticated development contract, without `/agent`. No listener binds beyond `127.0.0.1`.
+
+The Rust CLI sends `POST /agent` with `{agent,command:{tool,arguments?}}` on that same port; the local CLI and engine share the command types. It is not a public remote API. Responses are JSON, including `{error}` on command failure. Only the read-only `draft` command consults writer consent (`app.json.agent_draft_read`); other CLI commands reject the active draft even when consent is on. The CLI's file-only commands can run without a sidecar. See [agents.md](agents.md) for user-facing commands and audit fields.
+
 ## Suggestions
 
 - `POST /suggest` with JSON `{"text": "<document text before the caret>", "tier": "fast"}` returns `{"suggestion": "<text to insert after the caret>", "model": "<id>", "ms": <int>}`. An empty suggestion means "show nothing". A failed generation returns an empty suggestion and model and `"ms": 0`.
@@ -30,11 +36,12 @@ The app talks to the engine only over HTTP on IPv4 loopback. An installed app st
 ## Word tools
 
 - `POST /alternatives` with `{"before": "<text before the word>", "word": "<the word>", "after": "<text after it>"}` returns `{"alternatives": [{"word": "...", "p": 0.16}, ...], "p_original": 0.02, "model": "...", "ms": 300}`. Up to 8 words, most likely first. Word-based thesaurus: the engine looks only at the word (and the document language), not the sentence. `p` is each alternative's share of probability within the list, between 0 and 1. `p_original` is -1 when the engine has no probability for the original word; the app then shows no index. About 60 to 150 ms in the engine.
+- Both word endpoints accept an optional `model` id for a request-local override. The editor uses the default word model.
 - `POST /surprise` with `{"text": "<whole document>"}` returns `{"words": [{"start": 4, "end": 9, "p": 0.0001}, ...], "model": "...", "ms": 80}`. `start` and `end` are UTF-8 byte offsets into the text sent. `p` is how likely the model found that word given everything before it. The first word has no entry.
 
 ## Rewrite (diffusion)
 
-- `POST /diffuse` with `{"before": "<text before the span>", "span": "<selected text>", "after": "<text after it>"}` rewrites the span so it fits both sides. The span holds 1 to 300 characters; anything else returns 400. A span over 64 tokens ends the stream with the error frame. The engine keeps a window around the span (the last 3,000 characters before and the first 1,500 after, then 192 tokens before and 96 after in the worker).
+- `POST /diffuse` with `{"before": "<text before the span>", "span": "<selected text>", "after": "<text after it>"}` rewrites the span so it fits both sides. An optional `model` selects an installed diffusion checkpoint for this request. The span holds 1 to 300 characters; anything else returns 400. A span over 64 tokens ends the stream with the error frame. The engine keeps a window around the span (the last 3,000 characters before and the first 1,500 after, then 192 tokens before and 96 after in the worker).
 - Success is 200 with `Content-Type: application/x-ndjson`, one JSON object per line, in this order:
   - `{"alts": 3, "tokens": 12, "steps": 12}` once: how many alternatives follow, the span length in tokens and the number of denoising steps (native Dream uses the smaller of the token count and 11).
   - `{"alt": 0, "step": 1, "state": [" When", 3, " fell", 2]}` per step: the alternative's current state. Strings are settled text; integers count tokens that are still noise. States cover the span without its leading and trailing whitespace. These lines are optional: a backend without intermediate states sends none, and the app reveals the final text itself.

@@ -880,6 +880,217 @@ async fn context_reports_the_selected_models_window() {
     assert_eq!(window(&engine).await, 131072);
 }
 
+#[tokio::test]
+async fn cli_through_authenticated_sidecar() {
+    use std::os::unix::fs::PermissionsExt;
+    const TOKEN: &str = "00000000000000000000000000000001";
+    let (upstream, calls) = worker(StatusCode::OK, GOOD).await;
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    fs::create_dir(root.join("samples")).unwrap();
+    let draft = root.join("samples/active.md");
+    fs::write(&draft, "Synthetic private draft").unwrap();
+    fs::hard_link(&draft, root.join("samples/alias.md")).unwrap();
+    let mut cfg = diffuse_engine(root, 100);
+    cfg.fast_url = Some(worker_url(upstream.port));
+    let state = State::for_app(cfg, draft.clone()).unwrap();
+    let server = Server::start(tot_engine::app_router(state.clone(), TOKEN)).await;
+    let discovery = root.join("agent-session.json");
+    fs::write(
+        &discovery,
+        json!({"port":server.port,"token":TOKEN}).to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&discovery, fs::Permissions::from_mode(0o600)).unwrap();
+    for (route, token) in [("settings", ""), ("settings", "wrong"), ("health", "wrong")] {
+        let response = client()
+            .get(format!("http://127.0.0.1:{}/{route}", server.port))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+    let launch = |args: &[&str]| {
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_tot-engine"));
+        command
+            .env_clear()
+            .env("TOT_HOME", root)
+            .env("TOT_APP_SUPPORT_DIR", root)
+            .env("TOT_MODELS_DIR", root.join("models"))
+            .env("TOT_AGENT", "test-agent")
+            .arg("agent")
+            .args(args);
+        async move {
+            let output = command.output().await.unwrap();
+            let result: Value = serde_json::from_slice(if output.status.success() {
+                &output.stdout
+            } else {
+                &output.stderr
+            })
+            .unwrap();
+            (output.status.success(), result)
+        }
+    };
+    let ok = |(success, value): (bool, Value)| {
+        assert!(success, "{value}");
+        value
+    };
+    let denied = |(success, value): (bool, Value)| {
+        assert!(!success, "{value}");
+        value
+    };
+    let status = ok(launch(&["--json", "status"]).await);
+    assert_eq!(status["app_running"], true);
+    assert_eq!(status["engine_ready"], true);
+    assert_eq!(status["selected_model"], "gemma-fixture");
+    assert_eq!(status["settings"]["switches"]["agent_draft_read"], false);
+    denied(launch(&["draft"]).await);
+    denied(launch(&["context", "--file", draft.to_str().unwrap()]).await);
+    denied(launch(&["texts", "read", "alias.md"]).await);
+    denied(launch(&["texts", "update", "active.md", "--text", "bad", "--yes"]).await);
+    denied(launch(&["texts", "delete", "note.md"]).await);
+    denied(launch(&["prompt", "replace", "--yes", "--text", "{{draft}}"]).await);
+    let old = ok(launch(&["prompt", "read"]).await)["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let backup = ok(launch(&[
+        "prompt",
+        "replace",
+        "--yes",
+        "--text",
+        "{{voice}} cue: {{draft}}",
+    ])
+    .await);
+    assert_eq!(
+        fs::read_to_string(backup["backup"].as_str().unwrap()).unwrap(),
+        old
+    );
+    ok(launch(&[
+        "texts",
+        "add",
+        "note.md",
+        "--text",
+        "Rivière north",
+        "--as",
+        "pi",
+    ])
+    .await);
+    denied(launch(&["texts", "add", "note.md", "--text", "no overwrite"]).await);
+    ok(launch(&[
+        "texts",
+        "update",
+        "note.md",
+        "--text",
+        "River south",
+        "--yes",
+    ])
+    .await);
+    assert_eq!(
+        ok(launch(&["texts", "read", "note.md"]).await)["text"],
+        "River south"
+    );
+    ok(launch(&["texts", "switch", "note.md", "on"]).await);
+    ok(launch(&["texts", "share", "note.md", "0.7"]).await);
+    let listing = ok(launch(&["texts", "list"]).await);
+    assert_eq!(listing["texts"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["texts"][0]["on"], true);
+    assert_eq!(listing["texts"][0]["share"], 0.7);
+    ok(launch(&[
+        "settings",
+        "update",
+        "--temperature",
+        "0.2",
+        "--tokens",
+        "8",
+    ])
+    .await);
+    assert_eq!(ok(launch(&["settings", "get"]).await)["temperature"], 0.2);
+    let context = ok(launch(&["context", "--text", "Rain falls", "--tokens", "4"]).await);
+    assert_eq!(context["prompt"], "River cue: Rain falls");
+    assert_eq!(context["settings"]["max_tokens"], 4);
+    let offer = ok(launch(&[
+        "suggest",
+        "--text",
+        "Rain falls",
+        "--temperature",
+        "0.6",
+        "--tokens",
+        "4",
+    ])
+    .await);
+    assert_eq!(offer["model"], "gemma-fixture");
+    assert_eq!(
+        calls.lock().unwrap().last().unwrap()["prompt"],
+        context["prompt"]
+    );
+    assert_eq!(calls.lock().unwrap().last().unwrap()["temperature"], 0.6);
+    assert_eq!(ok(launch(&["settings", "get"]).await)["tokens"], 8);
+    denied(
+        launch(&[
+            "words",
+            "alternatives",
+            "--text",
+            "The river",
+            "--word",
+            "river",
+        ])
+        .await,
+    );
+    denied(launch(&["words", "surprise", "--text", "The river"]).await);
+    denied(launch(&["evaluate", "--variant", "a.md", "--variant", "b.md"]).await);
+    let file = root.join("test.md");
+    fs::write(&file, "ébc.").unwrap();
+    let file = file.to_str().unwrap();
+    denied(launch(&["diffuse", "--file", file, "--span", "1:3", "--apply", "0"]).await);
+    let rewritten = ok(launch(&[
+        "diffuse", "--file", file, "--span", "1:3", "--apply", "0", "--yes", "--states",
+    ])
+    .await);
+    assert_eq!(rewritten["states"].as_array().unwrap().len(), 2);
+    assert_eq!(rewritten["applied"], 0);
+    assert_eq!(fs::read_to_string(file).unwrap(), "é a b.");
+    let prefs = root.join(".train-o-thought/app.json");
+    fs::write(&prefs, "{\"agent_draft_read\":true}").unwrap();
+    assert_eq!(
+        ok(launch(&["draft"]).await)["text"],
+        "Synthetic private draft"
+    );
+    denied(launch(&["context", "--file", draft.to_str().unwrap()]).await);
+    fs::write(&prefs, "{\"agent_draft_read\":false}").unwrap();
+    denied(launch(&["draft"]).await);
+    let rows = fs::read_to_string(root.join(".train-o-thought/events.jsonl")).unwrap();
+    let events = rows
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let row = |tool: &str| events.iter().find(|row| row["tool"] == tool).unwrap();
+    assert_eq!(row("texts_add")["agent"], "pi");
+    assert_eq!(row("texts_add")["change"]["range"], json!([0, 0]));
+    assert_eq!(row("texts_add")["change"]["inserted_range"], json!([0, 13]));
+    assert_eq!(row("texts_update")["agent"], "test-agent");
+    assert_eq!(row("texts_update")["change"]["replaced"], "Rivière north");
+    assert_eq!(row("prompt_replace")["change"]["replaced"], old);
+    assert_eq!(row("diffuse_apply")["change"]["range"], json!([1, 3]));
+    assert_eq!(
+        row("diffuse_apply")["change"]["inserted_range"],
+        json!([1, 5])
+    );
+    assert_eq!(row("diffuse_apply")["change"]["replaced"], "bc");
+    assert!(events.iter().all(|row| row["ts"].as_f64().unwrap() > 0.));
+    assert!(!rows.contains("Synthetic private draft"));
+    state.shutdown_words().await;
+    drop(server);
+    fs::remove_file(discovery).unwrap();
+    assert_eq!(ok(launch(&["status"]).await)["app_running"], false);
+    assert_eq!(
+        ok(launch(&["texts", "read", "note.md"]).await)["text"],
+        "River south"
+    );
+    denied(launch(&["suggest", "--text", "Rain falls"]).await);
+}
+
 fn diffuse_engine(dir: &Path, idle_ms: u64) -> Config {
     let mut config = config(9, dir);
     config.diffuse = Some(DiffuseConfig::fixture(

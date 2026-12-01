@@ -4,7 +4,7 @@ use crate::{State, Tx, el, ink, row, storage, text};
 use std::{
     env, fs,
     io::{self, BufRead, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
@@ -14,23 +14,61 @@ const POLL: Duration = Duration::from_millis(100);
 
 pub struct Bundle {
     resources: PathBuf,
+    draft: PathBuf,
     status: Status,
-    port: Option<u16>,
 }
 
 enum Status {
     Pending,
     Starting {
         engine: Child,
-        ready: mpsc::Receiver<Option<u16>>,
+        ready: mpsc::Receiver<Option<Discovery>>,
+        support: PathBuf,
         deadline: Instant,
     },
-    Ready(Child),
+    Ready(Child, Discovery, PathBuf),
     Failed(&'static str),
 }
 
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+struct Discovery {
+    port: u16,
+    token: String,
+}
+
+impl Discovery {
+    fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split_whitespace();
+        if words.next()? != "ready" {
+            return None;
+        }
+        let port = words.next()?.parse().ok()?;
+        let token = words.next()?;
+        (port != 0
+            && token.len() == 32
+            && token.bytes().all(|b| b.is_ascii_hexdigit())
+            && words.next().is_none())
+        .then(|| Self {
+            port,
+            token: token.into(),
+        })
+    }
+
+    fn publish(&self, support: &Path) -> io::Result<PathBuf> {
+        use std::io::Write;
+        fs::create_dir_all(support)?;
+        let path = support.join("agent-session.json");
+        // NamedTempFile creates a 0600 inode. Do not copy permissions from an old file.
+        let mut file = tempfile::NamedTempFile::new_in(support)?;
+        serde_json::to_writer(&mut file, self)?;
+        file.flush()?;
+        file.persist(&path)?;
+        Ok(path)
+    }
+}
+
 impl Bundle {
-    pub fn detect() -> Option<Self> {
+    pub fn detect(draft: PathBuf) -> Option<Self> {
         if env::var_os("TOT_ENGINE_URL").is_some() {
             return None;
         }
@@ -45,8 +83,8 @@ impl Bundle {
         }
         Some(Self {
             resources: contents.join("Resources"),
+            draft,
             status: Status::Pending,
-            port: None,
         })
     }
 
@@ -73,6 +111,7 @@ impl Bundle {
                 env::var_os("TOT_ENGINE_PORT").unwrap_or_else(|| "0".into()),
             )
             .env("TOT_HOME", storage::home())
+            .env("TOT_ACTIVE_DRAFT", &self.draft)
             .env("TOT_MODELS_DIR", models)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -81,20 +120,18 @@ impl Bundle {
         let (send, ready) = mpsc::channel();
         std::thread::spawn(move || {
             let mut line = String::new();
-            let port = out.read_line(&mut line).ok().and_then(|_| {
-                line.trim_end()
-                    .strip_prefix("ready ")?
-                    .parse::<u16>()
-                    .ok()
-                    .filter(|p| *p != 0)
-            });
-            let _ = send.send(port);
+            let session = out
+                .read_line(&mut line)
+                .ok()
+                .and_then(|_| Discovery::parse(&line));
+            let _ = send.send(session);
             // The engine's model workers can inherit stdout after the handshake.
             let _ = io::copy(&mut out, &mut io::sink());
         });
         Ok(Status::Starting {
             engine,
             ready,
+            support,
             deadline: Instant::now() + Duration::from_secs(5),
         })
     }
@@ -106,16 +143,21 @@ impl Bundle {
             Status::Starting {
                 mut engine,
                 ready,
+                support,
                 deadline,
             } => match ready.try_recv() {
-                Ok(Some(port)) => {
-                    self.port = Some(port);
-                    Ok(Status::Ready(engine))
-                }
+                Ok(Some(session)) => match session.publish(&support) {
+                    Ok(path) => Ok(Status::Ready(engine, session, path)),
+                    Err(err) => {
+                        stop_engine(&mut engine);
+                        Err(engine_error(err))
+                    }
+                },
                 Err(mpsc::TryRecvError::Empty) if Instant::now() < deadline => {
                     self.status = Status::Starting {
                         engine,
                         ready,
+                        support,
                         deadline,
                     };
                     tx.wake_after(POLL);
@@ -142,18 +184,21 @@ impl Bundle {
     }
 
     pub fn ready(&self) -> bool {
-        self.port.is_some()
+        matches!(self.status, Status::Ready(..))
     }
 
-    pub fn port(&self) -> Option<u16> {
-        self.port
+    pub fn connection(&self) -> Option<(u16, &str)> {
+        match &self.status {
+            Status::Ready(_, session, _) => Some((session.port, &session.token)),
+            _ => None,
+        }
     }
 
     pub fn line(&self, left: f32) -> Option<rune::El> {
         let (message, failed) = match self.status {
             Status::Pending | Status::Starting { .. } => ("Starting the local engine…", false),
             Status::Failed(message) => (message, true),
-            Status::Ready(_) => return None,
+            Status::Ready(..) => return None,
         };
         let font = rune::TextStyle::new(12., 400.).mono().lh(20.);
         let line = row()
@@ -200,7 +245,20 @@ fn stop_engine(engine: &mut Child) {
 impl Drop for Bundle {
     fn drop(&mut self) {
         match &mut self.status {
-            Status::Starting { engine, .. } | Status::Ready(engine) => stop_engine(engine),
+            Status::Starting { engine, .. } => stop_engine(engine),
+            Status::Ready(engine, session, path) => {
+                stop_engine(engine);
+                // A stale discovery is harmless: the client requires its launch token.
+                // In particular, never remove a later app's published session.
+                if fs::read(&*path)
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<Discovery>(&bytes).ok())
+                    .as_ref()
+                    == Some(session)
+                {
+                    let _ = fs::remove_file(path);
+                }
+            }
             _ => {}
         }
     }
