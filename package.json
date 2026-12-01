@@ -2,5 +2,7 @@
   "name": "train-o-thought-tools",
   "private": true,
   "description": "Agent tooling only (Mephisto scripts). The app is app/, the engine is engine-rs/.",
-  "devDependencies": { "effect": "4.1.5" }
+  "devDependencies": {
+    "effect": "4.1.7"
+  }
 }
