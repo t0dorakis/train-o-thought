@@ -26,6 +26,7 @@ include = [
     "/src",
     "source.rs",
     "dream.patch",
+    "compat.patch",
     "LLAMA-LICENSE",
 ]
 autolib = false
@@ -66,10 +67,10 @@ path = "src/lib.rs"
 [dependencies]
 
 [build-dependencies.bindgen]
-version = "0.72.1"
+version = "0.73.2"
 
 [build-dependencies.cc]
-version = "1.2.61"
+version = "1.12.0"
 features = ["parallel"]
 
 [build-dependencies.cmake]

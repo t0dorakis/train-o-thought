@@ -474,8 +474,7 @@ fn main() {
 
     let target_dir = get_cargo_target_dir().unwrap();
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").expect("Failed to get CARGO_MANIFEST_DIR");
-    let patch = Path::new(&manifest_dir).join("dream.patch");
-    let source = source::prepare(&out_dir, &patch);
+    let source = source::prepare(&out_dir, Path::new(&manifest_dir));
     let llama_src = source.join("llama.cpp");
     // Use the manifest wrappers, with includes resolved in the extracted tree.
     let source_include = format!("-I{}", source.display());
@@ -532,6 +531,8 @@ fn main() {
         .allowlist_item("ggml_.*")
         .allowlist_item("gguf_.*")
         .allowlist_item("llama_.*")
+        // The sys crate projects the upstream timing struct to the wrapper’s old layout.
+        .blocklist_function("llama_perf_context")
         // We'd rather use a relatively decent cross-platform definition for
         // `FILE` (we could use `use libc::FILE` here too, but that'd
         // introduce a dependency which we don't really need).
@@ -641,9 +642,8 @@ fn main() {
         // Extract include paths by checking compiler's environment
         // cc crate sets up MSVC environment internally
         let env_include = compiler
-            .env()
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("INCLUDE"))
+            .get_envs()
+            .rfind(|(k, _)| k.eq_ignore_ascii_case("INCLUDE"))
             .map(|(_, v)| v);
 
         if let Some(include_paths) = env_include {
@@ -743,7 +743,7 @@ fn main() {
             "OFF"
         },
     );
-    config.define("LLAMA_CURL", "OFF");
+    config.define("LLAMA_OPENSSL", "OFF");
 
     // Pass CMAKE_ environment variables down to CMake
     for (key, value) in env::vars() {

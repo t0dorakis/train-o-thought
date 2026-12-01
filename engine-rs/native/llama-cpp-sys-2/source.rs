@@ -1,4 +1,4 @@
-//! Fetch the exact crates.io release and stage a private, patched source tree.
+//! Fetch the exact upstream llama.cpp release and stage a private, patched source tree.
 use sha2::{Digest, Sha256};
 use std::env;
 use std::fmt::Write as _;
@@ -7,7 +7,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SHA256: &str = "e9bea77fde41bbc15a278891cd5edd2ba07c5260d162614b41080ba1f100b39b";
+// llama.cpp b12894 (latest published build at the time of this update).
+const REV: &str = "ba16f3f8c9ba560657c211d507039c3856d38d05";
+const SHA256: &str = "8df3a9f657b8bbc7f3e90b27f60ebb553e7b398ecdec435a9153ef01caf2d5df";
 
 fn run(command: &mut Command) {
     let status = command
@@ -37,16 +39,21 @@ fn archive() -> PathBuf {
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
         .expect("set CARGO_HOME or HOME to cache the pinned llama source");
     let cache = cargo_home.join("tot-native");
-    let name = concat!("llama-cpp-sys-2-", env!("CARGO_PKG_VERSION"), ".crate");
-    let archive = cache.join(name);
+    let archive = cache.join(format!("llama.cpp-{REV}.tar.gz"));
     if !archive.exists() {
         fs::create_dir_all(&cache).expect("create llama source cache");
         let download = tempfile::NamedTempFile::new_in(&cache).expect("create llama download file");
         run(Command::new("curl")
-            .args(["--fail", "--silent", "--show-error", "--output"])
+            .args([
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--location",
+                "--output",
+            ])
             .arg(download.path())
             .arg(format!(
-                "https://static.crates.io/crates/llama-cpp-sys-2/{name}"
+                "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/{REV}"
             )));
         verify(download.path());
         // A concurrent build may have published the same archive first.
@@ -62,11 +69,11 @@ fn archive() -> PathBuf {
     archive
 }
 
-pub fn prepare(out_dir: &Path, patch: &Path) -> PathBuf {
+pub fn prepare(out_dir: &Path, manifest_dir: &Path) -> PathBuf {
     for var in ["HOME", "CARGO_HOME"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
-    for input in ["source.rs", "dream.patch"] {
+    for input in ["source.rs", "dream.patch", "compat.patch"] {
         println!("cargo:rerun-if-changed={input}");
     }
     let archive = archive();
@@ -77,15 +84,18 @@ pub fn prepare(out_dir: &Path, patch: &Path) -> PathBuf {
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Err(error) => panic!("remove {}: {error}", source.display()),
     }
-    fs::create_dir(&source).expect("create llama staging directory");
+    let llama = source.join("llama.cpp");
+    fs::create_dir_all(&llama).expect("create llama staging directory");
     run(Command::new("tar")
         .arg("-xzf")
         .arg(archive)
         .args(["--strip-components=1", "-C"])
-        .arg(&source));
-    run(Command::new("patch")
-        .current_dir(source.join("llama.cpp"))
-        .args(["-s", "-f", "-F", "0", "-p1", "-i"])
-        .arg(patch));
+        .arg(&llama));
+    for patch in ["dream.patch", "compat.patch"] {
+        run(Command::new("patch")
+            .current_dir(&llama)
+            .args(["-s", "-f", "-F", "0", "-p1", "-i"])
+            .arg(manifest_dir.join(patch)));
+    }
     source
 }

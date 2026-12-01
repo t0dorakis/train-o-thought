@@ -1,0 +1,25 @@
+diff --git a/include/llama.h b/include/llama.h
+index 9cc17a8..64953a5 100644
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -400,6 +400,8 @@ extern "C" {
+         float    yarn_beta_slow;   // YaRN high correction dim
+         uint32_t yarn_orig_ctx;    // YaRN original context size
+
++        float defrag_thold; // unused; retained for llama-cpp-2 0.1.161
++
+         ggml_backend_sched_eval_callback cb_eval;
+         void * cb_eval_user_data;
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 46a60e9..f693ad6 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -4411,6 +4411,7 @@ llama_context_params llama_context_default_params() {
+         /*.yarn_beta_fast              =*/ -1.0f,
+         /*.yarn_beta_slow              =*/ -1.0f,
+         /*.yarn_orig_ctx               =*/ 0,
++        /*.defrag_thold                =*/ -1.0f,
+         /*.cb_eval                     =*/ nullptr,
+         /*.cb_eval_user_data           =*/ nullptr,
+         /*.type_k                      =*/ GGML_TYPE_F16,
