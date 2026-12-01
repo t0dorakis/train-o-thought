@@ -143,13 +143,11 @@ fn choice_label(value: &str) -> &str {
 fn percent(p: f64) -> String {
     if p < 0. {
         String::new() // the engine has no probability for this entry
-    } else if p >= 0.01 {
-        format!("{:.0}%", p * 100.)
     } else {
-        format!("{:.1}%", p * 100.).trim_start_matches('0').into()
+        likelihood(p)
     }
 }
-// Surprise labels: whole percents only. Anything under one percent reads "<1%".
+// Probability labels: whole percents only. Anything under one percent reads "<1%".
 fn likelihood(p: f64) -> String {
     if p < 0.01 {
         "<1%".into()

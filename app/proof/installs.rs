@@ -97,7 +97,7 @@ pub fn check() {
 
     let rewrite = [
         json!({"t":0.2,"type":"drag","x":293,"y":126,"dx":296,"dur":0.3}),
-        press(1.3, "diffuse-hint"),
+        point(1.3, "click", 540., 126.),
     ];
     let (cap, requests) = run("dream-queued", |_| {}, &rewrite, 1.65);
     assert_eq!(cap.nodes["diffuse-download-glyph"]["text"], "··· ×");

@@ -50,7 +50,7 @@ fn word(size: &str) {
     assert!(cx >= x && cx + cw <= x + w && cy >= y && cy + ch <= y + h);
     assert_eq!(cy == rect(&n["choice-0"])[1], size == "1080x720");
     assert_eq!(n["label-2"]["color"], "#e6e6e6ff");
-    assert_eq!(n["index-3"]["text"], ".4%");
+    assert_eq!(n["index-3"]["text"], "<1%");
     assert_eq!(rect(&n["score-83"])[1], rect(&base["score-83"])[1] + h);
     assert!(rect(&n["surprise-83"])[1] > y + h && prefixed(&n, "grammar-mark-91-93-"));
     let early = run
@@ -111,14 +111,15 @@ fn rewrite(size: &str) {
     };
     let x = if narrow { 65. } else { 180. };
     let select = json!({"t":0.2,"type":"drag","x":x+0.5,"y":154,"dx":194.,"dur":0.3});
-    let open = [select, press(1.3, "diffuse-hint")];
-    let preview = add(&open, [key(3.6, "Down")]);
+    // Let the fuse burn through in both layouts.
+    let open = [select];
+    let preview = add(&open, [key(3.9, "Down")]);
     let rendered = REWRITE.replace(SPAN, ALTS[1]);
     let n = Run {
         snap: snapshot(&name),
         ..run
     }
-    .drive(&name, REWRITE, &preview, 3.8)
+    .drive(&name, REWRITE, &preview, 4.)
     .check(REWRITE, Some(&rendered), None, false)
     .nodes;
     assert_eq!(n["diffuse-alt-1"]["color"], "#e6e6e6ff");

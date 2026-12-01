@@ -37,7 +37,6 @@ use std::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Cue {
-    RewriteMark,
     Dissolve,
     Land,
     RewriteUp,
@@ -214,6 +213,17 @@ impl Sound {
             .as_ref()
             .map_or(0, |o| o.controls.diffusion.load(Relaxed));
         self.strike(Strike::Cue(cue, epoch), Instant::now());
+    }
+    pub(crate) fn start_fuse(&self) {
+        if !self.enabled {
+            return;
+        }
+        if self.trace {
+            eprintln!("tot-cue Fuse");
+        }
+        if let Some(o) = &self.output {
+            o.controls.texture.store(TextureVoice::FUSE, Relaxed);
+        }
     }
     pub(crate) fn start_diffusion(&mut self) {
         if self.enabled
@@ -887,7 +897,6 @@ impl RoughCue {
         // Recipes in Hz and milliseconds: single catches, paired latches, and
         // staggered knocks. Keep the pitch low and the transients dry, not bell-like.
         let (family, recipe): (_, [(u16, u16, u16); 3]) = match cue {
-            RewriteMark => (Ratchet, [(418, 0, 29), (242, 12, 34), (0, 0, 0)]),
             Dissolve => (Ratchet, [(132, 0, 78), (173, 17, 63), (0, 0, 0)]),
             Land => (Motor, [(207, 0, 67), (0, 0, 0), (0, 0, 0)]),
             RewriteUp => (Relay, [(238, 0, 22), (367, 11, 24), (0, 0, 0)]),
@@ -1082,7 +1091,6 @@ pub(crate) fn render(script: &Path, out: &Path) -> Result<(), Box<dyn std::error
 const PALETTE: &[Cue] = &{
     use Cue::*;
     [
-        RewriteMark,
         Dissolve,
         Land,
         RewriteUp,
@@ -1153,6 +1161,8 @@ pub(crate) fn render_cues(out: &Path, index: &Path) -> Result<(), Box<dyn std::e
         mix.palette = palette;
         let epoch = mix.epoch + 1;
         mix.diffusion_epoch(epoch);
+        mix.texture.target(TextureVoice::FUSE, palette);
+        hit(&mut mix, None, "Diffusion demo: Fuse", 800)?;
         mix.texture.target(TextureVoice::FULL, palette);
         hit(
             &mut mix,
@@ -1177,6 +1187,10 @@ pub(crate) fn render_cues(out: &Path, index: &Path) -> Result<(), Box<dyn std::e
             "Diffusion demo: Land",
             450,
         )?;
+        mix.texture.target(TextureVoice::FUSE, palette);
+        hit(&mut mix, None, "Cancelled fuse: Fuse", 400)?;
+        mix.texture.target(0, palette);
+        hit(&mut mix, None, "Cancelled fuse: Release", 350)?;
     }
     wav.finalize()?;
     std::fs::write(index, cues)?;
@@ -1408,6 +1422,34 @@ mod tests {
             assert_eq!(mix.sample(), 0.);
             mix.hit(Strike::Cue(Cue::Restore, 1), now);
             assert!((0..100).map(|_| mix.sample()).any(|p| p != 0.));
+        }
+    }
+
+    #[test]
+    fn fuse_is_quiet_and_continues_into_diffusion_or_releases() {
+        for palette in [Palette::Warm, Palette::Rough] {
+            let mut voice = TextureVoice::new(48_000.);
+            let peak = |voice: &mut TextureVoice, n| {
+                (0..n).map(|_| voice.sample().abs()).fold(0., f32::max)
+            };
+            voice.target(TextureVoice::FUSE, palette);
+            let fuse_peak = peak(&mut voice, 4_800);
+            assert!(
+                (0.0005..0.008).contains(&fuse_peak),
+                "{palette:?}: {fuse_peak}"
+            );
+            // Switching modes must not restart at a zero-amplitude attack.
+            let before = voice.sample();
+            voice.target(TextureVoice::FULL, palette);
+            assert!((voice.sample() - before).abs() < 0.002);
+            assert!(peak(&mut voice, 4_800) > fuse_peak * 2.);
+            voice.target(0, palette);
+            peak(&mut voice, 150);
+            voice.target(TextureVoice::FUSE, palette);
+            peak(&mut voice, 4_800);
+            voice.target(0, palette);
+            assert!(peak(&mut voice, 145) <= fuse_peak * 1.1);
+            assert_eq!(voice.sample(), 0.);
         }
     }
 

@@ -454,8 +454,26 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             ]
         })
         .or_else(|| cx.window_layout("word-download"));
+    let fuse_lines = s.diffuse_lines(cx);
+    let hit_lines = fuse_lines.clone();
     let mut root = col()
+        .on_window_focus(|s: &mut State, focused, tx| {
+            if !focused {
+                s.leave_diffuse();
+                tx.instant();
+            }
+        })
+        .on_pointer_move_local(|s: &mut State, p, tx| s.diffuse_pointer(p.pressing, tx))
         .on_any_press(move |s: &mut State, button, p, tx| {
+            let primary = button == rune::PointerButton::Primary;
+            let on_selection = primary
+                && hit_lines.iter().any(|&[x, y, w, h]| {
+                    p.window_x >= x
+                        && p.window_x < x + w
+                        && p.window_y >= y.max(32.)
+                        && p.window_y < y + h
+                });
+            s.diffuse_down(on_selection, tx);
             s.finish_word_press(Outcome::Deviated);
             s.word_press =
                 button == rune::PointerButton::Primary && s.over_word(p.window_x, p.window_y);
@@ -542,7 +560,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if !s.editing_context() {
         root = s.word_overlays(root, cx);
-        root = s.diffuse_hint(root, cx);
+        root = s.diffuse_overlay(root, &fuse_lines, [w, h]);
     }
     let mut root = root.child(titlebar);
     if s.editing_context() {

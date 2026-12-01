@@ -4,7 +4,8 @@ use super::{Palette, TAU, bent_cosine};
 
 pub(super) struct TextureVoice {
     rate: f32,
-    target: f32,
+    target: usize,
+    gain: f32,
     density: f32,
     level: f32,
     palette: Palette,
@@ -21,6 +22,7 @@ impl TextureVoice {
     // Zero means stopped. One means still running but with no masked tokens
     // left (e.g. between the last state and the final text frame).
     pub(super) const FULL: usize = 1025;
+    pub(super) const FUSE: usize = Self::FULL + 1;
 
     pub(super) fn density(masked: usize, total: usize) -> usize {
         1 + ((masked.min(total) as f32 / total.max(1) as f32) * 1024.).round() as usize
@@ -29,7 +31,8 @@ impl TextureVoice {
     pub(super) fn new(rate: f32) -> Self {
         Self {
             rate,
-            target: 0.,
+            target: 0,
+            gain: 0.,
             density: 1.,
             level: 0.,
             palette: Palette::Warm,
@@ -51,12 +54,13 @@ impl TextureVoice {
         if state != 0 && self.level == 0. {
             self.palette = palette;
             self.density = 1.;
+            self.gain = if state == Self::FUSE { 0.22 } else { 1. };
         }
-        self.target = state as f32;
+        self.target = state;
     }
 
     pub(super) fn sample(&mut self) -> f32 {
-        if self.target == 0. {
+        if self.target == 0 {
             if self.level == 0. {
                 return 0.;
             }
@@ -64,7 +68,10 @@ impl TextureVoice {
             self.level = (self.level - 1. / (0.003 * self.rate)).max(0.);
         } else {
             self.level = (self.level + 1. / (0.014 * self.rate)).min(1.);
-            self.density += self.smooth * ((self.target - 1.) / 1024. - self.density);
+            let density = (self.target.min(Self::FULL) - 1) as f32 / 1024.;
+            let gain = if self.target == Self::FUSE { 0.22 } else { 1. };
+            self.gain += self.smooth * (gain - self.gain);
+            self.density += self.smooth * (density - self.density);
         }
 
         let d = self.density;
@@ -91,6 +98,6 @@ impl TextureVoice {
             };
             self.held = body * (0.48 + 0.52 * grain) * (0.024 + 0.025 * d);
         }
-        self.held * self.level
+        self.held * self.level * self.gain
     }
 }

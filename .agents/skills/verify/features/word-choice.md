@@ -6,7 +6,7 @@ Hovering a word underlines it; clicking it opens a compact row of alternatives a
 
 - `hover`: a 1 px underline under the word.
 - `missing`: `word-download-glyph` reads `↓ 3.4 GB`; click `word-download` to install, then the same element shows progress. On success `word-list` opens if still on that word.
-- `menu`: the click opens `word-list` in `choice-space`, with `label-N` choices and `index-N` percentages. The gap grows and collapses below `word-anchor`; choices wrap at narrow widths, not over text. Grammar marks and `surprise-<byte>` indices on other words move with the text.
+- `menu`: the click opens `word-list` in `choice-space`, with `label-N` choices and `index-N` percentages (whole percentages, `<1%` below one percent, matching Surprise). The gap grows and collapses below `word-anchor`; choices wrap at narrow widths, not over text. Grammar marks and `surprise-<byte>` indices on other words move with the text.
 - `keep`: Down then Enter replaces the word as one undo step.
 - `restore`: Down then Esc puts the original back.
 - `surprise`: Cmd+P shows `surprise-<byte>` percentages and a caption.

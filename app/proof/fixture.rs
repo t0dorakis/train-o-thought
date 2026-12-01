@@ -352,6 +352,11 @@ fn handle(mut conn: TcpStream, shared: &Mutex<Data>) -> io::Result<()> {
                     200,
                     json!({"id":"none","suggestion":"","model":"","ms":0}),
                 ),
+                "/alternatives" => reply(
+                    conn,
+                    200,
+                    json!({"p_original":0.02,"alternatives":[{"word":"strolling","p":0.004}]}),
+                ),
                 _ => reply(conn, if method == "GET" { 404 } else { 200 }, json!({})),
             };
         }

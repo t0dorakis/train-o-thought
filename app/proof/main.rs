@@ -19,6 +19,7 @@ fn main() {
     match args.next().as_deref() {
         Some("check") => checks::all(),
         Some("choices") => choices::check(),
+        Some("diffusion") => diffusion::check(),
         Some("snap") => snap(),
         Some("installs") => installs::check(),
         Some("settings") => settings::check(),
@@ -27,7 +28,7 @@ fn main() {
         Some("look") => look(args.collect()),
         Some("journey") => journey::run(args.collect()),
         _ => panic!(
-            "usage: tot-proof check|choices|settings|navigation|scroll|installs|snap|look|journey"
+            "usage: tot-proof check|choices|diffusion|settings|navigation|scroll|installs|snap|look|journey"
         ),
     }
 }

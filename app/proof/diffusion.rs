@@ -30,10 +30,19 @@ fn run(
         ],
         ..Run::default()
     }
-    .drive(format!("diffuse-{name}"), initial, events, at)
-    .check(expected, rendered, None, false);
+    .drive(format!("diffuse-{name}"), initial, events, at);
+    let cap = if name == "auto" {
+        assert_eq!(cap.draft, expected);
+        assert!(!contains(&cap.nodes, "ghost"));
+        cap
+    } else {
+        cap.check(expected, rendered, None, false)
+    };
     let cues = cap.cues();
     match name {
+        "cancel-copy" | "cancel-key" | "cancel-outside" => {
+            assert!(cues.contains(&"Fuse") && !cues.contains(&"Dissolve"));
+        }
         "keep" | "text-only" => {
             assert!(cues.contains(&"RewriteDown") && cues.last() == Some(&"RewriteKeep"));
             if name == "text-only" {
@@ -57,91 +66,73 @@ fn requests(server: &Server) -> Vec<Value> {
         .collect()
 }
 
-fn anchor(nodes: &Value) -> [f64; 4] {
-    nodes
-        .as_object()
-        .unwrap()
-        .iter()
-        .filter(|(k, _)| k.starts_with("diffuse-hint-at-"))
-        .map(|(_, n)| rect(n))
-        .min_by(|a, b| a[1].total_cmp(&b[1]).then(b[0].total_cmp(&a[0])))
-        .unwrap()
-}
-
 fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }
 
 pub fn check() {
     let select = json!({"t":0.2,"type":"drag","x":293,"y":126,"dx":296,"dur":0.3});
-    let click = press(1.3, "diffuse-hint");
+    let click = point(1.3, "click", 540., 126.); // Ahead of the burned part.
     let go = key(1.3, "Tab");
     let no_edit =
         |name, events: &[Value], at| run(name, events, at, STORY, STORY, None, Mode::States);
-    let absent = |n: &Value| !contains(n, "diffuse-hint");
+    let absent = |n: &Value| !prefixed(n, "diffuse-fuse-");
     let selection = |n: &Value, start, end| n["editor"]["selection"] == json!([start, end]);
-    let (n, asked) = no_edit("pause", std::slice::from_ref(&select), 0.9);
-    assert!(
-        asked.is_empty() && absent(&n) && !contains(&n, "diffuse-list") && selection(&n, 11, 40)
+    let (n, asked) = no_edit("settle", std::slice::from_ref(&select), 0.72);
+    assert!(asked.is_empty() && absent(&n) && selection(&n, 11, 40));
+    let (n, asked) = no_edit(
+        "held",
+        &[
+            point(0.2, "down", 293., 126.),
+            point(0.45, "move", 589., 126.),
+        ],
+        1.8,
     );
-    let (n, asked) = no_edit("hint", std::slice::from_ref(&select), 2.6);
-    assert!(asked.is_empty() && !contains(&n, "diffuse-list") && selection(&n, 11, 40));
-    let end = anchor(&n);
-    let glyph = &n["diffuse-hint-glyph"];
-    let g = rect(glyph);
-    assert_eq!(glyph["text"], "▒");
-    assert_eq!(glyph["color"], "#5c5c5cff");
-    assert!((end[0] + end[2] - 2. ..=end[0] + end[2] + 4.).contains(&g[0]));
-    assert!(g[1] + g[3] <= end[1] + end[3] / 2.);
-    for field in ["label", "text"] {
-        assert!(
-            n["diffuse-hint"][field]
-                .as_str()
-                .unwrap_or_default()
-                .is_empty()
-        );
+    assert!(asked.is_empty() && absent(&n) && selection(&n, 11, 40));
+    let mut previous_width = 0.;
+    for (name, at) in [("burn-start", 0.95), ("burn-late", 1.44)] {
+        let (n, asked) = no_edit(name, std::slice::from_ref(&select), at);
+        assert!(asked.is_empty() && selection(&n, 11, 40));
+        let [x, y, w, h] = rect(&n["diffuse-fuse-0"]);
+        let [left, top, width, height] = rect(&n["diffuse-hit-0"]);
+        assert_eq!((x, y + h, h), (left, top + height, 2.));
+        assert!(w > previous_width && w < width);
+        previous_width = w;
     }
     let para = "Rain fell hard on the platform. We were walking at the river with our coats open and nobody said a word for a long time. Then night came.";
-    let (n, asked) = run(
-        "hint-wrap",
-        &[json!({"t":0.2,"type":"drag","x":283,"y":126,"dx":10,"dy":56,"dur":0.3})],
-        1.6,
-        para,
-        para,
-        None,
-        Mode::States,
-    );
-    let end = anchor(&n);
-    let g = rect(&n["diffuse-hint-glyph"]);
-    assert!(
-        asked.is_empty()
-            && n["editor"]["selection"][1].as_i64().unwrap()
-                - n["editor"]["selection"][0].as_i64().unwrap()
-                > 64
-    );
-    assert!(
-        n.as_object()
-            .unwrap()
-            .iter()
-            .filter(|(k, _)| k.starts_with("diffuse-hint-at-"))
-            .all(|(_, v)| rect(v)[1] >= end[1])
-    );
-    assert!(end[0] + end[2] - 2. <= g[0] && g[1] + g[3] <= end[1] + end[3] / 2.);
-    let (n, asked) = no_edit(
-        "hint-hover",
-        &[
-            select.clone(),
-            json!({"t":1.4,"type":"move","key":"diffuse-hint"}),
-        ],
-        1.6,
-    );
-    assert_eq!(n["diffuse-hint-glyph"]["color"], "#e6e6e6ff");
-    assert!(asked.is_empty());
+    let drag = json!({"t":0.2,"type":"drag","x":283,"y":126,"dx":10,"dy":56,"dur":0.3});
+    for (name, at) in [("wrap-first", 1.1), ("wrap-second", 1.51)] {
+        let (n, asked) = run(
+            name,
+            std::slice::from_ref(&drag),
+            at,
+            para,
+            para,
+            None,
+            Mode::States,
+        );
+        assert!(asked.is_empty() && contains(&n, "diffuse-hit-1"));
+        let first = rect(&n["diffuse-fuse-0"]);
+        let first_width = rect(&n["diffuse-hit-0"])[2];
+        if name == "wrap-first" {
+            assert!(first[2] < first_width && !contains(&n, "diffuse-fuse-1"));
+        } else {
+            let second = rect(&n["diffuse-fuse-1"]);
+            let hit = rect(&n["diffuse-hit-1"]);
+            assert_eq!(first[2], first_width);
+            assert_eq!(second[0], hit[0]);
+            assert!(second[1] > first[1] && second[2] > 0. && second[2] < hit[2]);
+        }
+    }
+    let (n, asked) = no_edit("auto", std::slice::from_ref(&select), 2.0);
+    assert_eq!(asked.len(), 1);
+    assert!(absent(&n) && contains(&n, "diffuse-list"));
     let first = STORY.replace(SPAN, ALTS[0]);
-    for (name, start, list) in [
-        ("hint-click", click.clone(), true),
-        ("hint-tab", go.clone(), true),
-        ("hint-early-tab", key(0.8, "Tab"), false),
+    for (name, start) in [
+        ("burn-click", click.clone()),
+        ("early-click", point(0.7, "click", 350., 126.)),
+        ("burn-tab", go.clone()),
+        ("early-tab", key(0.7, "Tab")),
     ] {
         let (n, asked) = run(
             name,
@@ -152,7 +143,7 @@ pub fn check() {
             Some(&first),
             Mode::States,
         );
-        assert!(asked.len() == 1 && absent(&n) && (!list || contains(&n, "diffuse-list")));
+        assert!(asked.len() == 1 && absent(&n) && contains(&n, "diffuse-list"));
     }
     for (name, action, expected) in [
         (
@@ -174,9 +165,21 @@ pub fn check() {
         assert!(absent(&n) && asked.is_empty());
     }
     let shift = |t| json!({"t":t,"type":"key","name":"Right","shift":true});
-    let (n, asked) = no_edit("hint-shift", &[select.clone(), shift(1.4)], 1.6);
+    let (n, asked) = no_edit("new-selection-settles", &[select.clone(), shift(1.4)], 1.6);
     assert!(absent(&n) && asked.is_empty() && (selection(&n, 11, 41) || selection(&n, 41, 11)));
+    let (n, asked) = no_edit(
+        "drag-from-selection",
+        &[
+            select.clone(),
+            json!({"t":1.0,"type":"drag","x":365,"y":126,"dx":61,"dur":0.3}),
+        ],
+        2.2,
+    );
+    assert!(absent(&n) && asked.is_empty() && selection(&n, 18, 24));
     for (name, actions, at) in [
+        ("cancel-outside", vec![point(1.4, "down", 800., 200.)], 2.2),
+        ("cancel-key", vec![key(1.4, "F1")], 2.2),
+        ("cancel-copy", vec![cmd(1.4, "c"), key(1.6, "Tab")], 2.2),
         ("hint-collapse", vec![key(1.4, "Left")], 1.6),
         (
             "hint-escape",
@@ -191,12 +194,10 @@ pub fn check() {
     ] {
         let (n, asked) = no_edit(name, &add(std::slice::from_ref(&select), actions), at);
         assert!(absent(&n) && asked.is_empty());
-        if name == "hint-escape" {
+        if matches!(name, "hint-escape" | "cancel-copy" | "cancel-key") {
             assert!(selection(&n, 11, 40));
         }
     }
-    let (n, asked) = no_edit("hint-copy", &[select.clone(), cmd(1.4, "c")], 1.6);
-    assert!(!absent(&n) && asked.is_empty() && selection(&n, 11, 40));
     let lint = format!("{STORY} This is an test.");
     let (n, _) = run(
         "hint-quiet",
@@ -222,7 +223,7 @@ pub fn check() {
         !scores.is_empty()
             && scores
                 .into_iter()
-                .all(|r| !overlaps(r, rect(&n["diffuse-hint-glyph"])))
+                .all(|r| !overlaps(r, rect(&n["diffuse-fuse-0"])))
     );
     let n = Run {
         fake: Some(""),
@@ -274,7 +275,7 @@ pub fn check() {
         rows.sort_by(|a, b| a["key"].as_str().cmp(&b["key"].as_str()));
         let rows = strings(&rows, "diffuse-alt-");
         let cues = cap.cues();
-        assert!(cues.starts_with(&["RewriteMark", "Dissolve"]), "{cues:?}");
+        assert!(cues.starts_with(&["Fuse", "Dissolve"]), "{cues:?}");
         match name {
             "dissolve" => {
                 assert!(middle.chars().all(|c| c == ' ' || NOISE.contains(c)));
@@ -354,8 +355,13 @@ pub fn check() {
     );
     let (n, asked) = no_edit(
         "escape",
-        &[select.clone(), go.clone(), key(2.1, "Escape")],
-        3.3,
+        &[
+            select.clone(),
+            go.clone(),
+            key(2.1, "Escape"),
+            key(2.3, "Tab"),
+        ],
+        3.6,
     );
     assert!(
         !contains(&n, "diffuse-list") && absent(&n) && selection(&n, 11, 40) && asked.len() == 1
@@ -373,8 +379,15 @@ pub fn check() {
     assert!(!contains(&n, "diffuse-list") && (selection(&n, 11, 41) || selection(&n, 41, 11)));
     let mut short = select.clone();
     short["dx"] = json!(72);
-    let (n, asked) = no_edit("short", &[short], 2.);
-    assert!(asked.is_empty() && !contains(&n, "diffuse-list") && absent(&n));
+    let (n, asked) = no_edit("two-words", &[short.clone()], 2.);
+    assert!(selection(&n, 11, 18) && asked.is_empty() && absent(&n));
+    let (n, asked) = no_edit(
+        "two-word-menu",
+        &[short, point(1.8, "click", 307., 126.)],
+        2.2,
+    );
+    assert!(asked.is_empty() && contains(&n, "word-list") && absent(&n));
+    assert_eq!(n["index-1"]["text"], "<1%");
     let mut last = vec![];
     for at in [1.31, 1.35, 1.5, 1.9] {
         let (n, asked) = run(
@@ -402,6 +415,6 @@ pub fn check() {
     );
     assert!(!contains(&n, "diffuse-list"));
     println!(
-        "Diffusion replay passed (pause, mark, selection, dissolve, rewrite and cancellation)"
+        "Diffusion replay passed (settle, held drag, wrapped fuse, click/Tab/auto, restore and cancellation)"
     );
 }

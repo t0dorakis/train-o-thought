@@ -554,7 +554,7 @@ fn completion() {
         strings(&cap.ordered, "label-"),
         ["walking", "waiting", "standing", "sitting"]
     );
-    assert_eq!(strings(&cap.ordered, "index-"), ["2%", "16%", "3%", ".4%"]);
+    assert_eq!(strings(&cap.ordered, "index-"), ["2%", "16%", "3%", "<1%"]);
     let down = add(&opened, [key(0.6, "Down")]);
     let cap = Run {
         env: &[("TOT_PROOF_SOUND", "trace")],

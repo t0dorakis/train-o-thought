@@ -247,7 +247,6 @@ impl Phrase {
         use Color::*;
         use Cue::*;
         let (color, notes): (_, &[(i8, u16, u16)]) = match cue {
-            RewriteMark => (Tine, &[(2, 0, 44), (4, 16, 54)]),
             Dissolve => (Breath, &[(-5, 0, 180)]),
             Land => {
                 let mut phrase = Self::new(Bloom, rate, 0.064, &[(0, 0, 194)]);
