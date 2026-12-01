@@ -1,0 +1,265 @@
+<title>Rewrite Trigger Variants</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* Rewrite trigger variants for Train of Thought: each frame is the live editor at real type size.
+   page #0b0b0b, editor #000, ink #E6E6E6, ghost #5C5C5C, quiet selection ground #2A2A2A. Geist Mono only. */
+:root{color-scheme:dark;--page:#0b0b0b;--ground:#000;--ink:#E6E6E6;--ghost:#5C5C5C;--quiet:#2A2A2A;--press:#3a3a3a;--dim:#333;--note:#8a8a8a;--hover:#9a9a9a;--rule:#222}
+*{box-sizing:border-box;min-width:0}
+i{font-style:normal}
+body{margin:0;background:#0b0b0b;background:var(--page);color:var(--ink);font:15px/1.6 "Geist Mono",ui-monospace,Menlo,monospace;overflow-x:clip;padding-block:40px 64px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1160px;margin:0 auto;padding-inline:clamp(0px,3vw,40px)}
+h1{font-size:clamp(26px,4vw,40px);line-height:1.1;letter-spacing:-.02em;font-weight:400;margin:0 0 12px}
+.lede{color:var(--note);max-width:72ch;margin:0 0 8px}
+.keys{color:var(--note);margin:0 0 40px;font-size:13px}
+.keys b{color:var(--ink);font-weight:400}
+section{margin:0 0 56px}
+.head{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;margin-bottom:6px}
+.head h2{font-size:18px;font-weight:700;margin:0}
+.head .tag{color:var(--note)}
+.desc{color:var(--note);margin:0 0 12px;max-width:80ch}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.tools button{font:inherit;font-size:12px;line-height:20px;color:var(--note);background:none;border:1px solid var(--rule);padding:2px 8px;cursor:pointer}
+.tools button:hover{color:var(--ink);border-color:var(--ghost)}
+.tools button:focus-visible{outline:1px solid var(--ghost);outline-offset:2px}
+.pc{display:grid;gap:2px;color:var(--note);font-size:13px;margin-top:12px;max-width:80ch}
+.fw{container:fr/inline-size}
+.frame{position:relative;background:var(--ground);outline:none;font-size:16px;line-height:28px;font-feature-settings:"liga" 0,"calt" 0;-webkit-user-select:none;user-select:none;overflow:hidden}
+.frame.kb:focus{box-shadow:inset 0 0 0 1px var(--quiet)}
+.under,.ov{position:absolute;inset:0;pointer-events:none}
+.ov>*{pointer-events:auto}
+.page{position:relative;padding:44px 24px 36px 48px}
+.para{margin:0;max-width:64ch;-webkit-user-select:text;user-select:text;cursor:text}
+.para::selection{background:transparent;color:inherit}
+.frame.hand .para{cursor:pointer}
+.foot{padding:0 24px 0 48px;font-size:12px;line-height:20px}
+.foot:not(:empty){padding-bottom:28px}
+@container fr (max-width:640px){.page{padding:36px 16px 24px}.foot{padding:0 16px}}
+.gr{position:absolute;background:var(--quiet)}
+.dz{--dc:var(--ghost);background-image:repeating-conic-gradient(var(--dc) 0 25%,transparent 0 50%);background-size:2px 2px}
+.ov .trig,.ov .fuse,.foot .trig{animation:fi .2s ease-out}
+@keyframes fi{from{opacity:0}}
+.trig.is-focus,.frame.kb:focus .trig{outline:1px solid var(--ghost);outline-offset:3px}
+/* 0 today */
+.m0{position:absolute;font-size:11px;line-height:12px;color:var(--ghost);cursor:pointer;padding:2px 3px;margin:-2px -3px}
+.m0:hover,.m0.is-hover{color:var(--ink)}
+.m0.is-pressed{color:var(--ink);background:var(--quiet)}
+/* 1 margin tab */
+.tab{position:absolute;width:6px;height:16px;cursor:pointer;transition:width .12s}
+.tab::after{content:"";position:absolute;inset:-6px -10px -6px -8px}
+.tab:hover,.tab.is-hover{--dc:var(--ink);width:8px}
+.tab.is-pressed{background:var(--ink);width:8px}
+/* 2 selection is the control */
+.under.hot .gr::before,.mg.v2.is-hover::before,.mg.v2.is-pressed::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background-image:repeating-conic-gradient(var(--hover) 0 25%,transparent 0 50%);background-size:2px 2px}
+.under.hot .gr.gl::after,.mg.v2.is-hover::after,.mg.v2.is-pressed::after{content:"";position:absolute;top:0;bottom:0;right:-4px;width:3px;background-image:repeating-conic-gradient(var(--hover) 0 25%,transparent 0 50%);background-size:2px 2px}
+.under.press .gr,.mg.v2.is-pressed{background:var(--press)}
+.frame[data-v="2"].kb:focus .gr,.frame[data-v="3"].kb:focus .gr,.frame[data-v="5"].kb:focus .gr,.mg.is-focus.own{outline:1px solid var(--ghost);outline-offset:2px}
+/* 3 companion */
+.comp{position:absolute;display:none;width:7px;height:5px;pointer-events:none;--dc:var(--hover)}
+.comp.is-pressed{background:var(--ink)}
+/* 4 keyboard first */
+.hint{position:absolute;font-size:11px;line-height:16px;color:var(--ghost);white-space:nowrap;cursor:pointer;transition:opacity .6s,color .12s}
+.hint.inl{position:static;display:inline-block;margin:0 0 20px}
+.hint:hover,.hint.is-hover{color:var(--ink)}
+.hint.is-pressed{color:var(--ink);background:var(--quiet)}
+.hint.gone{opacity:0;pointer-events:none}
+/* 5 fuse */
+.fuse{position:absolute;height:2px;pointer-events:none}
+.fuse.hov,.fuse.is-hover{--dc:var(--hover)}
+.fuse.hov.lastf::after{content:"";position:absolute;right:-1px;top:-1px;width:2px;height:4px;background:var(--ink)}
+.fuse.is-pressed{background:var(--ink)}
+/* 6 notch */
+.under.notched .g0,.mg.nt::before{clip-path:polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,0 100%)}
+.notch{position:absolute;width:14px;height:14px;cursor:pointer}
+.notch .nf{position:absolute;right:0;top:0;width:8px;height:8px;clip-path:polygon(0 0,100% 0,100% 100%);--dc:transparent}
+.notch:hover .nf,.notch.is-hover .nf{--dc:var(--hover)}
+.notch.is-pressed .nf{background:var(--ink)}
+.notch.is-focus,.frame.kb:focus .notch{outline:none}.notch.is-focus .nf,.frame.kb:focus .notch .nf{--dc:var(--ghost)}
+/* 7 empty slots */
+.slots{position:absolute;padding:4px 10px 0 0;cursor:pointer;width:200px}
+.slots.inl{position:static;padding:0 0 12px;width:auto}
+.sl{height:20px;margin-bottom:8px;position:relative}
+.sl::before{content:"";position:absolute;left:0;top:10px;height:1px;width:var(--w);background:repeating-linear-gradient(90deg,var(--ghost) 0 1px,transparent 1px 4px)}
+.slots:hover .sl::before,.slots.is-hover .sl::before{top:9px;height:2px;background:repeating-conic-gradient(var(--hover) 0 25%,transparent 0 50%) 0 0/2px 2px}
+.slots.is-pressed .sl::before{top:9px;height:2px;background:var(--ink)}
+/* rewrites, rail and fallback */
+.spn{background:var(--quiet)}
+.spn b,.rw b{font-weight:400}
+.spn u,.rw u{text-decoration:none;color:var(--ghost)}
+.rail{position:absolute;font-size:12px;line-height:20px}
+.rail.inl{position:static;padding-top:4px}
+.rw{margin-bottom:8px;color:var(--ghost);cursor:pointer;white-space:normal}
+.rw b{color:var(--ghost)}
+.rw.on b{color:var(--ink)}
+.rw:not(.on) u{color:var(--dim)}
+.rw:not(.on):hover b{color:var(--hover)}
+/* word menu */
+.wm{position:absolute;animation:fi .2s ease-out;background:var(--ground);font-size:14px;line-height:24px;padding:4px 12px 6px 0;color:var(--ghost)}
+.wm div:first-child{color:var(--ink)}
+/* states strip */
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px}
+.st{background:var(--ground)}
+.mini{position:relative;height:60px;font-size:13px;line-height:22px;padding:18px 12px 0;white-space:nowrap;overflow:hidden}
+.mg{position:relative;display:inline-block;background:var(--quiet);z-index:0}
+.mg.nt{background:none}
+.mg.nt::before{content:"";position:absolute;inset:0;background:var(--quiet);z-index:-1}
+.mini .slots{width:44px;padding:0}
+.mini .sl{height:8px;margin:0 0 4px}
+.mini .sl::before{top:4px}
+.mini .slots:hover .sl::before,.mini .slots.is-hover .sl::before,.mini .slots.is-pressed .sl::before{top:3px}
+.st label{display:block;font-size:11px;line-height:16px;color:var(--note);padding:0 12px 8px}
+.rec{border-top:1px solid var(--rule);padding-top:24px;color:var(--note);max-width:80ch}
+.rec b{color:var(--ink);font-weight:400}
+</style>
+<div class="wrap">
+<h1>Rewrite trigger</h1>
+<p class="lede">Seven ways to offer a rewrite of the held selection, plus today's mark for reference. Every frame is the live editor. Drag across three or more words and hold still for 0.7 s. Then use that frame's trigger, or press Tab. One or two words get the word menu and no trigger.</p>
+<p class="keys"><b>drag</b> select · <b>tab</b> or <b>click</b> rewrite · <b>↑ ↓</b> choose · <b>enter</b> keep · <b>esc</b> restore</p>
+<div id="app"></div>
+<section class="rec" id="rec"><p><b>Recommendation: 1, margin tab.</b> It never touches the words. The press and the result share one place, so the first click teaches where rewrites land. Tab stays the fast path. If the single tab feels too abstract, 7 says the same thing more literally.</p></section>
+</div>
+<script>
+const PARA="We were walking at the river when the rain began, slowly at first and then all at once. The water turned the colour of old pewter, and the far bank disappeared behind a grey curtain. Nobody said anything for a long time. Es war still, nur das Wasser sprach. I remember thinking that this was the kind of evening you only understand years later.";
+const CUR={
+"We were walking at the river when the rain began, slowly at first and then all at once.":["We were by the river when the rain came, slowly, then all at once.","The rain found us at the river, a few drops and then everything.","We walked along the river as the rain began, gently, then at once."],
+"The water turned the colour of old pewter, and the far bank disappeared behind a grey curtain.":["The water went the colour of old pewter; the far bank vanished behind grey.","The river dulled to pewter and the far bank slipped behind a grey curtain.","Pewter water, and the far bank gone behind a curtain of grey."],
+"Nobody said anything for a long time.":["For a long time, nobody spoke.","None of us said a word for a while.","We stayed quiet for a long time."],
+"Es war still, nur das Wasser sprach.":["Es war still, nur das Wasser redete.","Alles schwieg, nur das Wasser sprach.","Still war es, nur der Fluss sprach."],
+"I remember thinking that this was the kind of evening you only understand years later.":["I remember thinking this was an evening you understand only years later.","I thought then that this was the kind of evening you grasp years later.","Even then I knew I would only understand this evening years later."]};
+const SYN={walking:["strolling","wandering"],river:["water","stream"],rain:["storm","shower"],began:["started","came"],slowly:["softly","gently"],water:["river","current"],turned:["went","became"],colour:["shade","tone"],old:["worn","dull"],disappeared:["vanished","faded"],far:["distant","other"],grey:["pale","dull"],curtain:["veil","sheet"],nobody:["no one","none of us"],said:["spoke","offered"],anything:["a word","much"],time:["while","stretch"],remember:["recall","remember"],thinking:["feeling","sensing"],evening:["night","dusk"],understand:["grasp","see"],kind:["sort","type"],once:["together","one"],bank:["shore","side"],pewter:["tin","lead"],still:["ruhig","leise"],wasser:["Fluss","Meer"],sprach:["redete","rauschte"],years:["decades","years"],later:["on","after"]};
+const G="░▒▓█",noise=()=>G[(Math.random()*4)|0];
+const esc=s=>s.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const words=s=>s.trim().split(/\s+/).filter(Boolean).length;
+const cap=(w,x)=>/^[A-ZÄÖÜ]/.test(w)?x[0].toUpperCase()+x.slice(1):x;
+function swap(t,i){return t.replace(/[A-Za-zÄÖÜäöüß]+/g,w=>{const s=SYN[w.toLowerCase()];return s?cap(w,s[i]):w})}
+function trim(t){const r=t.replace(/\b(just|only|all|that|then|old|far|slowly|at first|anything)\b\s?/gi,"").replace(/\s+([,.;])/g,"$1").replace(/\s{2,}/g," ").replace(/^,\s*/,"").trim();return r?cap(t,r):r}
+function gen(o){const lead=o.match(/^\s*/)[0],trail=o.match(/\s*$/)[0],k=o.trim();let out=CUR[k]?[...CUR[k]]:[swap(k,0),swap(k,1),trim(k)];const seen=new Set([k]);out=out.filter(r=>r&&!seen.has(r)&&seen.add(r));if(!out.length)out=[k.replace(/\s+/g," ").split(" ").reverse().join(" ")];return out.slice(0,3).map(r=>lead+r+trail)}
+function ranks(t){const c=[...t];const k=c.map((ch,i)=>({i,v:Math.random()+(/\s/.test(ch)?-1:/[.,;:!?'-]/.test(ch)?-.6:0)}));k.sort((a,b)=>a.v-b.v);const r=Array(c.length);k.forEach((o,j)=>r[o.i]=j);return r}
+function rowHTML(row){const c=[...row.t];const n=Math.floor(row.p*c.length+1e-9);return c.map((ch,i)=>row.r[i]<n?"<b>"+esc(ch)+"</b>":(ch===" "?" ":"<u>"+noise()+"</u>")).join("")}
+const R='role="button" aria-label="Rewrite selection"';
+const VARS=[
+{n:"0",name:"Today",tag:"▒ above the end",desc:"Reference. An 11 px dithered block sits at the top right of the selection's first line. Click it or press Tab.",plus:"Close to the words; already built.",minus:"Reads as a stray glyph in the leading, easy to miss or take for noise. It sits far from where the rewrites appear."},
+{n:"1",name:"Margin tab",tag:"trigger and results share one place",desc:"A small dithered tab appears in the right margin, level with the selection's first line. The rewrites land exactly there. In a narrow window the tab sits in the right edge and the rewrites drop below the paragraph.",plus:"Never touches text. Teaches where results will appear. One stable column for everything diffusion does.",minus:"On wide windows the pointer travels to the margin."},
+{n:"2",name:"Selection is the control",tag:"grain edge on hover",desc:"Nothing new appears. Hovering the held selection grains its top edge and its right end, and the pointer becomes a hand. Click the selection or press Tab. Dragging from inside it starts a new selection.",plus:"No added object, and the largest possible target.",minus:"Invisible until hover. Clicking a selection usually means deselect, so it works against habit."},
+{n:"3",name:"Pointer companion",tag:"a grain rides the top edge",desc:"While the pointer is over the selection, a tiny grain follows it along the top edge of the hovered line. Click anywhere on the selection or press Tab.",plus:"The cue is always where the pointer already is.",minus:"It moves, which is louder than it looks. Nothing shows at rest."},
+{n:"4",name:"Keyboard first",tag:"tab ▒ twice, then nothing",desc:"No button. The first two offers show a faint 'tab ▒' in the margin that fades after 2.5 s; it can be clicked while visible. After that only Tab starts a rewrite.",plus:"The quietest surface. Matches Tab for ghost completion.",minus:"Mouse writers lose the feature once the hint stops; discovery rests on two hints."},
+{n:"5",name:"Grain fuse",tag:"an underline that burns while you rest on it",desc:"A short grain stub sits under the start of the selection. While the pointer rests on the selection it burns along; click to start at once, or let it reach the end (about 1.6 s). Moving away lets it cool back.",plus:"Shows progress toward the action; a calm, slow commitment.",minus:"Starting by itself breaks today's rule that nothing starts on its own. Close to grammar's dotted underline."},
+{n:"6",name:"Corner notch",tag:"a dog-ear on the selection",desc:"The selection ground loses its top-right corner. Hovering fills the cut with grain. Click it or press Tab.",plus:"Part of the selection itself; no glyph floats in the text.",minus:"Small target (14 px). Subtle on low-contrast displays."},
+{n:"7",name:"Empty slots",tag:"the three rows before they exist",desc:"Three faint dotted rules appear in the margin where the three rewrites will land. Hovering turns them to grain. Click any of them or press Tab, and they crystallize into the real rows.",plus:"Shows what will happen and where; the trigger becomes the result.",minus:"Three objects instead of one. Heavier in a narrow window, where the slots sit below the paragraph."}];
+const T="the river.";
+function mini(v,st){switch(v){
+case 0:return `<span class="mg">${T}<i class="trig m0 ${st}" style="right:-11px;top:-11px">▒</i></span>`;
+case 1:return `<span class="mg">${T}</span><i class="trig tab dz ${st}" style="right:16px;top:21px"></i>`;
+case 2:return `<span class="mg v2 own ${st}">${T}</span>`;
+case 3:return `<span class="mg own ${st}">${T}${st&&st!=="is-focus"?`<i class="comp dz ${st}" style="display:block;left:34px;top:-1px"></i>`:""}</span>`;
+case 4:return `<span class="mg">${T}</span><span class="trig hint ${st}" style="right:10px;top:21px">tab ▒</span>`;
+case 5:{const w={"":12,"is-hover":60,"is-focus":12,"is-pressed":100}[st];return `<span class="mg own ${st}">${T}<i class="fuse dz ${st}${st==="is-hover"?" hov lastf":""}" style="left:0;top:23px;width:${w}%"></i></span>`}
+case 6:return `<span class="mg nt">${T}<i class="trig notch ${st}" style="right:0;top:0"><b class="nf dz"></b></i></span>`;
+case 7:return `<span class="mg">${T}</span><div class="trig slots ${st}" style="right:10px;top:12px"><div class="sl" style="--w:5ch"></div><div class="sl" style="--w:3.5ch"></div><div class="sl" style="--w:4.5ch"></div></div>`}}
+class Ed{
+constructor(v,root){Object.assign(this,{v,root,f:root.querySelector(".frame")});const f=this.f;this.under=f.querySelector(".under");this.ov=f.querySelector(".ov");this.p=f.querySelector(".para");this.foot=f.querySelector(".foot");
+ this.text=PARA;this.p.textContent=PARA;this.sel=null;this.offer=false;this.wm=false;this.mode=null;this.sup=new Set();this.hints=2;this.hint=0;this.si=0;this.fz=.06;this.hov=false;this.ver=0;
+ f.addEventListener("mousedown",e=>this.down(e));f.addEventListener("mousemove",e=>this.move(e));f.addEventListener("mouseleave",()=>this.unhover());f.addEventListener("keydown",e=>this.key(e));
+ root.querySelector(".tools").addEventListener("click",e=>this.tool(e))}
+get node(){return this.p.firstChild}
+off(c,o){const r=document.createRange();r.setStart(this.p,0);r.setEnd(c,o);return r.toString().length}
+readSel(){const s=getSelection();if(!s.rangeCount||s.isCollapsed)return null;const r=s.getRangeAt(0);if(!this.p.contains(r.startContainer)||!this.p.contains(r.endContainer))return null;const a=this.off(r.startContainer,r.startOffset),b=this.off(r.endContainer,r.endOffset);return b>a?{s:a,e:b}:null}
+key0(){return this.ver+":"+this.sel.s+":"+this.sel.e}
+selText(){return this.text.slice(this.sel.s,this.sel.e)}
+eligible(){if(!this.sel)return false;const t=this.selText();return words(t)>=3&&t.length<=300&&!this.sup.has(this.key0())}
+geom(){const F=this.f.getBoundingClientRect(),P=this.p.getBoundingClientRect(),fw=F.width,pr=P.right-F.left,wide=fw-pr>=280;return{F,P,fw,pr,wide,rx:wide?pr+48:null,lh:parseFloat(getComputedStyle(this.p).lineHeight)}}
+lines(s,e){const g=this.g,r=document.createRange();r.setStart(this.node,s);r.setEnd(this.node,e);const m=new Map();for(const q of r.getClientRects()){if(q.width<1)continue;const i=Math.floor((q.top+q.height/2-g.P.top)/g.lh);const o=m.get(i)||{i,l:1e9,r:-1e9};o.l=Math.min(o.l,q.left-g.F.left);o.r=Math.max(o.r,q.right-g.F.left);m.set(i,o)}return[...m.values()].sort((a,b)=>a.i-b.i).map(o=>({...o,t:g.P.top-g.F.top+o.i*g.lh,lh:g.lh}))}
+render(){if(this.mode)return this.renderMode();this.g=this.geom();let u="",o="",ft="";this.under.className="under";this.f.classList.remove("hand");this.L=null;
+ if(this.sel){const L=this.L=this.lines(this.sel.s,this.sel.e);if(L.length){
+  u=L.map((q,k)=>`<div class="gr${k==0?" g0":""}${k==L.length-1?" gl":""}" style="left:${q.l}px;top:${q.t+2}px;width:${q.r-q.l}px;height:${q.lh-4}px"></div>`).join("");
+  if(this.offer){const t=this.trig(L);o+=t.o||"";ft+=t.f||"";if(t.notch)this.under.classList.add("notched")}
+  if(this.wm)o+=this.wordMenu(L)}}
+ this.under.innerHTML=u;this.ov.innerHTML=o;this.foot.innerHTML=ft;
+ if(this.offer&&this.v===5){this.drawFuse();this.fuseLoop()}}
+trig(L){const g=this.g,a=L[0];switch(this.v){
+ case 0:return{o:`<i class="trig m0" ${R} style="left:${a.r+1}px;top:${a.t-5}px">▒</i>`};
+ case 1:return{o:`<i class="trig tab dz" ${R} style="left:${g.wide?g.rx:g.fw-12}px;top:${a.t+6}px"></i>`};
+ case 2:return{};
+ case 3:return{o:'<i class="comp dz"></i>'};
+ case 4:{if(!this.hint)return{};const c=this.hint===2?" gone":"";return g.wide?{o:`<span class="trig hint${c}" ${R} style="left:${g.rx}px;top:${a.t+6}px">tab ▒</span>`}:{f:`<span class="trig hint inl${c}" ${R}>tab ▒</span>`}}
+ case 5:return{o:L.map(q=>`<i class="fuse dz" style="left:${q.l}px;top:${q.t+q.lh-3}px;width:0"></i>`).join("")};
+ case 6:return{notch:1,o:`<i class="trig notch" ${R} style="left:${a.r-14}px;top:${a.t+2}px"><b class="nf dz"></b></i>`};
+ case 7:{const s='<div class="sl" style="--w:22ch"></div><div class="sl" style="--w:15ch"></div><div class="sl" style="--w:19ch"></div>';return g.wide?{o:`<div class="trig slots" ${R} style="left:${g.rx}px;top:${a.t}px">${s}</div>`}:{f:`<div class="trig slots inl" ${R}>${s}</div>`}}}}
+wordMenu(L){const a=L[L.length-1],w=this.selText().trim(),ws=w.split(/\s+/);const alt=i=>ws.map(x=>{const m=x.match(/^([A-Za-zÄÖÜäöüß]+)(.*)$/);const s=m&&SYN[m[1].toLowerCase()];return s?cap(m[1],s[i])+m[2]:x}).join(" ");const rows=[w,alt(0),alt(1)].filter((x,i,A)=>A.indexOf(x)===i);while(rows.length<3)rows.push("░".repeat(4+rows.length));return `<div class="wm" style="left:${a.l}px;top:${a.t+a.lh}px">${rows.map(r=>"<div>"+esc(r)+"</div>").join("")}</div>`}
+drawFuse(){const F=[...this.ov.querySelectorAll(".fuse")];if(!F.length||!this.L)return;const W=this.L.map(q=>q.r-q.l),tot=W.reduce((a,b)=>a+b,0);let left=Math.max(8,this.fz*tot),last=null;F.forEach((el,k)=>{const w=Math.max(0,Math.min(W[k],left));left-=w;el.style.width=w+"px";el.classList.toggle("hov",this.hov);el.classList.remove("lastf");if(w>0)last=el});last&&last.classList.add("lastf")}
+fuseLoop(){if(this.fl)return;let last=performance.now();const step=t=>{if(!this.offer||this.v!==5||this.mode){this.fl=0;return}const dt=Math.min(64,t-last);last=t;if(!this.press){this.fz=this.hov?Math.min(1,this.fz+dt/1600):Math.max(.06,this.fz-dt/2400)}this.drawFuse();if(this.fz>=1){this.fl=0;this.start();return}this.fl=requestAnimationFrame(step)};this.fl=requestAnimationFrame(step)}
+onSel(){if(this.mode)return;const n=this.readSel();if((n&&this.sel&&n.s===this.sel.s&&n.e===this.sel.e)||(!n&&!this.sel))return;this.sel=n;this.offer=false;this.wm=false;this.hov=false;clearTimeout(this.tm);this.render();if(!this.ptr&&!this.press)this.schedule()}
+schedule(){clearTimeout(this.tm);if(!this.sel)return;const k=this.key0();this.tm=setTimeout(()=>{if(!this.sel||this.key0()!==k||this.mode)return;const w=words(this.selText());
+ if(this.eligible()){this.offer=true;this.fz=.06;if(this.v===4){clearTimeout(this.ht);if(this.hints>0){this.hints--;this.hint=1;this.ht=setTimeout(()=>{if(this.hint!==1)return;this.hint=2;const h=this.f.querySelector(".hint");h&&h.classList.add("gone")},2500)}else this.hint=0}}
+ else if(w>=1&&w<=2&&!this.sup.has(k))this.wm=true;this.render()},700)}
+inSel(e){if(!this.L)return null;const F=this.f.getBoundingClientRect(),x=e.clientX-F.left,y=e.clientY-F.top;return this.L.find(q=>x>=q.l-2&&x<=q.r+2&&y>=q.t&&y<=q.t+q.lh)||null}
+move(e){if(this.mode||!this.offer||this.press)return;const q=this.inSel(e),v=this.v;
+ if(v===2)this.under.classList.toggle("hot",!!q);
+ if(v===2||v===3||v===5)this.f.classList.toggle("hand",!!q);
+ if(v===3){const c=this.ov.querySelector(".comp");if(c){if(q){const x=e.clientX-this.f.getBoundingClientRect().left;c.style.left=Math.max(q.l,Math.min(q.r-7,x-3))+"px";c.style.top=(q.t+1)+"px";c.style.display="block"}else c.style.display="none"}}
+ if(v===5)this.hov=!!q}
+unhover(){this.under.classList.remove("hot");this.f.classList.remove("hand");this.hov=false;const c=this.ov.querySelector(".comp");if(c)c.style.display="none"}
+pressVis(on){if(this.v===2)this.under.classList.toggle("press",on);this.ov.querySelectorAll(".comp,.fuse").forEach(x=>x.classList.toggle("is-pressed",on))}
+down(e){if(this.mode){e.preventDefault();const r=e.target.closest(".rw");if(r)this.keep(+r.dataset.k);else this.leave(false);this.f.focus({preventScroll:true});return}
+ if(e.button!==0)return;const t=e.target.closest(".trig");
+ if(t&&this.offer){e.preventDefault();this.f.focus({preventScroll:true});t.classList.add("is-pressed");this.pt=t;return}
+ if(this.offer&&(this.v===2||this.v===3||this.v===5)&&this.inSel(e)){e.preventDefault();this.f.focus({preventScroll:true});this.press={x:e.clientX,y:e.clientY,moved:false};this.pressVis(true);return}
+ this.ptr=true}
+up(e){if(this.pt){const t=this.pt;this.pt=null;t.classList.remove("is-pressed");if(t.contains(e.target)&&this.offer)this.start();return}
+ if(this.press){const p=this.press;this.press=null;this.pressVis(false);if(!p.moved)this.start();else this.schedule();return}
+ if(this.ptr){this.ptr=false;this.schedule()}}
+caretOff(x,y){let n,o;if(document.caretRangeFromPoint){const r=document.caretRangeFromPoint(x,y);if(!r)return null;n=r.startContainer;o=r.startOffset}else if(document.caretPositionFromPoint){const p=document.caretPositionFromPoint(x,y);if(!p)return null;n=p.offsetNode;o=p.offset}return n===this.node?o:null}
+dragMove(e){const p=this.press;if(!p)return;if(!p.moved){if(Math.hypot(e.clientX-p.x,e.clientY-p.y)<5)return;p.moved=true;this.pressVis(false);p.a=this.caretOff(p.x,p.y)}const b=this.caretOff(e.clientX,e.clientY);if(p.a!=null&&b!=null&&b!==p.a)getSelection().setBaseAndExtent(this.node,p.a,this.node,b)}
+key(e){const m=this.mode;
+ if(m){if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();this.setSel(Math.max(0,Math.min(m.rows.length-1,m.sel+(e.key==="ArrowDown"?1:-1))));return}
+  if(e.key==="Enter"){e.preventDefault();this.keep(m.sel);return}
+  if(e.key==="Escape"){e.preventDefault();this.leave(true,true);return}
+  if(e.key==="Tab"){e.preventDefault();return}
+  if(["Shift","Meta","Control","Alt","CapsLock"].includes(e.key))return;
+  this.leave(true,false);return}
+ if(e.key==="Tab"&&!e.shiftKey&&!e.metaKey&&!e.altKey&&!e.ctrlKey&&this.eligible()){e.preventDefault();this.start();return}
+ if(e.key==="Escape"&&this.sel){if(this.eligible()){this.sup.add(this.key0());this.offer=false;this.render()}else if(this.wm){this.wm=false;this.render()}}}
+start(){if(!this.eligible()||this.mode)return;clearTimeout(this.tm);const{s,e}=this.sel,orig=this.text.slice(s,e);
+ this.mode={s,e,orig,rows:gen(orig).map(t=>({t,r:ranks(t),p:0})),sel:0,t0:performance.now()};
+ this.offer=false;this.wm=false;this.sel=null;this.L=null;this.press=null;this.pt=null;this.unhover();getSelection().removeAllRanges();
+ this.p.textContent="";this.p.append(this.text.slice(0,s));this.span=document.createElement("span");this.span.className="spn";this.p.append(this.span,this.text.slice(e));
+ this.span.textContent=orig;this.under.className="under";this.renderMode();this.iv=setInterval(()=>this.paint(),83)}
+renderMode(){const m=this.mode;const g=this.g=this.geom();this.under.innerHTML="";const sr=this.span.getClientRects()[0];const top=sr?Math.floor((sr.top+sr.height/2-g.P.top)/g.lh)*g.lh+g.P.top-g.F.top:0;
+ const rows=m.rows.map((r,k)=>`<div class="rw${k===m.sel?" on":""}" data-k="${k}"></div>`).join("");
+ if(g.wide){this.ov.innerHTML=`<div class="rail" style="left:${g.rx}px;top:${top+4}px;width:${Math.min(300,g.fw-g.rx-24)}px">${rows}</div>`;this.foot.innerHTML=""}else{this.ov.innerHTML="";this.foot.innerHTML=`<div class="rail inl">${rows}</div>`}
+ this.rws=[...this.f.querySelectorAll(".rw")];this.paint()}
+paint(){const m=this.mode;if(!m)return;const el=performance.now()-m.t0,D=550;
+ m.rows.forEach((r,k)=>{const t=el-D-k*220;r.p=Math.max(0,Math.min(1,t/900));this.rws[k].innerHTML=t<0?"":rowHTML(r)});
+ const cur=m.rows[m.sel];this.span.innerHTML=el<D+m.sel*220?[...m.orig].map(c=>c===" "?" ":"<u>"+noise()+"</u>").join(""):rowHTML(cur);
+ if(m.rows.every(r=>r.p>=1)&&this.iv){clearInterval(this.iv);this.iv=0}}
+setSel(k){const m=this.mode;m.sel=k;this.rws.forEach((x,i)=>x.classList.toggle("on",i===k));this.paint()}
+keep(k){const m=this.mode,r=m.rows[k];if(!r||r.p<1)return;clearInterval(this.iv);this.iv=0;this.mode=null;this.span=null;this.text=this.text.slice(0,m.s)+r.t+this.text.slice(m.e);this.ver++;this.p.textContent=this.text;this.sel=null;this.ov.innerHTML="";this.foot.innerHTML="";this.render();getSelection().collapse(this.node,m.s+r.t.length)}
+leave(res,sup){const m=this.mode;if(!m)return;clearInterval(this.iv);this.iv=0;this.mode=null;this.span=null;this.p.textContent=this.text;this.ov.innerHTML="";this.foot.innerHTML="";this.sel=null;
+ if(res){if(sup)this.sup.add(this.ver+":"+m.s+":"+m.e);getSelection().setBaseAndExtent(this.node,m.s,this.node,m.e)}else this.render()}
+pick(s,e){this.f.focus({preventScroll:true});getSelection().setBaseAndExtent(this.node,s,this.node,e)}
+tool(e){const b=e.target.closest("button");if(!b)return;const a=b.dataset.a;if(this.mode)this.leave(false);
+ if(a==="sent"){const S=[...this.text.matchAll(/[^.]+\./g)];const m=S[this.si++%S.length];let s=m.index;while(this.text[s]===" ")s++;this.pick(s,m.index+m[0].length)}
+ if(a==="two"){const i=this.text.indexOf("grey curtain");i>=0?this.pick(i,i+12):this.pick(0,this.text.indexOf(" ",3))}
+ if(a==="hint"){this.hints=2;b.textContent="↺ hint ready"}}
+relayout(){if(this.mode)this.renderMode();else this.render()}}
+const STATES=[["","rest"],["is-hover","hover"],["is-focus","focus"],["is-pressed","pressed"]];
+document.getElementById("app").innerHTML=VARS.map((v,i)=>`<section id="v${v.n}" data-i="${i}"><div class="head"><h2>${v.n}  ${v.name}</h2><span class="tag">${v.tag}</span></div><p class="desc">${v.desc}</p>
+<div class="tools"><button type="button" data-a="sent">⌶ select a sentence</button><button type="button" data-a="two">⌶ two words</button>${i===4?'<button type="button" data-a="hint">↺ hint</button>':""}</div>
+<div class="fw"><div class="frame" data-v="${i}" tabindex="0" aria-label="Editor, variant ${v.n}"><div class="under"></div><div class="page"><p class="para"></p></div><div class="ov"></div><div class="foot"></div></div></div>
+<div class="states" aria-label="States">${STATES.map(([c,l])=>`<div class="st"><div class="mini">${mini(i,c)}</div><label>${l}</label></div>`).join("")}</div>
+<div class="pc"><span>+ ${v.plus}</span><span>− ${v.minus}</span></div></section>`).join("");
+const EDS=[...document.querySelectorAll("#app section")].map(s=>new Ed(+s.dataset.i,s));
+document.addEventListener("selectionchange",()=>EDS.forEach(d=>d.onSel()));
+document.addEventListener("mouseup",e=>EDS.forEach(d=>d.up(e)));
+document.addEventListener("mousemove",e=>EDS.forEach(d=>d.dragMove(e)));
+document.addEventListener("mousedown",e=>EDS.forEach(d=>{if(d.mode&&!d.f.contains(e.target))d.leave(false)}),true);
+/* keyboard modality: focus rings only after keyboard focus moves, never after a click */
+document.addEventListener("focusin",e=>{const f=e.target.closest&&e.target.closest(".frame");if(f)f.classList.toggle("kb",!!window.kbNav)});
+document.addEventListener("keydown",e=>{if(e.key==="Tab")window.kbNav=true},true);
+document.addEventListener("mousedown",()=>{window.kbNav=false;document.querySelectorAll(".frame.kb").forEach(f=>f.classList.remove("kb"))},true);
+let rz;addEventListener("resize",()=>{cancelAnimationFrame(rz);rz=requestAnimationFrame(()=>EDS.forEach(d=>d.relayout()))});
+document.fonts&&document.fonts.ready.then(()=>EDS.forEach(d=>d.relayout()));
+</script>
